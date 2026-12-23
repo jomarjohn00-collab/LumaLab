@@ -30,13 +30,18 @@ jobs:
       - name: DSP + model unit tests
         run: npm test
       - name: Build production web app
+        env:   # public values only (repository *variables*); empty = Local mode
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          AI_FUNCTION: ${{ vars.AI_FUNCTION }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   e2e:
-    name: Browser smoke test (headless Chromium, fake mic)
+    name: Browser tests (headless Chromium, fake mic)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -51,6 +56,17 @@ jobs:
       - run: npm ci && npm run build
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: python tests/e2e/smoke.py
+      - name: v1.3.0 checks (loop, speed, keyboard/MIDI, presets, FLAC export, version history)
+        run: python tests/e2e/v130.py
+      - name: Account/cloud UI (fake Supabase client) + Local mode
+        run: python tests/e2e/cloud.py
+      - name: Responsive screenshots (phone, tablet portrait/landscape, desktop) + overflow check
+        run: SHOTS=shots python tests/e2e/shots.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lumalab-screenshots
+          path: shots/
 
   deploy:
     name: Deploy to GitHub Pages

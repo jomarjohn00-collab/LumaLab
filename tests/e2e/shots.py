@@ -64,10 +64,11 @@ async def main():
             await shot('mixer')
             await page.click('[data-mode=tracks]')
             for v in ['projects', 'effects', 'mastering', 'settings']:
-                await page.click(f'#nav [data-nav={v}]'); await page.wait_for_timeout(500)
+                await page.evaluate(f"window.__lumalab.app.emit('navigate', '{v}')"); await page.wait_for_timeout(500)
                 await shot(v)
-            if await page.locator('#nav [data-nav=account]').count():
-                await page.click('#nav [data-nav=account]'); await page.wait_for_timeout(400); await shot('account')
+            await page.evaluate("window.__lumalab.app.emit('navigate', 'account')"); await page.wait_for_timeout(600); await shot('account')
+            await page.evaluate("window.__lumalab.app.emit('navigate', 'home')"); await page.wait_for_timeout(300)
+            await page.click('#nav [data-nav=create]'); await page.wait_for_timeout(300); await shot('create'); await page.click('.sheet-close')
             await ctx.close()
         await b.close()
     bad = [e for e in errors if 'favicon' not in e]

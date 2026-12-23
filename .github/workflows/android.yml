@@ -52,6 +52,11 @@ jobs:
         run: npm test
 
       - name: Build web app
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          AI_FUNCTION: ${{ vars.AI_FUNCTION }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
         run: npm run build
 
       - name: Sync Capacitor Android project

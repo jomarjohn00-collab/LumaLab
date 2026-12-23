@@ -37,6 +37,7 @@ export function mountStudio(container) {
         <button data-mode="tracks" role="tab" aria-label="Tracks">${icon('studio')}</button>
         <button data-mode="mixer" role="tab" aria-label="Mixer">${icon('mixer')}</button>
       </div>
+      <button class="icon-btn" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}</button>
       <button class="icon-btn" data-act="export" title="Export / share" aria-label="Export">${icon('share')}</button>
     </header>
     <div class="st-bar">
@@ -292,6 +293,7 @@ async function onClick(e) {
     case 'save': await saveProject(); toast('Project saved'); return;
     case 'rename': { const n = await prompt('Rename project', app.project.name); if (n) commit('Rename project', p => (p.name = n)); return; }
     case 'export': return openExportSheet();
+    case 'ai': return import('./account.js').then(m => m.openAssistant());
     case 'bpm': return editTempo();
     case 'sig': return editSignature();
     case 'key': return editKey();

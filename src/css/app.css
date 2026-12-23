@@ -342,3 +342,43 @@ details summary { cursor: pointer; font-weight: 600; margin-top: 8px; }
 .versions { display: flex; flex-direction: column; gap: 8px; }
 .vrow { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r); }
 .vrow > div { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+/* ---------- v1.3.0 navigation (phone: 5-item bottom bar with a red Create button, BandLab-style) ---------- */
+.nav .plus-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: 0 0 16px rgba(var(--accent-rgb), .55); font-style: normal; }
+.nav .plus-btn svg { width: 22px; height: 22px; color: var(--on-accent) !important; filter: none !important; }
+.nav .nav-create span { display: none; }
+@media (max-width: 899px) { .nav .nav-effects, .nav .nav-account, .nav .nav-settings { display: none; } }
+@media (min-width: 900px) {
+  .nav .nav-create { order: -1; margin: 0 0 10px; background: var(--accent); color: var(--on-accent); }
+  .nav .nav-create .plus-btn { width: auto; height: auto; background: none; box-shadow: none; }
+  .nav .nav-create span { display: inline; color: var(--on-accent); }
+  .nav-brand b i { font-style: normal; color: var(--accent); font-weight: 600; letter-spacing: .04em; }
+  .home-top { display: none !important; }
+}
+.nav-brand b { letter-spacing: .02em; }
+.home-top { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; }
+.home-hello { font-weight: 800; font-size: 22px; }
+.hero { display: flex; align-items: center; justify-content: center; gap: 22px; text-align: left; }
+.hero-logo { width: 132px; height: 132px; border-radius: 30px; box-shadow: 0 14px 40px rgba(var(--accent-rgb), .35); flex: none; }
+.hero .brand { letter-spacing: -.01em; margin: 0; font-size: 34px; }
+.hero .brand span { color: var(--accent); -webkit-text-fill-color: var(--accent); font-weight: 700; }
+@media (max-width: 560px) { .hero { flex-direction: column; text-align: center; gap: 12px; padding: 22px 16px; } .hero-logo { width: 104px; height: 104px; border-radius: 24px; } .hero .brand { font-size: 28px; } }
+.newtrack.create .nt-ic { background: var(--c, var(--accent)); color: #fff; }
+
+/* ---------- account / cloud / assistant ---------- */
+.account { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.card { border-radius: var(--r); padding: 16px; }
+.card h2 { display: flex; align-items: center; gap: 8px; } .card h2 small { font-weight: 500; font-size: 12px; }
+.card code { font-size: 12px; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+.seg-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.btn.google { width: 100%; justify-content: center; background: #fff; color: #222; gap: 10px; }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 12px 0; } .or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.ok { color: var(--ok); }
+.prof-top { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; } .prof-top > div { display: flex; flex-direction: column; min-width: 0; } .prof-top b, .prof-top small { overflow-wrap: anywhere; }
+.avatar { width: 64px; height: 64px; border-radius: 50%; background: var(--glass-2); display: grid; place-items: center; overflow: hidden; cursor: pointer; flex: none; border: 2px solid rgba(var(--accent-rgb), .6); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.cloud-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.share form.two { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin: 10px 0; }
+@media (max-width: 520px) { .share form.two { grid-template-columns: 1fr 1fr; } .share form.two input { grid-column: 1 / -1; } }
+.assistant textarea { width: 100%; resize: vertical; font: inherit; margin: 10px 0; }
+.ai-out .card { margin-top: 12px; line-height: 1.55; }

@@ -123,7 +123,7 @@ async def main():
         cnt = await page.evaluate("window.__lumalab.store.listProjects().then(l=>l.length)"); assert cnt >= 1
         restored = await page.evaluate("window.__lumalab.app.project && window.__lumalab.app.project.clips.length"); print('  reopened project clips:', restored); assert restored >= 4
         for v in ['effects', 'settings', 'home']:
-            await page.click(f'[data-nav={v}]'); await page.wait_for_timeout(300)
+            await page.evaluate(f"window.__lumalab.app.emit('navigate', '{v}')"); await page.wait_for_timeout(300)
         await page.screenshot(path=os.path.join(SHOTS, 'settings.png')) if False else None
         # v1.3.0: every effect renders offline (finite, non-silent output) through the real Web Audio builders
         await step('render every effect offline', page.wait_for_timeout(10))

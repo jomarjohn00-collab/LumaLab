@@ -21,11 +21,13 @@ export async function mountHome(el) {
   const rec = await store.listRecovery();
   const recoverable = rec.filter(r => { const p = projects.find(x => x.id === r.id); return !p || r.time > p.updated + 1000; });
   el.innerHTML = `<div class="home">
+    <header class="home-top"><span class="home-hello">Studio</span><span class="spacer"></span>
+      <button class="icon-btn" data-goto="account" aria-label="Account">${icon('user')}</button><button class="icon-btn" data-goto="settings" aria-label="Settings">${icon('settings')}</button></header>
     <section class="hero glass">
-      <div class="logo-mark big" aria-hidden="true"></div>
-      <h1 class="brand">LUMALAB</h1>
+      <img class="hero-logo" src="icons/icon-512.png" width="132" height="132" alt="LumaLab">
+      <div class="hero-txt"><h1 class="brand">LumaLab <span>Studio</span></h1>
       <p class="tagline">RECORD. MIX. MASTER.</p>
-      <p class="muted">Your voice deserves a studio.</p>
+      <p class="muted">Your voice deserves a studio.</p></div>
     </section>
     ${recoverable.map(r => `<div class="banner glass warn"><div><b>Unsaved changes found</b><small>“${esc(r.project.name)}” · ${fmtDate(r.time)} — LumaLab closed before saving.</small></div><button class="btn primary sm" data-recover="${r.id}">Recover</button><button class="btn ghost sm" data-discard="${r.id}">Discard</button></div>`).join('')}
     <section class="quick">
@@ -53,6 +55,26 @@ export async function mountHome(el) {
 
 const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
   <span class="pcard-meta"><b>${esc(p.name)}</b><small>${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'} · ${fmtTime(projectDuration(p), false)} · ${fmtDate(p.updated)}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span>${icon('chevron')}</button>`;
+
+/** the red (+) in the bottom bar: start something new, BandLab-style "New Track" list */
+export function openCreateSheet() {
+  const s = sheet(`<div class="newtrack create">
+    <button class="nt" data-c="audio"><span class="nt-ic" style="--c:#f31b2c">${icon('mic')}</span><b>Voice / Audio</b><small>Record with AutoPitch + effects</small></button>
+    <button class="nt" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>Drum Machine</b><small>Make beats in seconds</small></button>
+    <button class="nt" data-c="synth"><span class="nt-ic" style="--c:#2bd98f">${icon('keys')}</span><b>Virtual Instruments</b><small>Synths, keys and the on-screen/MIDI keyboard</small></button>
+    <button class="nt" data-c="bass"><span class="nt-ic" style="--c:#3d8bff">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
+    <label class="nt"><span class="nt-ic" style="--c:#8b5cff">${icon('upload')}</span><b>Import</b><small>WAV, MP3, M4A, FLAC, OGG</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden multiple></label>
+    <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
+  </div>${app.project ? `<p class="small muted">Adds to a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+ Track</b> in the Studio.</p>` : ''}`, { title: 'Create' });
+  s.body.onclick = async e => {
+    const b = e.target.closest('[data-c]'); if (!b) return; s.close(); const c = b.dataset.c;
+    if (c === 'audio') { await newProject(); commit('Add track', p => createTrack(p, 'audio', 'Vocals')); go('studio'); toast('Tap ● to start recording'); }
+    if (c === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); }); go('studio'); }
+    if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const t = createTrack(p, c); addPatternClip(p, t.id, 'notes', 0); }); go('studio'); }
+    if (c === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
+  };
+  $('input[type=file]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
+}
 
 /* ---------------- Projects ---------------- */
 export async function mountProjects(el) {
@@ -89,6 +111,7 @@ async function projectMenu(anchor, id, el) {
     { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
     { label: 'Version history', icon: 'history', action: () => versionSheet(id, el) },
+    { label: 'Share & collaborate', icon: 'user', action: async () => { const { shareSheet } = await import('./account.js'); if (isOpen) await saveProject({ quiet: true }); shareSheet(isOpen ? app.project : p); } },
     { label: 'Share / export .lumalab', icon: 'share', action: () => exportProjectFile(isOpen ? app.project : p) },
     { label: 'Delete', icon: 'trash', danger: true, action: async () => { if (!(await confirmDlg('Delete project?', `“${p.name}” and its recordings will be permanently deleted from this device.`, { ok: 'Delete', danger: true }))) return; if (isOpen) { engine.stop(); app.project = null; } await store.deleteProject(id); await store.clearRecovery(id); await store.garbageCollect(); toast('Project deleted'); mountProjects(el); } },
   ]);

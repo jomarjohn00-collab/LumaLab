@@ -7,17 +7,21 @@ import { applyTheme, VERSION } from './theme.js';
 import { mountStudio, unmountStudio, refreshStudio, updateTransport, studioKey, importAudioFile, stopAllAudio } from './ui/studio.js';
 import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, stopMasteringPreview } from './ui/views.js';
 import { isNative, onNativeInputsChanged } from './audio/native.js';
+import { mountAccount, initAuthListener } from './ui/account.js';
+import { auth, cloudConfigured } from './cloud.js';
+import { openCreateSheet } from './ui/views.js';
 
+// phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
 const NAV = [
-  ['home', 'Home', 'home'], ['studio', 'Studio', 'studio'], ['projects', 'Projects', 'folder'],
-  ['effects', 'Effects', 'fx'], ['mastering', 'Mastering', 'master'], ['settings', 'Settings', 'settings'],
+  ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
+  ['effects', 'Effects', 'fx'], ['mastering', 'Mastering', 'master'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
 ];
-const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings };
+const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings, account: mountAccount };
 
 function buildNav() {
   $('#nav').innerHTML = `<div class="nav-brand"><span class="logo-mark"></span><b>LumaLab <i>Studio</i></b></div>` +
-    NAV.map(([id, label, ic]) => `<button data-nav="${id}" aria-label="${label}">${icon(ic)}<span>${label}</span></button>`).join('');
-  $('#nav').onclick = e => { const b = e.target.closest('[data-nav]'); if (b) navigate(b.dataset.nav); };
+    NAV.map(([id, label, ic]) => `<button data-nav="${id}" class="nav-${id}" aria-label="${label}">${id === 'create' ? `<i class="plus-btn">${icon(ic)}</i>` : icon(ic)}<span>${label}</span></button>`).join('');
+  $('#nav').onclick = e => { const b = e.target.closest('[data-nav]'); if (!b) return; if (b.dataset.nav === 'create') return openCreateSheet(); navigate(b.dataset.nav); };
 }
 
 export function navigate(view, { push = true } = {}) {
@@ -36,7 +40,8 @@ export function navigate(view, { push = true } = {}) {
 async function boot() {
   applyTheme();
   buildNav();
-  $('#version').textContent = VERSION;
+  $('#version').textContent = VERSION; window.__lumalabVersion = VERSION;
+  initAuthListener();
   app.addEventListener('navigate', e => navigate(e.detail));
   app.addEventListener('settings', () => applyTheme());
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
@@ -76,6 +81,10 @@ async function boot() {
       if (closeTopSheet()) return;
       if (app.view !== 'home') return navigate('home');
       C.Plugins.App.exitApp?.();
+    });
+    // Google sign-in returns from the system browser through com.lumalab.studio://auth-callback?code=… (PKCE)
+    C.Plugins?.App?.addListener?.('appUrlOpen', async ({ url }) => {
+      try { const u = new URL(url), code = u.searchParams.get('code'); if (cloudConfigured && code) { await auth.exchangeCode(code); toast('Signed in'); navigate('account'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
     });
     C.Plugins?.App?.addListener?.('appStateChange', s => { if (!s.isActive) { if (app.project && app.dirty) saveProject({ quiet: true }); } });
     onNativeInputsChanged(d => { const usb = (d.devices || []).filter(x => x.isUsb); toast(d.event === 'added' ? `Audio input connected${usb.length ? ': ' + usb.map(x => x.name).join(', ') : ''}` : 'Audio input disconnected'); });

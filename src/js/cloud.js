@@ -1,0 +1,144 @@
+// Optional cloud layer (Supabase): accounts, profiles, cloud project storage, sharing/collaboration invites, AI assistant.
+// Without a configured project (config.js empty) LumaLab runs fully on-device ("Local mode") and every cloud control
+// says so instead of pretending. SECURITY: only the public anon key is ever used here; all access is enforced by Row
+// Level Security and storage policies in supabase/schema.sql.
+import { store, audioRecord } from './store/db.js';
+
+const C = window.LUMALAB_CONFIG || {};
+const TEST = window.LUMALAB_TEST_CLOUD || null; // e2e seam: a fake client injected before load; production never sets it
+export const cloudConfigured = !!TEST || !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY && /^https:\/\//.test(C.SUPABASE_URL));
+export const aiFunction = C.AI_FUNCTION || 'ai-assistant';
+export const isNative = () => !!window.Capacitor?.isNativePlatform?.();
+const NATIVE_CALLBACK = 'com.lumalab.studio://auth-callback';
+const redirect = () => (isNative() ? C.PUBLIC_URL || 'https://jomarjohn00-collab.github.io/LumaLab/' : location.origin + location.pathname);
+
+let sb = null, sbp = null;
+export async function client() {
+  if (TEST) return TEST;
+  if (!cloudConfigured) throw new Error('Cloud is not configured for this build (Local mode)');
+  if (sb) return sb;
+  sbp ??= import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm').then(({ createClient }) =>
+    (sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: !isNative(), flowType: isNative() ? 'pkce' : 'implicit' } })));
+  return sbp;
+}
+const ok = ({ data, error }) => { if (error) { const e = new Error(error.message || String(error)); e.status = error.status; e.code = error.code; throw e; } return data; };
+
+/* ---------------- auth ---------------- */
+export const auth = {
+  async session() { return (await (await client()).auth.getSession()).data.session; },
+  async user() { return (await this.session())?.user || null; },
+  async onChange(cb) { return (await client()).auth.onAuthStateChange((ev, s) => cb(ev, s)); },
+  async signUp(email, password, username) { return ok(await (await client()).auth.signUp({ email, password, options: { emailRedirectTo: redirect(), data: { username } } })); },
+  async signIn(email, password) { return ok(await (await client()).auth.signInWithPassword({ email, password })); },
+  async resend(email) { return ok(await (await client()).auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirect() } })); },
+  async forgot(email) { return ok(await (await client()).auth.resetPasswordForEmail(email, { redirectTo: redirect() })); },
+  async setPassword(password) { return ok(await (await client()).auth.updateUser({ password })); },
+  async changeEmail(email) { return ok(await (await client()).auth.updateUser({ email }, { emailRedirectTo: redirect() })); },
+  async providers() { const r = await fetch(C.SUPABASE_URL + '/auth/v1/settings', { headers: { apikey: C.SUPABASE_ANON_KEY } }); if (!r.ok) throw new Error('Could not reach the sign-in server'); return (await r.json()).external || {}; },
+  async google() {
+    const c = await client();
+    if (!isNative()) return ok(await c.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirect() } }));
+    // Google blocks OAuth inside WebViews, so the APK opens the system browser and returns through the app link.
+    const d = ok(await c.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: NATIVE_CALLBACK, skipBrowserRedirect: true } }));
+    const P = window.Capacitor?.Plugins; if (P?.Browser?.open) await P.Browser.open({ url: d.url }); else window.open(d.url, '_system'); return d;
+  },
+  async exchangeCode(code) { return ok(await (await client()).auth.exchangeCodeForSession(code)); },
+  async signOut(everywhere = false) { return ok(await (await client()).auth.signOut({ scope: everywhere ? 'global' : 'local' })); },
+};
+
+/* ---------------- profile ---------------- */
+export const profiles = {
+  async get(uid) { return ok(await (await client()).from('profiles').select('*').eq('id', uid).maybeSingle()); },
+  async save(uid, p) { return ok(await (await client()).from('profiles').upsert({ id: uid, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url, updated_at: new Date().toISOString() })); },
+  async uploadAvatar(uid, file) {
+    if (file.size > 2 * 1024 * 1024) throw new Error('Pick an image under 2 MB');
+    const c = await client(), path = `${uid}/avatar-${Date.now()}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+    ok(await c.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type }));
+    return c.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+  },
+};
+
+/* ---------------- cloud projects ---------------- */
+// audio record <-> bytes: [u32 header length][JSON header][channel 0 float32]...[channel n]
+export function packAudio(rec) {
+  const head = new TextEncoder().encode(JSON.stringify({ id: rec.id, name: rec.name, sampleRate: rec.sampleRate, length: rec.length, channels: rec.channels.length }));
+  const out = new Uint8Array(4 + head.length + rec.channels.reduce((a, c) => a + c.byteLength, 0));
+  new DataView(out.buffer).setUint32(0, head.length, true); out.set(head, 4);
+  let o = 4 + head.length; for (const c of rec.channels) { out.set(new Uint8Array(c), o); o += c.byteLength; }
+  return out;
+}
+export function unpackAudio(buf) {
+  const u = new Uint8Array(buf), n = new DataView(u.buffer, u.byteOffset).getUint32(0, true);
+  const h = JSON.parse(new TextDecoder().decode(u.subarray(4, 4 + n))), chans = [];
+  for (let c = 0, o = 4 + n; c < h.channels; c++, o += h.length * 4) chans.push(u.slice(o, o + h.length * 4).buffer);
+  return { id: h.id, name: h.name, sampleRate: h.sampleRate, length: h.length, channels: chans };
+}
+const audioIds = p => [...new Set(p.clips.filter(c => c.kind === 'audio').map(c => c.audioId))];
+
+export const projects = {
+  /** my cloud projects + ones shared with me (RLS returns only what I may read) */
+  async list() { return ok(await (await client()).from('projects').select('id,owner,name,updated_at,app_version').order('updated_at', { ascending: false })); },
+  async upload(p, onProgress) {
+    const c = await client(), u = await auth.user(); if (!u) throw new Error('Sign in to use cloud projects');
+    const cur = ok(await c.from('projects').select('owner').eq('id', p.id).maybeSingle());
+    const owner = cur?.owner || u.id, ids = audioIds(p);
+    const have = new Set((ok(await c.storage.from('audio').list(`${owner}/${p.id}`, { limit: 1000 })) || []).map(f => f.name));
+    for (let i = 0; i < ids.length; i++) {
+      onProgress?.(i / (ids.length + 1), `Uploading audio ${i + 1}/${ids.length}`);
+      if (have.has(ids[i] + '.bin')) continue;
+      const rec = await store.getAudio(ids[i]); if (!rec) continue;
+      ok(await c.storage.from('audio').upload(`${owner}/${p.id}/${ids[i]}.bin`, new Blob([packAudio(rec)]), { upsert: true, contentType: 'application/octet-stream' }));
+    }
+    onProgress?.(ids.length / (ids.length + 1), 'Saving project');
+    ok(await c.from('projects').upsert({ id: p.id, owner, name: p.name, data: p, app_version: window.__lumalabVersion || '', updated_at: new Date(p.updated || Date.now()).toISOString() }));
+    onProgress?.(1, 'Uploaded');
+    return owner;
+  },
+  async download(id, onProgress) {
+    const c = await client(), row = ok(await c.from('projects').select('*').eq('id', id).single());
+    const p = row.data, ids = audioIds(p);
+    for (let i = 0; i < ids.length; i++) {
+      onProgress?.(i / (ids.length + 1), `Downloading audio ${i + 1}/${ids.length}`);
+      if (await store.getAudio(ids[i])) continue;
+      const blob = ok(await c.storage.from('audio').download(`${row.owner}/${id}/${ids[i]}.bin`));
+      const rec = unpackAudio(await blob.arrayBuffer()); await store.putAudio(audioRecord(rec.id, rec.name, rec.sampleRate, rec.channels.map(b => new Float32Array(b))));
+    }
+    p.cloud = { owner: row.owner, syncedAt: Date.now() }; await store.saveProject(p);
+    onProgress?.(1, 'Downloaded');
+    return p;
+  },
+  async remove(id) { return ok(await (await client()).from('projects').delete().eq('id', id)); },
+};
+
+/* ---------------- sharing & collaboration ---------------- */
+export const shares = {
+  async invite(projectId, email, role = 'editor') { return ok(await (await client()).from('project_shares').insert({ project_id: projectId, invitee_email: email.trim().toLowerCase(), role })); },
+  async forProject(projectId) { return ok(await (await client()).from('project_shares').select('*').eq('project_id', projectId).order('created_at')); },
+  async mine() {
+    const c = await client(), rows = ok(await c.from('project_shares').select('id,project_id,role,status,created_at').eq('status', 'pending'));
+    for (const r of rows || []) r.name = ok(await c.rpc('invite_project_name', { s: r.id })) || r.project_id;
+    return rows || [];
+  },
+  async respond(id, accept) { return ok(await (await client()).rpc('respond_to_invite', { p_share: id, p_accept: !!accept })); },
+  async revoke(id) { return ok(await (await client()).from('project_shares').delete().eq('id', id)); },
+};
+
+/* ---------------- AI assistant (Supabase Edge Function) ---------------- */
+export async function aiStatus() {
+  if (!cloudConfigured) return { ok: false, reason: 'local', text: 'Cloud is not configured for this build, so the AI assistant is unavailable. LumaLab works fully offline without it.' };
+  let s; try { s = await auth.session(); } catch (e) { return { ok: false, reason: 'error', text: e.message }; }
+  if (!s) return { ok: false, reason: 'signin', text: 'Sign in to use the AI assistant.' };
+  try {
+    const r = await fetch(`${C.SUPABASE_URL}/functions/v1/${aiFunction}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${s.access_token}` }, body: JSON.stringify({ ping: true }) });
+    if (r.status === 404) return { ok: false, reason: 'nofn', text: `The "${aiFunction}" Edge Function is not deployed on this Supabase project.` };
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, reason: 'server', text: j.error || `AI service error (${r.status})` };
+    return { ok: true, model: j.model || '', text: `Connected${j.model ? ' · ' + j.model : ''}` };
+  } catch { return { ok: false, reason: 'offline', text: 'Could not reach the AI service (offline?).' }; }
+}
+export async function askAI(task, question, context) {
+  const s = await auth.session(); if (!s) throw new Error('Sign in to use the AI assistant');
+  const r = await fetch(`${C.SUPABASE_URL}/functions/v1/${aiFunction}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${s.access_token}` }, body: JSON.stringify({ task, question, context }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `AI service error (${r.status})`);
+  return j;
+}
