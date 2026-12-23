@@ -53,10 +53,10 @@ jobs:
 
       - name: Build web app
         env:
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://dtezwxabmcxgxwewtvqj.supabase.co' }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR0ZXp3eGFibWN4Z3h3ZXd0dnFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwMDU4OTQsImV4cCI6MjExMzU4MTg5NH0.GRZ8U_XDnpROgIArrgdIYa17Tdbf_hD7xWtw3DSoao0' }}
           AI_FUNCTION: ${{ vars.AI_FUNCTION }}
-          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          PUBLIC_URL: ${{ vars.PUBLIC_URL || 'https://jomarjohn00-collab.github.io/LumaLab/' }}
         run: npm run build
 
       - name: Sync Capacitor Android project

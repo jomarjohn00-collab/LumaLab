@@ -17,7 +17,8 @@ import { openExportSheet, exportTrack } from './exporter.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
-const rowH = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
+const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
+const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
 let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, autoScrolling = false;
 const headW = () => (innerWidth < 640 ? 152 : 220);
 const pps = () => app.settings.zoom;
@@ -58,8 +59,10 @@ export function mountStudio(container) {
       <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
       <button class="chip import-btn" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
       <span class="spacer"></span>
-      <button class="icon-btn sm" data-act="zoomout" aria-label="Zoom out">${icon('zoomOut')}</button>
-      <button class="icon-btn sm" data-act="zoomin" aria-label="Zoom in">${icon('zoomIn')}</button>
+      <button class="icon-btn sm" data-act="zoomout" title="Zoom out (or pinch)" aria-label="Zoom out">${icon('zoomOut')}</button>
+      <button class="icon-btn sm" data-act="zoomin" title="Zoom in (or pinch)" aria-label="Zoom in">${icon('zoomIn')}</button>
+      <button class="icon-btn sm vz" data-act="vzoom" title="Track height (or pinch up/down)" aria-label="Track height"><b>↕</b></button>
+      <button class="icon-btn sm" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
     </div>
     <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
     <div class="clipbar glass" id="clipbar" hidden>
@@ -164,12 +167,12 @@ function rowHtml(t, W) {
   const fxCount = t.fx.filter(f => f.enabled).length;
   const fxLabel = t.fxPreset ? `Fx ${esc(t.fxPreset)}` : fxCount ? `Fx ${fxCount} effect${fxCount > 1 ? 's' : ''}` : '+ Fx';
   const sel = app.selectedTrack === t.id;
-  return `<div class="tl-row ${sel ? 'sel' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH()}px">
+  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
       <button class="trk-icon" data-act="arm" title="${t.type === 'audio' ? 'Input & record settings' : 'Edit pattern'}" aria-label="Track input">${icon(typeIcon(t.type))}</button>
       <div class="trk-meta">
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
-        <button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>
+        ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
       <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
     </div>
@@ -183,6 +186,7 @@ function drawClips() {
     const lane = $(`.tl-row[data-track="${t.id}"] .tl-lane`, root); if (!lane) continue;
     lane.innerHTML = '';
     for (const c of p.clips.filter(c => c.trackId === t.id)) lane.appendChild(clipEl(c, t));
+    if (t.autoLane) drawAuto(t, lane);
   }
 }
 
@@ -227,6 +231,7 @@ function bindTimeline(tl) {
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
+  bindPinch(tl);
   tl.addEventListener('scroll', () => { if (autoScrolling) { autoScrolling = false; return; } if (!engine.playing) followScroll = true; }, { passive: true });
   // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
   const userScroll = () => { if (engine.playing) followScroll = false; };
@@ -241,7 +246,67 @@ function bindTimeline(tl) {
   });
 }
 
+/* ---------- automation lanes (volume / pan), drawn over the track like a mix envelope ---------- */
+const AUTO_RANGE = { volume: [0, 1.5], pan: [-1, 1] };
+function drawAuto(t, lane) {
+  const L = t.autoLane, pts = t.auto?.[L] || [], [lo, hi] = AUTO_RANGE[L], H = rowH(t) - 8, W = lane.clientWidth || parseFloat(lane.style.width) || 1;
+  const def = L === 'pan' ? t.pan : t.volume, y = v => 4 + (1 - (v - lo) / (hi - lo)) * H, x = tm => tm * pps();
+  const line = pts.length ? [[0, pts[0][1]], ...pts, [W / pps(), pts[pts.length - 1][1]]] : [[0, def], [W / pps(), def]];
+  const svg = h(`<svg class="auto-svg" data-auto="${t.id}" width="${W}" height="${H + 8}" style="width:${W}px"><polyline points="${line.map(([a, b]) => `${x(a)},${y(b)}`).join(' ')}"/>${L === 'pan' ? `<line class="mid" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>` : ''}${pts.map(([a, b], i) => `<circle cx="${x(a)}" cy="${y(b)}" r="7" data-pt="${i}"/>`).join('')}</svg>`);
+  lane.appendChild(svg);
+}
+function onAutoPointer(e, svg) {
+  const t = track(svg.dataset.auto); if (!t || app.readOnly || !app.canEditTrack(t)) return;
+  e.preventDefault(); e.stopPropagation();
+  const L = t.autoLane, [lo, hi] = AUTO_RANGE[L], H = rowH(t) - 8, r = svg.getBoundingClientRect();
+  const toT = cx => Math.max(0, (cx - r.left) / pps()), toV = cy => Math.max(lo, Math.min(hi, lo + (1 - (cy - r.top - 4) / H) * (hi - lo)));
+  t.auto = t.auto || {}; t.auto[L] = t.auto[L] || [];
+  let i = e.target.dataset.pt !== undefined ? +e.target.dataset.pt : -1;
+  const now = performance.now();
+  if (i >= 0 && lastPtTap.id === t.id + i && now - lastPtTap.at < 350) { commit('Delete automation point', () => t.auto[L].splice(i, 1)); lastPtTap = {}; return; }
+  lastPtTap = { id: t.id + i, at: now };
+  snapshotForUndo(i >= 0 ? 'Move automation point' : 'Add automation point');
+  if (i < 0) { let tm = toT(e.clientX); if (app.settings.snap) tm = snapTime(tm, app.project.bpm, 4); t.auto[L].push([tm, toV(e.clientY)]); t.auto[L].sort((a, b) => a[0] - b[0]); i = t.auto[L].findIndex(p => p[0] === tm); lastPtTap = { id: t.id + i, at: now }; }
+  const pt = t.auto[L][i], redraw = () => { const lane = svg.parentElement; svg.remove(); drawAuto(t, lane); svg = $(`.auto-svg[data-auto="${t.id}"]`, root); };
+  redraw();
+  const mv = ev => { pt[0] = toT(ev.clientX); pt[1] = toV(ev.clientY); t.auto[L].sort((a, b) => a[0] - b[0]); redraw(); };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); changed(); };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+let lastPtTap = {};
+
+/* ---------- pinch zoom (two fingers: sideways = time zoom, up/down = track height) + ctrl/⌘-wheel ---------- */
+function bindPinch(tl) {
+  const touches = new Map(); let start = null, raf = 0;
+  const apply = (zoom, scale, cx) => {
+    const r = tl.getBoundingClientRect(), HW = headW(), atTime = (tl.scrollLeft + cx - r.left - HW) / pps();
+    app.settings.zoom = Math.max(8, Math.min(400, zoom)); app.settings.trackScale = Math.max(0.6, Math.min(4, scale));
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { renderMain(); const n = $('#tl', root); if (n) n.scrollLeft = Math.max(0, atTime * pps() - (cx - r.left - HW)); });
+  };
+  tl.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; start = { dx: Math.max(30, Math.abs(a.clientX - b.clientX)), dy: Math.max(30, Math.abs(a.clientY - b.clientY)), z: pps(), s: app.settings.trackScale || 1 }; } }, true);
+  tl.addEventListener('pointermove', e => {
+    if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, e); if (touches.size !== 2 || !start) return;
+    e.preventDefault(); const [a, b] = [...touches.values()], dx = Math.max(30, Math.abs(a.clientX - b.clientX)), dy = Math.max(30, Math.abs(a.clientY - b.clientY));
+    const horiz = Math.abs(dx - start.dx) >= Math.abs(dy - start.dy);
+    apply(horiz ? start.z * dx / start.dx : start.z, horiz ? start.s : start.s * dy / start.dy, (a.clientX + b.clientX) / 2);
+  }, { capture: true, passive: false });
+  const end = e => { touches.delete(e.pointerId); if (touches.size < 2 && start) { start = null; app.saveSettings({ zoom: app.settings.zoom, trackScale: app.settings.trackScale }); } };
+  tl.addEventListener('pointerup', end, true); tl.addEventListener('pointercancel', end, true);
+  tl.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const k = Math.exp(-e.deltaY / 300); e.shiftKey ? apply(pps(), (app.settings.trackScale || 1) * k, e.clientX) : apply(pps() * k, app.settings.trackScale || 1, e.clientX); clearTimeout(tl._wz); tl._wz = setTimeout(() => app.saveSettings({}), 300); }, { passive: false });
+}
+
+/* ---------- maximize: the studio fills the screen (app nav hidden, real fullscreen where allowed) ---------- */
+function toggleMaximize(force) {
+  const on = force ?? !document.body.classList.contains('studio-max');
+  document.body.classList.toggle('studio-max', on);
+  const b = $('[data-maxi]', root); if (b) b.textContent = on ? '⤡' : '⤢';
+  try { if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); else if (!on && document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {}); } catch { /* not allowed: the in-app maximize still applies */ }
+  requestAnimationFrame(() => renderMain());
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('studio-max')) toggleMaximize(false); });
+
 function onClipPointer(e) {
+  const autoSvg = e.target.closest('.auto-svg'); if (autoSvg) return onAutoPointer(e, autoSvg);
   const clipNode = e.target.closest('.clip');
   const row = e.target.closest('.tl-row[data-track]');
   if (!clipNode) {
@@ -341,6 +406,10 @@ async function onClick(e) {
     case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack)); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
+    case 'vzoom': { const steps = [0.6, 1, 1.6, 2.6, 4], cur = app.settings.trackScale || 1, i = steps.findIndex(x => x > cur + 0.01); app.saveSettings({ trackScale: steps[i < 0 ? 0 : i] }); renderMain(); toast(`Track height ${Math.round((app.settings.trackScale) * 100)}%`); return; }
+    case 'maximize': return toggleMaximize();
+    case 'autolane': { if (!t) return; commit('Automation lane', () => { t.autoLane = t.autoLane === 'volume' ? 'pan' : 'volume'; }); return; }
+    case 'autoclose': { if (!t) return; commit('Hide automation', () => { t.autoLane = null; }); return; }
     case 'zoomin': app.saveSettings({ zoom: Math.min(400, Math.round(pps() * 1.4)) }); renderMain(); return;
     case 'zoomout': app.saveSettings({ zoom: Math.max(8, Math.round(pps() / 1.4)) }); renderMain(); return;
     case 'addtrack': return openNewTrackSheet();
@@ -630,6 +699,10 @@ function trackMenu(anchor, t) {
     { label: 'Effects', icon: 'fx', action: () => openFxPanel(t.id) },
     ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
     { label: 'Duplicate', icon: 'copy', action: () => { commit('Duplicate track', p => duplicateTrack(p, t.id)); } },
+    { label: t.autoLane ? 'Hide automation' : 'Volume automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = t.autoLane ? null : 'volume'; }) },
+    ...(t.autoLane ? [] : [{ label: 'Pan automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = 'pan'; }) }]),
+    ...(t.auto?.volume?.length || t.auto?.pan?.length ? [{ label: 'Clear automation', icon: 'trash', action: () => commit('Clear automation', () => { t.auto = {}; }) }] : []),
+    { label: t.collapsed ? 'Expand' : 'Collapse', icon: 'chevron', action: () => commit(t.collapsed ? 'Expand track' : 'Collapse track', () => { t.collapsed = !t.collapsed; }) },
     { label: 'Move up', icon: 'back', action: () => commit('Move track', p => moveTrack(p, t.id, -1)) },
     { label: 'Move down', icon: 'chevron', action: () => commit('Move track', p => moveTrack(p, t.id, 1)) },
     { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); } },

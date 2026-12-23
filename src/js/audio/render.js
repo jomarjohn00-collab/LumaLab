@@ -1,5 +1,5 @@
 // Offline rendering: full mix, single tracks, mastering chain, and export encoding (WAV / MP3).
-import { MixGraph, scheduleClips } from './graph.js';
+import { MixGraph, scheduleClips, scheduleAutomation } from './graph.js';
 import { ensureWorklets } from './effects.js';
 import { renderPatternClip } from './instruments.js';
 import { engine } from './engine.js';
@@ -69,6 +69,7 @@ export async function renderMix(project, o = {}) {
   graph.sync(p);
   const buffers = await buffersFor(p, sr);
   scheduleClips(ctx, graph, p, buffers, 0, 0, o.trackIds ? { trackFilter: new Set(o.trackIds) } : {});
+  scheduleAutomation(ctx, graph, p, 0, 0);
   const out = await ctx.startRendering();
   return trimTail(out, Math.round(dur * sr));
 }

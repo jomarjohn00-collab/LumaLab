@@ -100,3 +100,12 @@ test('v1.2 vocal styles: real effects, params in range, intensity scales the amo
   assert.ok(off.every(f => !f.enabled || !['autotune', 'harmony', 'reverb'].includes(f.type)));
   assert.equal(HARMONY_VOICES.length, 8); assert.ok(HARMONY_VOICES.every(([k]) => EFFECTS.harmony.params[k]));
 });
+
+import { automationValue } from '../src/js/audio/graph.js';
+test('v1.6 automation lanes: linear between points, held at the ends, default when empty', () => {
+  const pts = [[1, 0.2], [3, 1.0]];
+  assert.equal(automationValue([], 2, 0.8), 0.8);
+  assert.equal(automationValue(pts, 0, 0.8), 0.2);
+  assert.ok(Math.abs(automationValue(pts, 2, 0.8) - 0.6) < 1e-9);
+  assert.equal(automationValue(pts, 9, 0.8), 1.0);
+});

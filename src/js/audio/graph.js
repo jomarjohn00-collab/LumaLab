@@ -84,7 +84,10 @@ export class MixGraph {
       else if (s.sig !== fxSignature(t.fx)) this._rebuild(s, t.fx);
       else if (!this._updateParams(s, t.fx)) this._rebuild(s, t.fx);
       const bl = t.fxBlend ?? 1; set(s.wet.gain, bl); set(s.dry.gain, 1 - bl);
-      set(s.volume.gain, t.volume); set(s.pan.pan, t.pan); set(s.mute.gain, audible.has(t.id) ? 1 : 0);
+      const au = this.autoRunning ? t.auto : null; // while automation plays, its lanes own volume / pan
+      if (!au?.volume?.length) set(s.volume.gain, t.volume);
+      if (!au?.pan?.length) set(s.pan.pan, t.pan);
+      set(s.mute.gain, audible.has(t.id) ? 1 : 0);
     }
     for (const [id, s] of this.strips) if (!project.tracks.some(t => t.id === id)) {
       disposeChain(s.chain); try { s.mute.disconnect(); s.input.disconnect(); } catch { /* */ }
@@ -135,4 +138,39 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
     src.fadeGain = g; sources.push(src);
   }
   return sources;
+}
+
+/* ---------- automation (volume / pan lanes) ---------- */
+export const AUTO_RANGE = { volume: [0, 1.5], pan: [-1, 1] };
+/** value of a lane (sorted [[time, value], …]) at `time`, linear between points, held before the first / after the last */
+export function automationValue(points, time, def) {
+  if (!points?.length) return def;
+  if (time <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) if (time <= points[i][0]) {
+    const [t0, v0] = points[i - 1], [t1, v1] = points[i];
+    return t1 === t0 ? v1 : v0 + (v1 - v0) * (time - t0) / (t1 - t0);
+  }
+  return points[points.length - 1][1];
+}
+/** schedule every track's volume/pan lane onto its strip from timeline second `from` (at context time `when`) */
+export function scheduleAutomation(ctx, graph, project, when, from, { rate = 1, until = Infinity } = {}) {
+  for (const t of project.tracks) {
+    const s = graph.strip(t.id); if (!s) continue;
+    for (const [lane, param] of [['volume', s.volume.gain], ['pan', s.pan.pan]]) {
+      const pts = t.auto?.[lane]; if (!pts?.length) continue;
+      try { param.cancelScheduledValues(when); } catch { /* */ }
+      param.setValueAtTime(automationValue(pts, from, lane === 'volume' ? t.volume : t.pan), when);
+      for (const [pt, v] of pts) { if (pt <= from || pt > until) continue; param.linearRampToValueAtTime(v, when + (pt - from) / rate); }
+    }
+  }
+}
+/** stop automation: drop scheduled ramps and return to the fader values */
+export function clearAutomation(ctx, graph, project) {
+  for (const t of project.tracks) {
+    const s = graph.strip(t.id); if (!s || !t.auto) continue;
+    for (const [lane, param, v] of [['volume', s.volume.gain, t.volume], ['pan', s.pan.pan, t.pan]]) {
+      if (!t.auto[lane]?.length) continue;
+      try { param.cancelScheduledValues(0); param.setValueAtTime(v, ctx.currentTime); } catch { /* */ }
+    }
+  }
 }

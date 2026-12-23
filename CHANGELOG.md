@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0 — 2026-12-23
+
+### Added
+- **Volume and Pan automation lanes** (BandLab-style mix envelopes): open from the track menu, switch with the Volume ▾ / Pan ▾ chip, close with ✕. Tap the lane to add a point, drag to move it, double-tap to delete; snaps to 1/16 when Snap is on. Automation plays back live, loops, and is rendered into every export and mastering pass. "Clear automation" in the track menu.
+- **Pinch zoom** on the timeline: spread sideways to zoom time, spread up/down to change track height; Ctrl/⌘ + wheel (Shift for height) on desktop. Zoom keeps the spot under your fingers in place.
+- **Track height** button (60 % → 400 %) for a big, BandLab-like waveform view, and **Collapse / Expand** per track.
+- **Maximize** button: the studio fills the whole screen (app navigation and inspector hidden, real fullscreen where the device allows it).
+- Production web and Android builds now default to the LumaLab Supabase project (URL + public anon key) when no repository variables are set, so accounts and social features work out of the box.
+
 ## 1.5.0 — 2026-12-23
 
 LumaLab Studio 1.5.0 — import the sound of videos (MP4/MOV/M4V/3GP/WebM), LumaLab's own solid black look, fixed centre playhead, sessions that stay signed in, and optional social collaboration (@usernames, profiles, follows, invitations with roles, notifications, project chat). Upgrade, not a rebuild: every 1.3 feature, project and setting is kept.

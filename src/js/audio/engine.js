@@ -1,5 +1,5 @@
 // Live audio engine: one AudioContext, the mixer graph, transport (play/stop/seek), metronome and buffer cache.
-import { MixGraph, scheduleClips } from './graph.js';
+import { MixGraph, scheduleClips, scheduleAutomation, clearAutomation } from './graph.js';
 import { ensureWorklets } from './effects.js';
 import { renderPatternClip } from './instruments.js';
 import { metronomeTicks } from '../dsp/music.js';
@@ -98,6 +98,7 @@ export class Engine extends EventTarget {
     const when = at ?? this.ctx.currentTime + 0.06;
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
     this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });
+    this.graph.autoRunning = true; scheduleAutomation(this.ctx, this.graph, this.project, when, from, { rate: this.rate, until: L?.on !== false && L ? L.end : Infinity });
     this.t0 = when; this.from = from; this.playing = true;
     if (this.metronome) this._startMetro();
     this._startLoopWatch();
@@ -111,6 +112,7 @@ export class Engine extends EventTarget {
     if (this.playing) this.pos = Math.max(0, this.position);
     this.playing = false;
     this.stopSources(); this._stopMetro(); this._stopLoopWatch();
+    if (this.graph) { this.graph.autoRunning = false; clearAutomation(this.ctx, this.graph, this.project); }
     this.dispatchEvent(new Event('transport'));
   }
 
@@ -139,6 +141,7 @@ export class Engine extends EventTarget {
       if (!this.nextLoop && this.from < L.end && now > endAt - 0.2) {
         for (const s of this.sources) { try { s.fadeGain?.gain.cancelScheduledValues(endAt - 0.004); s.fadeGain?.gain.setValueAtTime(s.fadeGain.gain.value, endAt - 0.004); s.fadeGain?.gain.linearRampToValueAtTime(0, endAt); s.stop(endAt + 0.001); } catch { /* */ } }
         this.nextLoop = { when: endAt, sources: scheduleClips(this.ctx, this.graph, this.project, this.buffers, endAt, L.start, { rate: this.rate }) };
+        scheduleAutomation(this.ctx, this.graph, this.project, endAt, L.start, { rate: this.rate, until: L.end });
       }
     }, 25);
   }
