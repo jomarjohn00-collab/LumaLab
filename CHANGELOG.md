@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1 — 2026-12-23
+
+### Changed
+- Playhead now is a thin white hairline with a small dot on the ruler and one at the bottom, and while playing it stays in the centre of the whole screen (not the centre of the lanes beside the track names).
+
 ## 1.6.0 — 2026-12-23
 
 ### Added

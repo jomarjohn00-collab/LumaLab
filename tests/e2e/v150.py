@@ -92,9 +92,9 @@ async def main():
         # ---- fixed centre playhead: content scrolls under a playhead that stays in the middle
         await page.evaluate(f"{J}.app.saveSettings({{ zoom: 300 }})"); await page.evaluate(f"{J}.app.emit('change')")
         await page.evaluate(f'{J}.engine.seek(0)'); await page.click('[data-act=play]'); await page.wait_for_timeout(2500)
-        geo = await page.evaluate("""(() => { const tl = document.querySelector('#tl'), ph = document.querySelector('#playhead'), hw = parseFloat(getComputedStyle(tl.firstElementChild).getPropertyValue('--hw')); const r = tl.getBoundingClientRect(), x = ph.getBoundingClientRect().left; return [x - r.left - hw, (tl.clientWidth - hw) / 2, tl.scrollLeft]; })()""")
+        geo = await page.evaluate("""(() => { const tl = document.querySelector('#tl'), ph = document.querySelector('#playhead'), hw = parseFloat(getComputedStyle(tl.firstElementChild).getPropertyValue('--hw')); const r = tl.getBoundingClientRect(), x = ph.getBoundingClientRect().left; return [x - r.left, tl.clientWidth / 2, tl.scrollLeft]; })()""")
         await page.click('[data-act=play]')
-        ok(geo[2] > 0 and abs(geo[0] - geo[1]) < 12, f'playhead stays at the centre while the timeline scrolls (x {geo[0]:.0f} vs centre {geo[1]:.0f}, scroll {geo[2]:.0f})')
+        ok(geo[2] > 0 and abs(geo[0] - geo[1]) < 12, f'playhead stays at the screen centre while the timeline scrolls (x {geo[0]:.0f} vs centre {geo[1]:.0f}, scroll {geo[2]:.0f})')
         await page.evaluate(f"{J}.app.saveSettings({{ zoom: 60 }})")
         # ---- Viewer read-only (shared project role)
         await page.evaluate("import('./js/ui/social.js').then(m => m.applyRole('viewer', 'u1'))")

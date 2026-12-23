@@ -23,6 +23,14 @@ async def main():
         await page.wait_for_timeout(5500); await page.click('[data-rp=stop]')
         await page.wait_for_function("window.__lumalab.app.project.clips.length === 1", timeout=8000)
         A = "window.__lumalab.app"
+        # playhead: hairline centred on the screen during playback (BandLab style)
+        await page.evaluate("window.__lumalab.app.saveSettings({zoom: 160})"); await page.evaluate("window.__lumalab.app.emit('change')"); await page.evaluate("window.__lumalab.engine.seek(0)")
+        await page.click('[data-act=play]'); await page.wait_for_timeout(3500)
+        ph = await page.locator('#playhead').bounding_box(); vw = await page.evaluate("document.querySelector('#tl').getBoundingClientRect()")
+        await page.screenshot(path=os.path.join(SHOTS, 'playhead.png')); await page.click('[data-act=play]'); await page.wait_for_timeout(300)
+        cx = vw['x'] + vw['width'] / 2; print('  playhead x', round(ph['x'] + ph['width'] / 2), 'screen centre', round(cx), 'width', ph['width'])
+        assert abs(ph['x'] + ph['width'] / 2 - cx) < 4 and ph['width'] < 2.5, ph
+        await page.evaluate("window.__lumalab.app.saveSettings({zoom: 60})"); await page.evaluate("window.__lumalab.app.emit('change')"); await page.evaluate("window.__lumalab.engine.seek(0)"); await page.evaluate("document.querySelector('#tl').scrollLeft = 0"); await page.wait_for_timeout(300)
         # automation lane from the track menu
         await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('text=Volume automation')
         await page.wait_for_selector('.auto-svg'); print('· volume lane open')

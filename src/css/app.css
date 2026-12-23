@@ -577,3 +577,9 @@ body.studio-max #nav, body.studio-max .nav { display: none !important; }
 body.studio-max .st-insp { display: none !important; }
 body.studio-max .studio { position: fixed; inset: 0; z-index: 50; background: #000; height: 100dvh; max-height: none; }
 body.studio-max .st-body { flex: 1; min-height: 0; }
+
+/* ---- v1.6.1: playhead: hairline, dot on the ruler and a dot at the bottom, centred on screen ---- */
+.tl-inner { min-height: 100%; }
+.tl-playhead { top: 22px; width: 1.5px; margin-left: -0.75px; box-shadow: none; z-index: 5; background: rgba(255,255,255,.95); }
+.tl-playhead::before { top: -4px; left: -3.25px; width: 8px; height: 8px; }
+.tl-playhead::after { content: ''; position: absolute; bottom: 6px; left: -3.25px; width: 8px; height: 8px; border-radius: 50%; background: #fff; }

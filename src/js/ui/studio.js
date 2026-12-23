@@ -214,8 +214,8 @@ function placePlayhead() {
     // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
     // scrolls underneath it (before that, near the start, it moves from the left edge as usual)
     const tl = $('#tl', root); if (!tl) return;
-    const x = t * pps(), view = tl.clientWidth - headW();
-    const target = Math.max(0, x - view / 2);
+    // centre of the whole screen, not of the lanes beside the track headers
+    const x = t * pps(), target = Math.max(0, x + headW() - tl.clientWidth / 2);
     if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; tl.scrollLeft = target; }
   }
 }
@@ -246,7 +246,7 @@ function bindTimeline(tl) {
   });
 }
 
-/* ---------- automation lanes (volume / pan), drawn over the track like a mix envelope ---------- */
+/* ---------- automation lanes (volume / pan) ---------- */
 const AUTO_RANGE = { volume: [0, 1.5], pan: [-1, 1] };
 function drawAuto(t, lane) {
   const L = t.autoLane, pts = t.auto?.[L] || [], [lo, hi] = AUTO_RANGE[L], H = rowH(t) - 8, W = lane.clientWidth || parseFloat(lane.style.width) || 1;
