@@ -66,3 +66,20 @@ export async function shareOrDownload(blob, filename, { preferShare = false } = 
 }
 
 export const canWebShareFiles = () => { try { return !!navigator.canShare?.({ files: [new File([''], 'x.wav', { type: 'audio/wav' })] }); } catch { return false; } };
+
+/**
+ * Android: keep playback on Bluetooth earbuds while recording. getUserMedia puts Android in "call" mode, which
+ * silences or reroutes A2DP output; "media" switches back to normal media mode (record from the phone / USB mic),
+ * "bluetoothMic" keeps the headset's own microphone (call quality). Applied a few times because the WebView changes
+ * the mode asynchronously after the microphone opens. No-op on the web.
+ */
+export async function setRecordRoute(route = 'media') {
+  const p = LumaAudio(); if (!p?.setRecordRoute) return null;
+  let last = null;
+  for (const wait of [0, 250, 900, 2000]) {
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    try { last = await p.setRecordRoute({ route }); } catch { /* older app build */ return null; }
+  }
+  return last;
+}
+export async function bluetoothOutput() { const p = LumaAudio(); if (!p?.getOutputRoute) return false; try { return !!(await p.getOutputRoute()).bluetoothOutput; } catch { return false; } }

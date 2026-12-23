@@ -138,6 +138,51 @@ class LumaAudioPlugin : Plugin() {
     @PermissionCallback
     fun micPermissionCallback(call: PluginCall) { checkMicrophone(call) }
 
+    /**
+     * Audio route while recording. The WebView's getUserMedia switches Android into "call" mode
+     * (MODE_IN_COMMUNICATION) and may start Bluetooth SCO. With Bluetooth earbuds that makes the backing
+     * track go silent or come out of the phone. route = "media" (default) puts Android back in normal media
+     * mode so playback stays on the earbuds (A2DP, full quality) and records from the phone/USB mic.
+     * route = "bluetoothMic" keeps the earbuds' own mic (call quality, 8–16 kHz).
+     */
+    @Suppress("DEPRECATION")
+    @PluginMethod
+    fun setRecordRoute(call: PluginCall) {
+        val am = audioManager ?: return call.reject("AudioManager unavailable")
+        val route = call.getString("route", "media")
+        activity.runOnUiThread {
+            try {
+                if (route == "bluetoothMic") {
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 33 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) }
+                            ?.let { am.setCommunicationDevice(it) }
+                    } else {
+                        am.startBluetoothSco()
+                        am.isBluetoothScoOn = true
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
+                    if (am.isBluetoothScoOn) { am.isBluetoothScoOn = false; am.stopBluetoothSco() }
+                    am.isSpeakerphoneOn = false
+                    am.mode = AudioManager.MODE_NORMAL
+                }
+                val res = JSObject(); res.put("route", route); res.put("mode", am.mode); res.put("bluetoothOutput", bluetoothOut(am))
+                call.resolve(res)
+            } catch (e: Exception) { call.reject("Could not change the audio route: ${e.message}") }
+        }
+    }
+
+    private fun bluetoothOut(am: AudioManager): Boolean = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
+
+    @PluginMethod
+    fun getOutputRoute(call: PluginCall) {
+        val am = audioManager ?: return call.reject("AudioManager unavailable")
+        val res = JSObject(); res.put("bluetoothOutput", bluetoothOut(am)); res.put("mode", am.mode); call.resolve(res)
+    }
+
     @PluginMethod
     fun openAppSettings(call: PluginCall) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

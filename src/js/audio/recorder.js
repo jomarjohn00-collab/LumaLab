@@ -1,6 +1,7 @@
 // Microphone / USB-mic recorder: device selection (MediaDevices deviceId), input gain, live level + waveform,
 // monitoring, count-in, sample-accurate punch-in via the capture worklet, pause/resume, disconnect handling.
 import { engine } from './engine.js';
+import { setRecordRoute } from './native.js';
 
 export class Recorder extends EventTarget {
   constructor() {
@@ -19,7 +20,7 @@ export class Recorder extends EventTarget {
 
   get isOpen() { return !!this.stream; }
 
-  async open({ deviceId = '', channels = 1, gain = 1 } = {}) {
+  async open({ deviceId = '', channels = 1, gain = 1, bluetoothMic = false } = {}) {
     await engine.init(); await engine.resume();
     this.close();
     const constraints = {
@@ -35,6 +36,8 @@ export class Recorder extends EventTarget {
       if (deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) { this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
       else throw e;
     }
+    // Android + Bluetooth earbuds: put audio back in media mode so you still hear the song while recording
+    this.routeReady = setRecordRoute(bluetoothMic ? 'bluetoothMic' : 'media');
     const track = this.stream.getAudioTracks()[0];
     const settings = track.getSettings?.() || {};
     this.deviceId = settings.deviceId || deviceId; this.deviceLabel = track.label;
@@ -60,7 +63,9 @@ export class Recorder extends EventTarget {
   close() {
     navigator.mediaDevices?.removeEventListener?.('devicechange', this._onDeviceChange);
     try { this.source?.disconnect(); this.gain?.disconnect(); this.capture?.disconnect(); this.monitor?.disconnect(); } catch { /* */ }
+    const had = !!this.stream;
     this.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    if (had) setRecordRoute('media');
     this.stream = null; this.source = null; this.capture = null;
   }
 

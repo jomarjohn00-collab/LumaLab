@@ -787,7 +787,7 @@ async function openInput() {
   if (!(await ensureMic())) return false;
   try {
     const st = app.settings;
-    await recorder.open({ deviceId: st.inputDeviceId, channels: st.recordChannels, gain: st.inputGain });
+    await recorder.open({ deviceId: st.inputDeviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic });
     if (st.inputDeviceId && recorder.deviceId !== st.inputDeviceId) toast('Saved input not found — using the default microphone');
     bindRecorderEvents();
     return true;
@@ -806,7 +806,7 @@ function bindRecorderEvents() {
     const list = e.detail, st = app.settings;
     if (!recorder.isOpen && st.inputLabel && list.some(d => d.label === st.inputLabel)) return;
     const back = list.find(d => d.label && d.label === st.inputLabel && d.deviceId !== recorder.deviceId);
-    if (back && recorder.state === 'idle') { toast(`${back.label} reconnected`); app.saveSettings({ inputDeviceId: back.deviceId }); await recorder.open({ deviceId: back.deviceId, channels: st.recordChannels, gain: st.inputGain }); renderRecPanel(); }
+    if (back && recorder.state === 'idle') { toast(`${back.label} reconnected`); app.saveSettings({ inputDeviceId: back.deviceId }); await recorder.open({ deviceId: back.deviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic }); renderRecPanel(); }
   });
   recorder.addEventListener('data', e => { if (live) { live.peaks.push(e.detail); } });
 }
@@ -935,6 +935,7 @@ export async function openInputSheet() {
     <div class="toggles">
       <label class="switch"><input type="checkbox" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones (with track FX)</label>
       <label class="switch"><input type="checkbox" id="in-st" ${st.recordChannels === 2 ? 'checked' : ''}><span></span>Record in stereo (if the device supports it)</label>
+      <label class="switch"><input type="checkbox" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic (call quality). Off = hear the song on your earbuds and record with the phone or USB mic</label>
     </div>
     <p class="small muted">Use headphones while monitoring to avoid feedback. Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
   </div>`, { title: 'Input & recording', onClose: () => { cancelAnimationFrame(loop); if (recorder.state === 'idle') recorder.setMonitoring(false); } });
@@ -950,13 +951,14 @@ export async function openInputSheet() {
   $('#in-dev', s.body).onchange = async e => {
     const id = e.target.value, label = e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '';
     app.saveSettings({ inputDeviceId: id, inputLabel: label });
-    await recorder.open({ deviceId: id, channels: app.settings.recordChannels, gain: app.settings.inputGain });
+    await recorder.open({ deviceId: id, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: !!app.settings.btMic });
     recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack));
     toast(`Input: ${recorder.deviceLabel}`);
   };
   $('#in-gain', s.body).oninput = e => { const v = +e.target.value; recorder.setGain(v); app.saveSettings({ inputGain: v }); $('#in-gv', s.body).textContent = `${(20 * Math.log10(Math.max(1e-4, v))).toFixed(1)} dB`; };
   $('#in-mon', s.body).onchange = e => { app.saveSettings({ monitoring: e.target.checked }); recorder.setMonitoring(e.target.checked, engine.graph.strip(app.selectedTrack)); };
-  $('#in-st', s.body).onchange = async e => { app.saveSettings({ recordChannels: e.target.checked ? 2 : 1 }); await recorder.open({ deviceId: app.settings.inputDeviceId, channels: app.settings.recordChannels, gain: app.settings.inputGain }); };
+  $('#in-st', s.body).onchange = async e => { app.saveSettings({ recordChannels: e.target.checked ? 2 : 1 }); await recorder.open({ deviceId: app.settings.inputDeviceId, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: !!app.settings.btMic }); };
+  $('#in-bt', s.body).onchange = async e => { app.saveSettings({ btMic: e.target.checked }); await recorder.open({ deviceId: app.settings.inputDeviceId, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: e.target.checked }); toast(e.target.checked ? 'Recording from the Bluetooth headset mic' : 'Song plays on your earbuds, recording from the phone mic'); };
   recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack));
   $('#in-meter', s.body).onclick = () => (recorder.clipped = false);
   let loop = 0;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.3 — 2026-12-23
+
+### Fixed
+- **Android + Bluetooth earbuds: the song went silent while recording.** Opening the microphone put Android into "call" mode, which cut the earbuds' media audio. LumaLab now switches Android back to media mode as soon as the mic opens (native `LumaAudio.setRecordRoute`), so the backing track keeps playing on your earbuds at full quality while you record with the phone or USB mic. Bluetooth delay is covered by the automatic latency compensation.
+- New option in **Input & recording**: *Use the Bluetooth headset's mic* (call quality) for when you want to sing into the earbuds themselves.
+
 ## 1.6.2 — 2026-12-23
 
 ### Changed
