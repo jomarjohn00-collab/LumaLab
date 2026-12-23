@@ -37,6 +37,7 @@ export async function mountHome(el) {
       <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')}</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden data-q="import"></label>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
+    <button class="banner glass fx-link" data-goto="effects">${icon('fx')}<div><b>Effects & vocal presets</b><small>AutoPitch, reverbs, EQ, compressor and 20+ presets — preview them on your track</small></div>${icon('chevron')}</button>
     <section><div class="sec-head"><h2>${t('Recent projects')}</h2><button class="link" data-goto="projects">${t('See all')}</button></div>
       <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || `<p class="muted">${t('Nothing yet — your sessions will appear here.')}</p>`}</div></section>
   </div>`;
