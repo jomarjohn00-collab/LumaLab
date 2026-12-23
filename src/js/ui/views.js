@@ -1,0 +1,317 @@
+// Home, Projects, Effects browser, Mastering and Settings screens.
+import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, fmtDb } from './dom.js';
+import { app, openProject, newProject, saveProject, commit, track } from '../state.js';
+import { store, audioRecord } from '../store/db.js';
+import { engine } from '../audio/engine.js';
+import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip } from '../model/project.js';
+import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS } from '../model/effects-def.js';
+import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
+import { addEffect, applyPreset } from './fxpanel.js';
+import { importAudioFile, autoLatencyMs } from './studio.js';
+import { renderMix, master, encode } from '../audio/render.js';
+import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
+import { Recorder } from '../audio/recorder.js';
+import { applyTheme, VERSION } from '../theme.js';
+
+const go = v => app.emit('navigate', v);
+
+/* ---------------- Home ---------------- */
+export async function mountHome(el) {
+  const projects = await store.listProjects();
+  const rec = await store.listRecovery();
+  const recoverable = rec.filter(r => { const p = projects.find(x => x.id === r.id); return !p || r.time > p.updated + 1000; });
+  el.innerHTML = `<div class="home">
+    <section class="hero glass">
+      <div class="logo-mark big" aria-hidden="true"></div>
+      <h1 class="brand">LUMALAB</h1>
+      <p class="tagline">RECORD. MIX. MASTER.</p>
+      <p class="muted">Your voice deserves a studio.</p>
+    </section>
+    ${recoverable.map(r => `<div class="banner glass warn"><div><b>Unsaved changes found</b><small>“${esc(r.project.name)}” · ${fmtDate(r.time)} — LumaLab closed before saving.</small></div><button class="btn primary sm" data-recover="${r.id}">Recover</button><button class="btn ghost sm" data-discard="${r.id}">Discard</button></div>`).join('')}
+    <section class="quick">
+      <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>Record vocals</b><small>New session, ready to record</small></button>
+      <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>Make a beat</b><small>Drum machine + bass</small></button>
+      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>Import audio</b><small>Start from a file</small><input type="file" accept="audio/*" hidden data-q="import"></label>
+      <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>Master a song</b><small>Import & master a track</small></button>
+    </section>
+    <section><div class="sec-head"><h2>Recent projects</h2><button class="link" data-goto="projects">See all</button></div>
+      <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || '<p class="muted">Nothing yet — your sessions will appear here.</p>'}</div></section>
+  </div>`;
+  el.onclick = async e => {
+    const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard]'); if (!b || b.tagName === 'INPUT') return;
+    if (b.dataset.goto) return go(b.dataset.goto);
+    if (b.dataset.open) { const p = await store.getProject(b.dataset.open); if (p) { await openProject(p); go('studio'); } return; }
+    if (b.dataset.recover) { const r = await store.getRecovery(b.dataset.recover); await store.saveProject(r.project); await openProject(r.project); toast('Project recovered'); go('studio'); return; }
+    if (b.dataset.discard) { await store.clearRecovery(b.dataset.discard); mountHome(el); return; }
+    const q = b.dataset.q;
+    if (q === 'record') { await newProject(); commit('Add track', p => createTrack(p, 'audio', 'Vocals')); go('studio'); toast('Tap ● to start recording'); }
+    if (q === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); const b2 = createTrack(p, 'bass', 'Bass'); addPatternClip(p, b2.id, 'notes', 0); }); go('studio'); }
+    if (q === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
+  };
+  $('[data-q=import]', el).onchange = async e => { if (!e.target.files[0]) return; await newProject(e.target.files[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of e.target.files) await importAudioFile(f, { newTrack: true }); };
+}
+
+const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
+  <span class="pcard-meta"><b>${esc(p.name)}</b><small>${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'} · ${fmtTime(projectDuration(p), false)} · ${fmtDate(p.updated)}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span>${icon('chevron')}</button>`;
+
+/* ---------------- Projects ---------------- */
+export async function mountProjects(el) {
+  const projects = await store.listProjects();
+  const folders = [...new Set(projects.map(p => p.folder || ''))].sort();
+  let filter = el.dataset.filter ?? 'all';
+  const list = projects.filter(p => filter === 'all' || (p.folder || '') === filter);
+  el.innerHTML = `<div class="projects">
+    <div class="sec-head"><h1>Projects</h1><div class="row-gap">
+      <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".lumalab,application/json" hidden data-import></label>
+      <button class="btn primary sm" data-new>${icon('plus')}<span>New</span></button></div></div>
+    ${folders.length > 1 || folders[0] ? `<div class="chips">${['all', ...folders].map(f => `<button class="chip ${f === filter ? 'on' : ''}" data-filter="${esc(f)}">${f === 'all' ? 'All' : f || 'No folder'}</button>`).join('')}</div>` : ''}
+    <div class="plist">${list.map(p => `<div class="prow glass ${app.project?.id === p.id ? 'current' : ''}">
+        ${projectCard(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`).join('') || '<p class="muted pad">No projects yet. Create one to start recording.</p>'}</div>
+    <p class="small muted">Projects are stored privately on this device (IndexedDB) and survive restarts. Export a project as a .lumalab file to back it up or move it to another device.</p>
+  </div>`;
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.new !== undefined) { const n = await prompt('New project', '', { placeholder: 'Project name', ok: 'Create' }); if (n) { await newProject(n); go('studio'); } return; }
+    if (b.dataset.filter !== undefined) { el.dataset.filter = b.dataset.filter; return mountProjects(el); }
+    if (b.dataset.open) { const p = await store.getProject(b.dataset.open); await openProject(p); go('studio'); return; }
+    if (b.dataset.menu) return projectMenu(b, b.dataset.menu, el);
+  };
+  $('[data-import]', el).onchange = async e => { const f = e.target.files[0]; if (f) { await importProjectFile(f); mountProjects(el); } };
+}
+
+async function projectMenu(anchor, id, el) {
+  const { menu } = await import('./dom.js');
+  const p = await store.getProject(id);
+  const isOpen = app.project?.id === id;
+  menu(anchor, [
+    { label: 'Open', icon: 'studio', action: async () => { await openProject(p); go('studio'); } },
+    { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename project', p.name); if (!n) return; if (isOpen) { app.project.name = n; await saveProject(); } else { p.name = n; await store.saveProject(p); } mountProjects(el); } },
+    { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
+    { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
+    { label: 'Export .lumalab file', icon: 'download', action: () => exportProjectFile(isOpen ? app.project : p) },
+    { label: 'Delete', icon: 'trash', danger: true, action: async () => { if (!(await confirmDlg('Delete project?', `“${p.name}” and its recordings will be permanently deleted from this device.`, { ok: 'Delete', danger: true }))) return; if (isOpen) { engine.stop(); app.project = null; } await store.deleteProject(id); await store.clearRecovery(id); await store.garbageCollect(); toast('Project deleted'); mountProjects(el); } },
+  ]);
+}
+
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
+
+export async function exportProjectFile(p) {
+  toast('Packing project…');
+  const audio = [];
+  for (const id of audioIdsOf(p)) { const a = await store.getAudio(id); if (a) audio.push({ ...a, channels: a.channels.map(b64) }); }
+  const blob = new Blob([JSON.stringify({ format: 'lumalab-project', version: 1, app: VERSION, project: p, audio })], { type: 'application/json' });
+  await shareOrDownload(blob, `${p.name.replace(/[^\w\- ]+/g, '').trim() || 'project'}.lumalab`);
+}
+
+async function importProjectFile(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.format !== 'lumalab-project') throw new Error('Not a LumaLab project file');
+    for (const a of data.audio) await store.putAudio({ ...a, channels: a.channels.map(unb64) });
+    const p = data.project; p.id = uid('prj'); p.name += ' (imported)';
+    await store.saveProject(p); toast(`Imported “${p.name}”`);
+  } catch (err) { toast(err.message || 'Import failed'); }
+}
+
+/* ---------------- Effects browser ---------------- */
+export function mountEffects(el) {
+  const favs = new Set(app.settings.favorites);
+  let q = el.dataset.q || '';
+  const match = (k, d) => !q || (d.name + ' ' + d.desc + ' ' + d.tag).toLowerCase().includes(q.toLowerCase());
+  const tile = ([k, d]) => `<div class="fx-tile glass"><button class="fx-add" data-fx="${k}"><span class="tag">${esc(d.tag)}</span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></button><button class="star ${favs.has(k) ? 'on' : ''}" data-star="${k}" aria-label="Favorite">${icon('star')}</button></div>`;
+  const favList = Object.entries(EFFECTS).filter(([k, d]) => favs.has(k) && match(k, d));
+  el.innerHTML = `<div class="effects">
+    <div class="sec-head"><h1>Effects</h1></div>
+    <label class="search glass">${icon('search')}<input placeholder="Search effects" value="${esc(q)}" data-search></label>
+    <p class="small muted">${app.project ? `Tap an effect to add it to <b>${esc(track(app.selectedTrack)?.name || 'the master bus')}</b>. Change the target by selecting a track in the Studio.` : 'Open a project to add effects to a track.'}</p>
+    <div class="chips cats">${FX_CATEGORIES.map(c => `<button class="chip" data-jump="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip" data-jump="presets">Presets</button></div>
+    ${favList.length ? `<section><h2>Favorites</h2><div class="fx-grid">${favList.map(tile).join('')}</div></section>` : ''}
+    <section id="cat-presets"><h2>Vocal chain presets</h2><p class="small muted">Complete effect chains — applying one replaces the track's current chain (undo is available).</p>
+      <div class="fx-grid">${Object.entries(CHAIN_PRESETS).filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).map(([n, chain]) => `<button class="fx-tile glass preset" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${chain.map(([t]) => EFFECTS[t].name).join(' → ')}</small></button>`).join('')}</div></section>
+    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'pitch' ? `<p class="small muted">AutoTune presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
+  </div>`;
+  const s = $('[data-search]', el);
+  s.oninput = () => { el.dataset.q = s.value; const pos = s.selectionStart; mountEffects(el); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(pos, pos); };
+  el.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.jump) return $(`#cat-${b.dataset.jump}`, el)?.scrollIntoView({ behavior: 'smooth' });
+    if (b.dataset.star) { favs.has(b.dataset.star) ? favs.delete(b.dataset.star) : favs.add(b.dataset.star); app.saveSettings({ favorites: [...favs] }); return mountEffects(el); }
+    if (!app.project) { toast('Open or create a project first'); return go('projects'); }
+    const target = track(app.selectedTrack) ? app.selectedTrack : 'master';
+    if (b.dataset.fx) addEffect(target, b.dataset.fx);
+    if (b.dataset.preset) applyPreset(target, b.dataset.preset);
+  };
+}
+
+/* ---------------- Mastering ---------------- */
+let mres = null, abSrc = null, abState = { which: 'B', playing: false, t0: 0, off: 0 };
+export function mountMastering(el) {
+  if (!app.project) {
+    el.innerHTML = `<div class="empty-state glass"><div class="perm-ic">${icon('master')}</div><h2>Mastering</h2><p class="muted">Open a project (or import a finished song into a new one) to master it. Everything runs on your device — free, no uploads.</p><button class="btn primary" data-goto="projects">Choose a project</button></div>`;
+    el.onclick = e => { if (e.target.closest('[data-goto]')) go('projects'); };
+    return;
+  }
+  const m = app.project.mastering;
+  if (mres && mres.projectId !== app.project.id) mres = null;
+  el.innerHTML = `<div class="mastering">
+    <div class="sec-head"><h1>Mastering</h1><span class="muted small">${esc(app.project.name)}</span></div>
+    <div class="m-presets">${Object.entries(MASTERING_PRESETS).map(([n, p]) => `<button class="m-preset glass ${m.preset === n ? 'on' : ''}" data-preset="${esc(n)}"><b>${esc(n)}</b><small>${esc(p.desc)}</small></button>`).join('')}</div>
+    <div class="glass pad-box">
+      <label class="ctl"><span>Intensity <b id="m-int">${m.intensity}</b></span><input type="range" min="0" max="100" step="1" value="${m.intensity}" data-int></label>
+      <div class="two"><label class="ctl"><span>Loudness target</span><select class="field" data-target>${LUFS_TARGETS.map(([v, l]) => `<option value="${v}" ${m.targetLufs === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="ctl"><span>True-peak ceiling</span><select class="field" data-ceil>${[-0.3, -0.5, -1, -1.5, -2].map(v => `<option value="${v}" ${m.ceilingDb === v ? 'selected' : ''}>${v} dBTP</option>`).join('')}</select></label></div>
+      <label class="switch"><input type="checkbox" data-enabled ${m.enabled ? 'checked' : ''}><span></span>Apply mastering when exporting the mix</label>
+      <button class="btn primary wide" data-run>${icon('wand')} Master preview</button>
+      <div class="progress" hidden><i></i><span></span></div>
+    </div>
+    <div class="glass pad-box ${mres ? '' : 'hidden'}" id="m-result">${mres ? resultHtml(mres) : ''}</div>
+    <p class="small muted">Chain: high-pass → 3-band EQ → glue compressor → mid/side width → loudness normalisation (ITU-R BS.1770 / EBU R128 gating) → look-ahead true-peak limiter. A = your mix, B = mastered.</p>
+  </div>`;
+  const save = (label, fn) => { commit(label, () => fn(app.project.mastering), { render: false }); };
+  el.oninput = e => { if (e.target.dataset.int !== undefined) $('#m-int', el).textContent = e.target.value; };
+  el.onchange = e => {
+    const d = e.target.dataset;
+    if (d.int !== undefined) save('Mastering intensity', ms => (ms.intensity = +e.target.value));
+    if (d.target !== undefined) save('Loudness target', ms => (ms.targetLufs = +e.target.value));
+    if (d.ceil !== undefined) save('Ceiling', ms => (ms.ceilingDb = +e.target.value));
+    if (d.enabled !== undefined) save('Mastering on/off', ms => (ms.enabled = e.target.checked));
+  };
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.preset) { save('Mastering preset', ms => { ms.preset = b.dataset.preset; ms.targetLufs = MASTERING_PRESETS[b.dataset.preset].target; }); return mountMastering(el); }
+    if (b.dataset.run !== undefined) return runMaster(el);
+    if (b.dataset.ab) return abToggle(el, b.dataset.ab);
+    if (b.dataset.abplay !== undefined) return abPlay(el);
+    if (b.dataset.mexp) return exportMastered(b.dataset.mexp);
+  };
+}
+
+const resultHtml = r => `<div class="m-stats">
+    <div><small>Before (A)</small><b>${fmtDb(r.before.lufs)} LUFS</b><span>${fmtDb(r.before.truePeakDb)} dBTP</span></div>
+    <div class="arrow">→</div>
+    <div class="after"><small>After (B)</small><b>${fmtDb(r.after.lufs)} LUFS</b><span>${fmtDb(r.after.truePeakDb)} dBTP</span></div></div>
+  <div class="ab"><button class="btn primary" data-abplay>${icon(abState.playing ? 'stop' : 'play')}<span>${abState.playing ? 'Stop' : 'Play'}</span></button>
+    <div class="seg glass"><button data-ab="A" class="${abState.which === 'A' ? 'on' : ''}">A · Original</button><button data-ab="B" class="${abState.which === 'B' ? 'on' : ''}">B · Mastered</button></div></div>
+  <p class="small muted">${esc(r.preset)} · intensity ${r.intensity} · gain ${r.gainDb >= 0 ? '+' : ''}${r.gainDb.toFixed(1)} dB before limiting</p>
+  <div class="row-gap"><button class="btn ghost sm" data-mexp="wav">${icon('download')} Export WAV</button><button class="btn ghost sm" data-mexp="mp3">${icon('download')} Export MP3</button></div>`;
+
+async function runMaster(el) {
+  const prog = $('.progress', el), bar = $('i', prog), lab = $('span', prog);
+  const step = (t, x) => { prog.hidden = false; lab.textContent = t; bar.style.width = x * 100 + '%'; };
+  abStop();
+  try {
+    await engine.init(); await engine.resume();
+    step('Rendering your mix…', 0.15);
+    const sr = engine.ctx.sampleRate;
+    const mix = await renderMix(app.project, { sampleRate: sr });
+    step('Mastering (EQ, compression, loudness, limiter)…', 0.5);
+    const r = await master(mix, app.project.mastering);
+    mres = { ...r, mix, projectId: app.project.id, preset: app.project.mastering.preset, intensity: app.project.mastering.intensity };
+    step('Done', 1); setTimeout(() => (prog.hidden = true), 500);
+    const box = $('#m-result', el); box.classList.remove('hidden'); box.innerHTML = resultHtml(mres);
+  } catch (err) { console.error(err); toast(err.message || 'Mastering failed'); prog.hidden = true; }
+}
+
+function abStop() { try { abSrc?.a.stop(); abSrc?.b.stop(); } catch { /* */ } abSrc = null; abState.playing = false; }
+function abPlay(el) {
+  if (!mres) return;
+  if (abState.playing) { abStop(); } else {
+    engine.stop();
+    const ctx = engine.ctx, a = ctx.createBufferSource(), b = ctx.createBufferSource(), ga = ctx.createGain(), gb = ctx.createGain();
+    a.buffer = mres.mix; b.buffer = mres.buffer; a.connect(ga).connect(ctx.destination); b.connect(gb).connect(ctx.destination);
+    ga.gain.value = abState.which === 'A' ? 1 : 0; gb.gain.value = abState.which === 'B' ? 1 : 0;
+    const t = ctx.currentTime + 0.05; a.start(t); b.start(t);
+    abSrc = { a, b, ga, gb }; abState.playing = true;
+    b.onended = () => { if (abSrc?.b === b) { abState.playing = false; const box = $('#m-result', el); if (box) box.innerHTML = resultHtml(mres); } };
+  }
+  $('#m-result', el).innerHTML = resultHtml(mres);
+}
+function abToggle(el, which) {
+  abState.which = which;
+  if (abSrc) { const t = engine.ctx.currentTime; abSrc.ga.gain.setTargetAtTime(which === 'A' ? 1 : 0, t, 0.02); abSrc.gb.gain.setTargetAtTime(which === 'B' ? 1 : 0, t, 0.02); }
+  $('#m-result', el).innerHTML = resultHtml(mres);
+}
+async function exportMastered(format) {
+  if (!mres) return;
+  toast(format === 'mp3' ? 'Encoding MP3…' : 'Writing WAV…');
+  const blob = await encode(mres.buffer, { format, bitDepth: app.settings.bitDepth, kbps: app.settings.mp3kbps });
+  await shareOrDownload(blob, `${app.project.name.replace(/[^\w\- ]+/g, '').trim() || 'master'}_mastered.${format}`, { preferShare: true });
+}
+export const stopMasteringPreview = abStop;
+
+/* ---------------- Settings ---------------- */
+const ACCENTS = ['#8b5cff', '#ff3b6b', '#22c3e6', '#2bd98f', '#ffc23d', '#ff7a3d', '#3d8bff', '#ff5cc8', '#ffffff'];
+export async function mountSettings(el) {
+  const st = app.settings;
+  const est = await store.estimate();
+  const perm = await micPermission();
+  el.innerHTML = `<div class="settings">
+    <div class="sec-head"><h1>Settings</h1></div>
+    <section class="glass pad-box"><h2>Appearance</h2>
+      <div class="ctl"><span>Accent color</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch ${c === st.accent ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Custom color"><input type="color" value="${st.accent}" data-accent-custom></label></div></div>
+      <label class="ctl"><span>Background</span><select class="field" data-bg><option value="black" ${st.background === 'black' ? 'selected' : ''}>Pure black</option><option value="glass" ${st.background === 'glass' ? 'selected' : ''}>Liquid glass glow</option><option value="aurora" ${st.background === 'aurora' ? 'selected' : ''}>Aurora (animated)</option></select></label>
+      <label class="ctl"><span>Performance mode</span><select class="field" data-lowpower><option value="auto" ${st.lowPower === 'auto' ? 'selected' : ''}>Auto (detect low-end devices)</option><option value="on" ${st.lowPower === 'on' ? 'selected' : ''}>Light — no blur/animations</option><option value="off" ${st.lowPower === 'off' ? 'selected' : ''}>Full effects</option></select></label>
+    </section>
+    <section class="glass pad-box"><h2>Recording</h2>
+      <div class="row-between"><span>Microphone permission: <b>${esc(perm)}</b></span>${perm !== 'granted' ? `<button class="btn sm" data-perm>${perm === 'denied' && isNative() ? 'Open app settings' : 'Allow'}</button>` : ''}</div>
+      <label class="ctl"><span>Default input</span><select class="field" data-input><option value="">System default</option></select></label>
+      <div class="small muted" id="set-native"></div>
+      <div class="two"><label class="ctl"><span>Channels</span><select class="field" data-ch><option value="1" ${st.recordChannels === 1 ? 'selected' : ''}>Mono</option><option value="2" ${st.recordChannels === 2 ? 'selected' : ''}>Stereo</option></select></label>
+      <label class="ctl"><span>Count-in</span><select class="field" data-countin>${[0, 1, 2].map(v => `<option value="${v}" ${st.countIn === v ? 'selected' : ''}>${v ? v + ' bar' + (v > 1 ? 's' : '') : 'Off'}</option>`).join('')}</select></label></div>
+      <label class="ctl"><span>Latency compensation <b id="lat-v">${st.latencyMs ?? autoLatencyMs()} ms${st.latencyMs == null ? ' (auto)' : ''}</b></span><input type="range" min="0" max="400" step="1" value="${st.latencyMs ?? autoLatencyMs()}" data-lat></label>
+      <div class="row-gap"><button class="btn ghost sm" data-latauto>Use auto estimate</button></div>
+      <p class="small muted">Recorded takes are shifted earlier by this amount so they line up with the beat. If your vocals sound late against the track, increase it.</p>
+      <label class="switch"><input type="checkbox" data-mon ${st.monitoring ? 'checked' : ''}><span></span>Monitor input while recording (headphones recommended)</label>
+    </section>
+    <section class="glass pad-box"><h2>Audio engine</h2>
+      <div class="two"><label class="ctl"><span>Sample rate</span><select class="field" data-sr>${['auto', 44100, 48000].map(v => `<option value="${v}" ${String(st.sampleRate) === String(v) ? 'selected' : ''}>${v === 'auto' ? 'Device default' : v / 1000 + ' kHz'}</option>`).join('')}</select></label>
+      <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
+      <p class="small muted" id="eng-info"></p>
+    </section>
+    <section class="glass pad-box"><h2>Projects & export</h2>
+      <label class="switch"><input type="checkbox" data-autosave ${st.autosave ? 'checked' : ''}><span></span>Autosave projects (crash-recovery snapshots are always kept)</label>
+      <p class="small muted">Storage used: ${est ? `${(est.usage / 1048576).toFixed(1)} MB of ${(est.quota / 1073741824).toFixed(1)} GB available` : 'unknown'}.</p>
+      <button class="btn ghost sm" data-gc>Clean up unused recordings</button>
+    </section>
+    <section class="glass pad-box"><h2>About LumaLab ${VERSION}</h2>
+      <p>LUMALAB — RECORD. MIX. MASTER. Your voice deserves a studio.</p>
+      <p class="small muted">Free and private: recording, effects, mastering and export all run on your device. No account, no uploads, no paid APIs. MP3 encoding by lamejs (LGPL).</p>
+      <details><summary>Browser vs Android app</summary><ul class="small muted limits">
+        <li><b>USB microphones:</b> Android app lists every input via AudioManager (USB flagged) and reacts to plug/unplug. Browsers only show what MediaDevices exposes; labels appear after mic permission.</li>
+        <li><b>Latency:</b> both use the Web Audio engine; round-trip latency depends on the device. Use latency compensation above.</li>
+        <li><b>Background:</b> recording/playback may pause when the app or tab goes to the background (Android may suspend the WebView; browsers throttle hidden tabs).</li>
+        <li><b>Export:</b> Android opens the share sheet; browsers download or use Web Share. AAC isn't available (no built-in encoder).</li>
+        <li><b>Storage:</b> browser storage can be cleared by the browser under pressure; LumaLab requests persistent storage. Back up with .lumalab export.</li>
+      </ul></details>
+    </section>
+  </div>`;
+  const sel = $('[data-input]', el);
+  Recorder.listInputs().then(list => { sel.insertAdjacentHTML('beforeend', list.filter(d => d.deviceId && d.deviceId !== 'default').map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === st.inputDeviceId ? 'selected' : ''}>${d.usb ? 'USB · ' : ''}${esc(d.label)}</option>`).join('')); });
+  nativeInputs().then(n => { if (n.length) $('#set-native', el).innerHTML = `Android inputs: ${n.map(d => `${esc(d.name)} <span class="tag">${esc(d.typeName)}${d.sampleRates?.length ? ' · ' + d.sampleRates.map(r => r / 1000 + 'k').join('/') : ''}</span>`).join(', ')}`; });
+  const info = $('#eng-info', el);
+  if (engine.ctx) info.textContent = `Running at ${engine.ctx.sampleRate} Hz · output latency ≈ ${Math.round(((engine.ctx.baseLatency || 0) + (engine.ctx.outputLatency || 0)) * 1000)} ms. Changes apply after restarting the app.`;
+  nativeAudioInfo().then(a => { if (a) info.textContent += ` Device native rate ${a.outputSampleRate} Hz, ${a.framesPerBuffer} frames/buffer${a.lowLatency ? ', low-latency audio supported' : ''}${a.proAudio ? ', pro-audio' : ''}.`; });
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.accent) { app.saveSettings({ accent: b.dataset.accent }); applyTheme(); mountSettings(el); }
+    if (b.dataset.perm !== undefined) { if ((await micPermission()) === 'denied' && isNative()) openAppSettings(); else { const r = await requestMic(); toast(r === 'granted' ? 'Microphone allowed' : 'Permission not granted'); mountSettings(el); } }
+    if (b.dataset.latauto !== undefined) { app.saveSettings({ latencyMs: null }); mountSettings(el); }
+    if (b.dataset.gc !== undefined) { await store.garbageCollect(); toast('Unused recordings removed'); mountSettings(el); }
+  };
+  el.oninput = e => { const d = e.target.dataset; if (d.lat !== undefined) $('#lat-v', el).textContent = e.target.value + ' ms'; if (d.accentCustom !== undefined) { app.saveSettings({ accent: e.target.value }); applyTheme(); } };
+  el.onchange = e => {
+    const d = e.target.dataset, v = e.target.value;
+    if (d.bg !== undefined) { app.saveSettings({ background: v }); applyTheme(); }
+    if (d.lowpower !== undefined) { app.saveSettings({ lowPower: v }); applyTheme(); }
+    if (d.input !== undefined) app.saveSettings({ inputDeviceId: v, inputLabel: e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '' });
+    if (d.ch !== undefined) app.saveSettings({ recordChannels: +v });
+    if (d.countin !== undefined) app.saveSettings({ countIn: +v });
+    if (d.lat !== undefined) app.saveSettings({ latencyMs: +v });
+    if (d.mon !== undefined) app.saveSettings({ monitoring: e.target.checked });
+    if (d.sr !== undefined) { app.saveSettings({ sampleRate: v }); toast('Restart LumaLab to apply'); }
+    if (d.lh !== undefined) { app.saveSettings({ latencyHint: v }); toast('Restart LumaLab to apply'); }
+    if (d.autosave !== undefined) app.saveSettings({ autosave: e.target.checked });
+  };
+}
+export { createProject, audioRecord, sheet, $$ };

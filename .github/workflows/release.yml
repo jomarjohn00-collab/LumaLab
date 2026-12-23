@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)publish, e.g. v1.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  publish:
+    name: Publish GitHub Release
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create release and attach APK/AAB
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ls -la artifacts
+          (cd artifacts && sha256sum * > SHA256SUMS.txt)
+          NOTES=$(awk '/^## /{n++} n==1' CHANGELOG.md)
+          [ -z "$NOTES" ] && NOTES="LumaLab $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* --title "LumaLab $TAG" --notes "$NOTES
+
+          **Downloads:** \`LumaLab-*-debug.apk\` installs directly on Android 8.0+. Release APK/AAB are signed only when the repository signing secrets are configured (otherwise their names end in \`-unsigned\`)."
+          fi

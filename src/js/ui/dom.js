@@ -1,0 +1,114 @@
+// Tiny DOM helpers: element builder, sheets, menus, toasts, dialogs, icons.
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export function h(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+
+const P = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+export const ICONS = {
+  home: P('<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>'),
+  studio: P('<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>'),
+  folder: P('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  fx: P('<path d="M4 20l6-16M14 8h6M14 8l6 8M20 8l-6 8"/><path d="M5 12h6"/>'),
+  master: P('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
+  settings: P('<circle cx="12" cy="12" r="3"/><path d="M12 2l2.2 2.6 3.4-.5.9 3.3 3 1.7-1.3 3.1 1.3 3.1-3 1.7-.9 3.3-3.4-.5L12 22l-2.2-2.6-3.4.5-.9-3.3-3-1.7L3.8 12 2.5 8.9l3-1.7.9-3.3 3.4.5z"/>'),
+  mic: P('<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>'),
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>',
+  rec: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>',
+  toStart: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="3" height="16" rx="1"/><path d="M20 5v14a1 1 0 0 1-1.6.8L9 12.8a1 1 0 0 1 0-1.6l9.4-7A1 1 0 0 1 20 5z"/></svg>',
+  undo: P('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
+  redo: P('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
+  metro: P('<path d="M9 3h6l4 18H5z"/><path d="M12 15l5-9"/><path d="M7 15h10"/>'),
+  plus: P('<path d="M12 5v14M5 12h14"/>'),
+  mixer: P('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+  more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>',
+  back: P('<path d="M15 18l-6-6 6-6"/>'),
+  share: P('<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>'),
+  download: P('<path d="M12 3v13M7 11l5 5 5-5"/><path d="M5 21h14"/>'),
+  upload: P('<path d="M12 16V3M7 8l5-5 5 5"/><path d="M5 21h14"/>'),
+  trash: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
+  copy: P('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
+  split: P('<path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/>'),
+  drums: P('<ellipse cx="12" cy="9" rx="8" ry="3"/><path d="M4 9v6c0 1.7 3.6 3 8 3s8-1.3 8-3V9"/><path d="M17 3l-3 5M7 3l3 5"/>'),
+  keys: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v10M13 4v10M18 4v10M8 14v6M13 14v6"/>'),
+  bass: P('<path d="M19 3l2 2-7 7"/><path d="M14 12a4 4 0 1 1-5.7 5.6A4 4 0 0 0 4 13a3 3 0 0 1 5-3.5 3 3 0 0 1 5 2.5z"/>'),
+  check: P('<path d="M5 12l5 5 9-10"/>'),
+  x: P('<path d="M6 6l12 12M18 6L6 18"/>'),
+  headphones: P('<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><rect x="3" y="14" width="4" height="7" rx="2"/><rect x="17" y="14" width="4" height="7" rx="2"/>'),
+  edit: P('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
+  star: P('<path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.5 6.5 20.4l1-6.3L3 9.7l6.2-.9z"/>'),
+  magnet: P('<path d="M6 3v8a6 6 0 0 0 12 0V3"/><path d="M6 7h4M14 7h4"/>'),
+  zoomIn: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4M11 8v6M8 11h6"/>'),
+  zoomOut: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4M8 11h6"/>'),
+  wand: P('<path d="M15 4V2M15 10V8M11 6h2M17 6h2"/><path d="M3 21l12-12"/>'),
+  search: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/>'),
+  usb: P('<path d="M12 2v15"/><path d="M8 6l4-4 4 4"/><path d="M7 10v3l5 3 5-3v-3"/><circle cx="12" cy="20" r="2"/>'),
+  chevron: P('<path d="M9 6l6 6-6 6"/>'),
+};
+export const icon = n => ICONS[n] || '';
+
+let toastTimer = null;
+export function toast(msg, ms = 2600) {
+  let t = $('#toast');
+  if (!t) { t = h('<div id="toast" role="status" aria-live="polite"></div>'); document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+/** bottom sheet; returns {el, close}. content is an HTML string or element */
+export function sheet(content, { title = '', full = false, onClose, cls = '' } = {}) {
+  const wrap = h(`<div class="sheet-wrap"><div class="sheet-backdrop"></div><section class="sheet glass ${full ? 'full' : ''} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <header class="sheet-head"><h2>${esc(title)}</h2><button class="icon-btn sheet-close" aria-label="Close">${icon('x')}</button></header>
+    <div class="sheet-body"></div></section></div>`);
+  const body = $('.sheet-body', wrap);
+  if (typeof content === 'string') body.innerHTML = content; else if (content) body.appendChild(content);
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 220); onClose?.(); sheetStack.splice(sheetStack.indexOf(api), 1); };
+  $('.sheet-backdrop', wrap).onclick = close; $('.sheet-close', wrap).onclick = close;
+  const api = { el: wrap, body, close };
+  sheetStack.push(api);
+  return api;
+}
+export const sheetStack = [];
+export const closeTopSheet = () => { const s = sheetStack[sheetStack.length - 1]; if (s) { s.close(); return true; } return false; };
+
+/** popup menu anchored to an element: items [{label, icon, danger, action}] */
+export function menu(anchor, items) {
+  document.querySelector('.popmenu')?.remove();
+  const m = h(`<div class="popmenu glass" role="menu">${items.map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`).join('')}</div>`);
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect(), mw = 220, mh = m.offsetHeight;
+  let top = r.bottom + 6; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+  const off = e => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off, true); } };
+  setTimeout(() => document.addEventListener('pointerdown', off, true));
+  m.onclick = e => { const b = e.target.closest('button'); if (!b) return; m.remove(); document.removeEventListener('pointerdown', off, true); items[+b.dataset.i].action(); };
+}
+
+export function prompt(title, value = '', { placeholder = '', ok = 'Save' } = {}) {
+  return new Promise(res => {
+    const s = sheet(`<form class="dlg"><input class="field" name="v" value="${esc(value)}" placeholder="${esc(placeholder)}" maxlength="80" autocomplete="off"><div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">${esc(ok)}</button></div></form>`, { title, onClose: () => res(null) });
+    const f = $('form', s.body), inp = $('input', f);
+    setTimeout(() => { inp.focus(); inp.select(); }, 60);
+    $('[data-c]', f).onclick = () => s.close();
+    f.onsubmit = e => { e.preventDefault(); const v = inp.value.trim(); res(v || null); s.close(); };
+  });
+}
+
+export function confirmDlg(title, text, { ok = 'OK', danger = false } = {}) {
+  return new Promise(res => {
+    let done = false;
+    const s = sheet(`<div class="dlg"><p class="muted">${esc(text)}</p><div class="row-end"><button class="btn ghost" data-c>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(ok)}</button></div></div>`, { title, onClose: () => { if (!done) res(false); } });
+    $('[data-c]', s.body).onclick = () => s.close();
+    $('[data-ok]', s.body).onclick = () => { done = true; res(true); s.close(); };
+  });
+}
+
+export const fmtTime = (t, tenths = true) => { t = Math.max(0, t); const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2, '0')}:${(tenths ? s.toFixed(1) : Math.floor(s).toString()).padStart(tenths ? 4 : 2, '0')}`; };
+export const fmtDate = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+export const fmtDb = v => (Number.isFinite(v) ? v.toFixed(1) : '−∞');

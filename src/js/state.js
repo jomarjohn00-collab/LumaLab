@@ -1,0 +1,109 @@
+// App state: current project, undo history, settings, autosave + crash-recovery snapshots.
+import { History, createProject, uid } from './model/project.js';
+import { store } from './store/db.js';
+import { engine } from './audio/engine.js';
+
+const SETTINGS_KEY = 'lumalab.settings.v1';
+export const DEFAULT_SETTINGS = {
+  accent: '#8b5cff', background: 'black', lowPower: 'auto', autosave: true,
+  inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
+  latencyMs: null, sampleRate: 'auto', latencyHint: 'interactive',
+  exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
+  favorites: [], snap: true, zoom: 60, onboarded: false,
+};
+
+export const app = new (class extends EventTarget {
+  constructor() {
+    super();
+    this.project = null; this.history = new History(120); this.dirty = false;
+    this.selectedTrack = null; this.selectedClip = null; this.view = 'home';
+    this.settings = { ...DEFAULT_SETTINGS, ...safeParse(localStorage.getItem(SETTINGS_KEY)) };
+    this._snapTimer = null; this._saveTimer = null;
+  }
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+  saveSettings(patch = {}) { Object.assign(this.settings, patch); localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); this.emit('settings'); }
+})();
+
+function safeParse(s) { try { return JSON.parse(s) || {}; } catch { return {}; } }
+
+export const track = id => app.project?.tracks.find(t => t.id === id);
+
+/** mutate the project with undo support */
+export function commit(label, fn, { render = true } = {}) {
+  if (!app.project) return;
+  app.history.push(app.project, label);
+  const r = fn(app.project);
+  changed({ render });
+  return r;
+}
+
+/** call after any change (already in history or not undoable, e.g. slider drags) */
+export function changed({ render = true } = {}) {
+  app.dirty = true;
+  engine.project = app.project;
+  engine.sync();
+  if (render) app.emit('change');
+  scheduleSnapshot();
+}
+
+export function snapshotForUndo(label) { if (app.project) app.history.push(app.project, label); }
+
+export function undo() {
+  const r = app.history.undo(app.project); if (!r) return null;
+  replaceProject(r.state); return r.label;
+}
+export function redo() {
+  const r = app.history.redo(app.project); if (!r) return null;
+  replaceProject(r.state); return r.label;
+}
+function replaceProject(state) {
+  app.project = state;
+  if (app.selectedClip && !state.clips.some(c => c.id === app.selectedClip)) app.selectedClip = null;
+  if (app.selectedTrack && !state.tracks.some(t => t.id === app.selectedTrack)) app.selectedTrack = state.tracks[0]?.id || null;
+  changed();
+}
+
+function scheduleSnapshot() {
+  clearTimeout(app._snapTimer);
+  app._snapTimer = setTimeout(async () => {
+    if (!app.project) return;
+    try { await store.saveRecovery(app.project); } catch (e) { console.warn('recovery snapshot failed', e); }
+  }, 700);
+  if (app.settings.autosave) {
+    clearTimeout(app._saveTimer);
+    app._saveTimer = setTimeout(() => saveProject({ quiet: true }), 4000);
+  }
+}
+
+export async function saveProject({ quiet = false } = {}) {
+  if (!app.project) return;
+  clearTimeout(app._saveTimer);
+  await store.saveProject(app.project);
+  app.dirty = false;
+  app.emit('saved', { quiet });
+}
+
+export async function openProject(p) {
+  if (app.project && app.dirty) await saveProject({ quiet: true });
+  await engine.init(engineOpts());
+  app.project = p; app.history.reset(); app.dirty = false;
+  app.selectedTrack = p.tracks[0]?.id || null; app.selectedClip = null;
+  engine.setProject(p);
+  localStorage.setItem('lumalab.last', p.id);
+  app.emit('project');
+}
+
+export async function newProject(name) {
+  const p = createProject(name || `Session ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`);
+  await store.saveProject(p);
+  await openProject(p);
+  store.persist();
+  return p;
+}
+
+export function engineOpts() {
+  const s = app.settings;
+  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : Number(s.sampleRate) };
+}
+
+export { uid };

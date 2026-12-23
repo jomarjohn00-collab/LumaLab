@@ -1,0 +1,31 @@
+# Building and deploying the web app
+
+The web app is plain HTML/CSS and native ES modules (plus AudioWorklet and Web Worker modules) — no bundler is needed. `npm run build` copies `src/` to `dist/`, checks that every relative import resolves (a broken path fails the build), writes `version.json` and the service-worker asset list.
+
+```bash
+npm ci
+npm test           # node --test "tests/*.test.mjs"
+npm run build      # -> dist/
+npm run serve      # build + serve dist/ on http://localhost:8080
+```
+
+Any static host works (GitHub Pages, Netlify, Cloudflare Pages, nginx). Requirements:
+- Serve over **HTTPS** (microphone, AudioWorklet and service worker need a secure context; `localhost` is fine for development).
+- `.js` files must be served as `text/javascript` (default on all common hosts).
+
+## Browser end-to-end smoke test
+
+`tests/e2e/smoke.py` drives the built app in headless Chromium with a fake microphone: records a take with count-in, pauses/resumes, splits, undoes/redoes, applies an AutoTune vocal chain, builds a drum pattern and a synth line, plays the mix, exports WAV and MP3, masters it and checks the project survives a reload.
+
+```bash
+pip install playwright && python3 -m playwright install --with-deps chromium
+npm run build && python3 tests/e2e/smoke.py      # screenshots in tests/e2e/shots/
+```
+
+## GitHub Pages
+
+`.github/workflows/web.yml` runs on every push to `main`: unit tests → build → browser smoke test → deploy `dist/` with `actions/deploy-pages`.
+
+**One-time setup:** in the repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Until that is done the *Deploy to GitHub Pages* job fails with a "Pages not enabled / Not Found" error (tests and build still pass). After enabling it, re-run the workflow (Actions → Web → Re-run all jobs).
+
+The site is published at `https://jomarjohn00-collab.github.io/LumaLab/`.

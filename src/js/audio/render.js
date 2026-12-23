@@ -1,0 +1,120 @@
+// Offline rendering: full mix, single tracks, mastering chain, and export encoding (WAV / MP3).
+import { MixGraph, scheduleClips } from './graph.js';
+import { ensureWorklets } from './effects.js';
+import { renderPatternClip } from './instruments.js';
+import { engine } from './engine.js';
+import { projectDuration } from '../model/project.js';
+import { scaledPreset } from '../model/mastering-def.js';
+import { encodeWav } from '../dsp/wav.js';
+
+let reqId = 0;
+function workerCall(worker, msg, transfer = [], onProgress) {
+  return new Promise((resolve, reject) => {
+    const id = ++reqId;
+    const h = e => {
+      if (e.data.id !== id) return;
+      if ('progress' in e.data) { onProgress?.(e.data.progress); return; }
+      worker.removeEventListener('message', h);
+      e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.result);
+    };
+    worker.addEventListener('message', h);
+    worker.postMessage({ ...msg, id }, transfer);
+  });
+}
+let dspW = null, mp3W = null;
+const dspWorker = () => (dspW ??= new Worker(new URL('./dsp-worker.js', import.meta.url), { type: 'module' }));
+const mp3Worker = () => (mp3W ??= new Worker(new URL('./mp3-worker.js', import.meta.url)));
+
+const chansOf = buf => Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i).slice());
+const bufferOf = (chans, sr) => { const b = new AudioBuffer({ numberOfChannels: chans.length, length: chans[0].length, sampleRate: sr }); chans.forEach((c, i) => b.copyToChannel(c, i)); return b; };
+
+export async function analyze(buf) {
+  const chans = chansOf(buf);
+  return workerCall(dspWorker(), { cmd: 'analyze', chans, sr: buf.sampleRate }, chans.map(c => c.buffer));
+}
+
+/** collect buffers (audio from the store, pattern clips rendered at `sr`) */
+async function buffersFor(project, sr) {
+  const map = new Map();
+  for (const c of project.clips) {
+    if (c.kind === 'audio') { const b = await engine.loadAudio(c.audioId); if (b) map.set(c.audioId, b); }
+    else map.set(c.id, await renderPatternClip(c, project.bpm, sr, project.tracks.find(t => t.id === c.trackId)?.instrument));
+  }
+  return map;
+}
+
+/** trim trailing near-silence (keeps reverb tails up to -80 dBFS) */
+function trimTail(buf, minLen) {
+  const thr = 1e-4; let last = minLen;
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = d.length - 1; i > last; i--) if (Math.abs(d[i]) > thr) { last = i; break; } }
+  const len = Math.min(buf.length, last + Math.round(buf.sampleRate * 0.05));
+  if (len >= buf.length) return buf;
+  return bufferOf(chansOf(buf).map(c => c.subarray(0, len)), buf.sampleRate);
+}
+
+/**
+ * Render the project (or some tracks) through the same graph used live.
+ * @param {object} o {sampleRate, trackIds?: string[], masterFx?: boolean, respectMute?: boolean}
+ */
+export async function renderMix(project, o = {}) {
+  const sr = o.sampleRate || 48000;
+  const dur = projectDuration(project);
+  if (dur <= 0) throw new Error('Nothing to render yet: record or add a clip first.');
+  const p = structuredClone(project);
+  if (o.trackIds) { for (const t of p.tracks) { t.solo = false; t.mute = !o.trackIds.includes(t.id); } }
+  if (o.masterFx === false) p.master.fx = [];
+  const tail = 3, ctx = new OfflineAudioContext(2, Math.ceil((dur + tail) * sr), sr);
+  await ensureWorklets(ctx);
+  const graph = new MixGraph(ctx, { meters: false });
+  graph.sync(p);
+  const buffers = await buffersFor(p, sr);
+  scheduleClips(ctx, graph, p, buffers, 0, 0, o.trackIds ? { trackFilter: new Set(o.trackIds) } : {});
+  const out = await ctx.startRendering();
+  return trimTail(out, Math.round(dur * sr));
+}
+
+/**
+ * Mastering: EQ -> glue compressor -> M/S width (Web Audio, offline) then loudness normalisation + true-peak limiter (worker).
+ * @returns {{buffer: AudioBuffer, before: object, after: object, gainDb: number}}
+ */
+export async function master(mixBuf, settings) {
+  const sr = mixBuf.sampleRate, s = scaledPreset(settings.preset, settings.intensity);
+  const ctx = new OfflineAudioContext(2, mixBuf.length, sr);
+  const src = ctx.createBufferSource(); src.buffer = mixBuf;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 25; hp.Q.value = 0.7;
+  const lo = ctx.createBiquadFilter(); lo.type = 'lowshelf'; lo.frequency.value = s.eq.lowFreq; lo.gain.value = s.eq.low;
+  const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = s.eq.midFreq; mid.Q.value = 0.8; mid.gain.value = s.eq.mid;
+  const hi = ctx.createBiquadFilter(); hi.type = 'highshelf'; hi.frequency.value = s.eq.highFreq; hi.gain.value = s.eq.high;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = s.comp.threshold; comp.ratio.value = s.comp.ratio; comp.attack.value = s.comp.attack / 1000; comp.release.value = s.comp.release / 1000; comp.knee.value = 8;
+  // mid/side width
+  const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2), g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
+  const k = s.width / 2;
+  const LtoL = g(0.5 + k), RtoL = g(0.5 - k), LtoR = g(0.5 - k), RtoR = g(0.5 + k);
+  src.connect(hp).connect(lo).connect(mid).connect(hi).connect(comp).connect(split);
+  split.connect(LtoL, 0).connect(merge, 0, 0); split.connect(RtoL, 1).connect(merge, 0, 0);
+  split.connect(LtoR, 0).connect(merge, 0, 1); split.connect(RtoR, 1).connect(merge, 0, 1);
+  merge.connect(ctx.destination);
+  src.start();
+  const processed = await ctx.startRendering();
+  const before = await analyze(mixBuf);
+  const chans = chansOf(processed);
+  const r = await workerCall(dspWorker(), { cmd: 'finish', chans, sr, target: settings.targetLufs ?? s.target, ceilingDb: settings.ceilingDb ?? -1 }, chans.map(c => c.buffer));
+  return { buffer: bufferOf(r.chans, sr), before, after: r.after, gainDb: r.gainDb };
+}
+
+/** Encode an AudioBuffer. format: 'wav' | 'mp3' */
+export async function encode(buf, { format = 'wav', bitDepth = 24, kbps = 192 } = {}, onProgress) {
+  const chans = chansOf(buf);
+  if (format === 'mp3') return workerCall(mp3Worker(), { chans, sr: buf.sampleRate, kbps }, chans.map(c => c.buffer), onProgress);
+  return new Blob([encodeWav(chans, buf.sampleRate, bitDepth)], { type: 'audio/wav' });
+}
+
+/** Full export pipeline used by the Export sheet and the track menu. */
+export async function renderForExport(project, { sampleRate = 48000, trackIds, withMastering = false } = {}) {
+  const mix = await renderMix(project, { sampleRate, trackIds, masterFx: !trackIds });
+  if (withMastering && !trackIds) return (await master(mix, project.mastering)).buffer;
+  return mix;
+}
+
+export { bufferOf, chansOf };

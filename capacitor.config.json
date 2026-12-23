@@ -1,0 +1,13 @@
+{
+  "appId": "com.lumalab.studio",
+  "appName": "LumaLab",
+  "webDir": "dist",
+  "backgroundColor": "#000000",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false,
+    "minWebViewVersion": 91
+  },
+  "plugins": {}
+}

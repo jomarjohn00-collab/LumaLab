@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-bg="black">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="LUMALAB — RECORD. MIX. MASTER. A free multitrack music studio: record vocals (USB mics too), AutoTune, effects, drum machine, synths, mixing and mastering. Your voice deserves a studio.">
+  <title>LumaLab — Record. Mix. Master.</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="modulepreload" href="js/main.js">
+</head>
+<body>
+  <div id="app">
+    <nav id="nav" class="nav glass" aria-label="Main"></nav>
+    <main id="view" class="view"></main>
+  </div>
+  <input type="file" id="hidden-import" accept="audio/*" hidden multiple>
+  <noscript><p style="padding:2rem;color:#fff">LumaLab needs JavaScript enabled.</p></noscript>
+  <span id="version" hidden></span>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

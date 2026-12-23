@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.jks
+*.keystore
+*.p12
+keystore.properties
+.env
+*.log
+.DS_Store
+/shots/
+tests/e2e/shots/

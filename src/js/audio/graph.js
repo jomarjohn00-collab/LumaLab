@@ -1,0 +1,126 @@
+// Mixer graph shared by live playback and offline rendering:
+//   clip sources -> strip.input -> [track FX chain] -> volume -> pan -> mute/solo -> (meters) -> master.input
+//   master.input -> [master FX chain] -> master volume -> (meters) -> destination
+import { buildChain, disposeChain } from './effects.js';
+import { audibleTrackIds } from '../model/project.js';
+
+const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0]));
+
+export class MixGraph {
+  constructor(ctx, { meters = true, destination } = {}) {
+    this.ctx = ctx; this.meters = meters; this.strips = new Map();
+    const m = this.master = {};
+    m.input = ctx.createGain(); m.post = ctx.createGain(); m.volume = ctx.createGain();
+    m.chain = buildChain(ctx, [], m.input, m.post); m.sig = fxSignature([]);
+    m.post.connect(m.volume).connect(destination || ctx.destination);
+    if (meters) this._attachMeters(m, m.volume);
+  }
+
+  _attachMeters(obj, node) {
+    const sp = this.ctx.createChannelSplitter(2);
+    obj.anL = this.ctx.createAnalyser(); obj.anR = this.ctx.createAnalyser();
+    obj.anL.fftSize = obj.anR.fftSize = 512;
+    node.connect(sp); sp.connect(obj.anL, 0); sp.connect(obj.anR, 1);
+    obj.meterBuf = new Float32Array(512); obj.clip = false; obj.hold = 0;
+  }
+
+  /** peak (linear) of the last ~10 ms on each side */
+  readMeter(obj) {
+    if (!obj?.anL) return [0, 0];
+    const out = [];
+    for (const an of [obj.anL, obj.anR]) {
+      an.getFloatTimeDomainData(obj.meterBuf);
+      let p = 0; for (let i = 0; i < obj.meterBuf.length; i++) { const a = Math.abs(obj.meterBuf[i]); if (a > p) p = a; }
+      out.push(p);
+    }
+    if (out[0] >= 1 || out[1] >= 1) obj.clip = true;
+    return out;
+  }
+
+  strip(trackId) { return this.strips.get(trackId); }
+
+  _createStrip(track) {
+    const ctx = this.ctx, s = { id: track.id };
+    s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
+    s.post.connect(s.volume).connect(s.pan).connect(s.mute).connect(this.master.input);
+    if (this.meters) this._attachMeters(s, s.mute);
+    s.chain = buildChain(ctx, track.fx, s.input, s.post); s.sig = fxSignature(track.fx);
+    this.strips.set(track.id, s);
+    return s;
+  }
+
+  _rebuild(obj, fx) {
+    disposeChain(obj.chain);
+    try { obj.input.disconnect(); } catch { /* */ }
+    obj.chain = buildChain(this.ctx, fx, obj.input, obj.post);
+    obj.sig = fxSignature(fx);
+  }
+
+  _updateParams(obj, fx) {
+    const enabled = (fx || []).filter(f => f.enabled);
+    for (let i = 0; i < enabled.length; i++) {
+      const inst = obj.chain.instances.find(x => x.id === enabled[i].id);
+      if (inst && inst.update({ ...enabled[i].params }) === false) return false;
+    }
+    return true;
+  }
+
+  /** bring the graph in line with the project (cheap when nothing structural changed) */
+  sync(project) {
+    const ctx = this.ctx, live = ctx instanceof AudioContext;
+    const audible = audibleTrackIds(project);
+    const set = (p, v) => (live ? p.setTargetAtTime(v, ctx.currentTime, 0.02) : (p.value = v));
+    for (const t of project.tracks) {
+      let s = this.strips.get(t.id);
+      if (!s) s = this._createStrip(t);
+      else if (s.sig !== fxSignature(t.fx)) this._rebuild(s, t.fx);
+      else if (!this._updateParams(s, t.fx)) this._rebuild(s, t.fx);
+      set(s.volume.gain, t.volume); set(s.pan.pan, t.pan); set(s.mute.gain, audible.has(t.id) ? 1 : 0);
+    }
+    for (const [id, s] of this.strips) if (!project.tracks.some(t => t.id === id)) {
+      disposeChain(s.chain); try { s.mute.disconnect(); s.input.disconnect(); } catch { /* */ }
+      this.strips.delete(id);
+    }
+    const m = this.master;
+    if (m.sig !== fxSignature(project.master.fx)) this._rebuild(m, project.master.fx);
+    else if (!this._updateParams(m, project.master.fx)) this._rebuild(m, project.master.fx);
+    set(m.volume.gain, project.master.volume);
+  }
+
+  trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency; }
+
+  dispose() {
+    for (const s of this.strips.values()) disposeChain(s.chain);
+    disposeChain(this.master.chain);
+    try { this.master.volume.disconnect(); } catch { /* */ }
+  }
+}
+
+/**
+ * Schedule every clip of the project into a graph.
+ * @param {Map<string,AudioBuffer>} buffers  audioId or pattern clip id -> buffer
+ * @returns {AudioBufferSourceNode[]}
+ */
+export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter } = {}) {
+  const sources = [];
+  for (const c of project.clips) {
+    if (trackFilter && !trackFilter.has(c.trackId)) continue;
+    const s = graph.strip(c.trackId); if (!s) continue;
+    const buf = buffers.get(c.kind === 'audio' ? c.audioId : c.id); if (!buf) continue;
+    const lat = graph.trackLatency(c.trackId);
+    let start = when + (c.start - fromSec) - lat, offset = c.offset, dur = Math.min(c.duration, buf.duration - c.offset);
+    if (start + dur <= when) continue;
+    if (start < when) { const skip = when - start; offset += skip; dur -= skip; start = when; }
+    if (dur <= 0.001) continue;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.value = c.gain ?? 1;
+    // 3 ms fades at clip edges avoid clicks at split/trim points
+    const f = Math.min(0.003, dur / 4);
+    g.gain.setValueAtTime(0, start); g.gain.linearRampToValueAtTime(c.gain ?? 1, start + f);
+    g.gain.setValueAtTime(c.gain ?? 1, start + dur - f); g.gain.linearRampToValueAtTime(0, start + dur);
+    src.connect(g).connect(s.input);
+    src.start(start, offset, dur);
+    sources.push(src);
+  }
+  return sources;
+}
