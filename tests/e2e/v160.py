@@ -31,6 +31,14 @@ async def main():
         cx = vw['x'] + vw['width'] / 2; print('  playhead x', round(ph['x'] + ph['width'] / 2), 'screen centre', round(cx), 'width', ph['width'])
         assert abs(ph['x'] + ph['width'] / 2 - cx) < 4 and ph['width'] < 2.5, ph
         await page.evaluate("window.__lumalab.app.saveSettings({zoom: 60})"); await page.evaluate("window.__lumalab.app.emit('change')"); await page.evaluate("window.__lumalab.engine.seek(0)"); await page.evaluate("document.querySelector('#tl').scrollLeft = 0"); await page.wait_for_timeout(300)
+        # stopped: line is still in the centre, and dragging the timeline scrubs the song under it
+        dbg = await page.evaluate("(() => { const tl = document.querySelector('#tl'); return [tl.scrollLeft, tl.scrollWidth, tl.clientWidth, window.__lumalab.engine.position, window.__lumalab.app.settings.zoom, getComputedStyle(tl.firstElementChild).getPropertyValue('--pad')]; })()"); print('  dbg', dbg)
+        ph = await page.locator('#playhead').bounding_box(); assert abs(ph['x'] + ph['width'] / 2 - cx) < 4, ('stopped', ph, cx)
+        await page.evaluate("(() => { const tl = document.querySelector('#tl'); tl.scrollLeft = 2 * window.__lumalab.app.settings.zoom; })()"); await page.wait_for_timeout(400)
+        pos = await page.evaluate("window.__lumalab.engine.position"); print('  scrub to', round(pos, 2)); assert abs(pos - 2) < 0.05, pos
+        ph = await page.locator('#playhead').bounding_box(); assert abs(ph['x'] + ph['width'] / 2 - cx) < 4, ('scrub', ph, cx)
+        await page.screenshot(path=os.path.join(SHOTS, 'scrub.png'))
+        await page.evaluate("window.__lumalab.engine.seek(0)"); await page.evaluate("document.querySelector('#tl').scrollLeft = 0"); await page.wait_for_timeout(300)
         # automation lane from the track menu
         await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('text=Volume automation')
         await page.wait_for_selector('.auto-svg'); print('· volume lane open')

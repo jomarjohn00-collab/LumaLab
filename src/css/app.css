@@ -583,3 +583,5 @@ body.studio-max .st-body { flex: 1; min-height: 0; }
 .tl-playhead { top: 22px; width: 1.5px; margin-left: -0.75px; box-shadow: none; z-index: 5; background: rgba(255,255,255,.95); }
 .tl-playhead::before { top: -4px; left: -3.25px; width: 8px; height: 8px; }
 .tl-playhead::after { content: ''; position: absolute; bottom: 6px; left: -3.25px; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.tl-pad { flex: none; width: var(--pad, 0px); }
+.tl-ruler .tl-pad { background: #000; }

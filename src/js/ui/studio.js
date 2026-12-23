@@ -19,8 +19,10 @@ import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, form
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
-let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, autoScrolling = false;
+let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, autoScrolling = false, ignoreScrollUntil = 0;
 const headW = () => (innerWidth < 640 ? 152 : 220);
+// timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
+const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
 const pps = () => app.settings.zoom;
 
 const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx']);
@@ -136,15 +138,16 @@ function renderMain() {
   if (mode === 'mixer') return renderMixer(main);
   const p = app.project, HW = headW();
   const dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
-  const W = Math.ceil(dur * pps() + Math.max(0, ($('#st-main', root)?.clientWidth || innerWidth) - HW) / 2); // + half a view so the end can scroll under the centre playhead
+  const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
-  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner" style="width:${HW + W}px;--hw:${HW}px">
-    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
+  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
+    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
     ${p.tracks.map(t => rowHtml(t, W)).join('')}
-    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
+    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
     <div class="tl-playhead" id="playhead"></div>
   </div></div>`;
   const tl = $('#tl', main);
+  ignoreScrollUntil = performance.now() + 120;
   if (prevScroll) { tl.scrollLeft = prevScroll[0]; tl.scrollTop = prevScroll[1]; }
   drawClips();
   bindTimeline(tl);
@@ -176,7 +179,7 @@ function rowHtml(t, W) {
       </div>
       <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
     </div>
-    <div class="tl-lane" style="width:${W}px"></div>
+    <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
   </div>`;
 }
 
@@ -208,15 +211,15 @@ async function paintClip(el, c) {
 function placePlayhead() {
   const ph = $('#playhead', root); if (!ph) return;
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
-  ph.style.transform = `translateX(${headW() + t * pps()}px)`;
+  ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`;
   const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
-  if ((engine.playing || recorder.state === 'recording') && followScroll) {
+  if (followScroll) {
     // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
     // scrolls underneath it (before that, near the start, it moves from the left edge as usual)
     const tl = $('#tl', root); if (!tl) return;
     // centre of the whole screen, not of the lanes beside the track headers
-    const x = t * pps(), target = Math.max(0, x + headW() - tl.clientWidth / 2);
-    if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; tl.scrollLeft = target; }
+    const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
+    if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; }
   }
 }
 
@@ -232,7 +235,15 @@ function bindTimeline(tl) {
   });
   tl.addEventListener('pointerdown', onClipPointer);
   bindPinch(tl);
-  tl.addEventListener('scroll', () => { if (autoScrolling) { autoScrolling = false; return; } if (!engine.playing) followScroll = true; }, { passive: true });
+  // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
+  let scrubT = 0;
+  tl.addEventListener('scroll', () => {
+    if (autoScrolling || performance.now() < ignoreScrollUntil) { autoScrolling = false; return; }
+    if (recorder.state !== 'idle') return;
+    const t = Math.max(0, tl.scrollLeft / pps());
+    if (!engine.playing) { followScroll = true; engine.pos = t; const ph = $('#playhead', root); if (ph) ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`; const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t); engine.dispatchEvent(new Event('transport')); return; }
+    clearTimeout(scrubT); scrubT = setTimeout(() => { followScroll = true; engine.seek(Math.max(0, tl.scrollLeft / pps())); }, 160);
+  }, { passive: true });
   // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
   const userScroll = () => { if (engine.playing) followScroll = false; };
   tl.addEventListener('wheel', userScroll, { passive: true }); tl.addEventListener('touchmove', userScroll, { passive: true });
@@ -279,9 +290,9 @@ let lastPtTap = {};
 function bindPinch(tl) {
   const touches = new Map(); let start = null, raf = 0;
   const apply = (zoom, scale, cx) => {
-    const r = tl.getBoundingClientRect(), HW = headW(), atTime = (tl.scrollLeft + cx - r.left - HW) / pps();
+    void cx; // zoom happens around the centre line, like a phone DAW
     app.settings.zoom = Math.max(8, Math.min(400, zoom)); app.settings.trackScale = Math.max(0.6, Math.min(4, scale));
-    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { renderMain(); const n = $('#tl', root); if (n) n.scrollLeft = Math.max(0, atTime * pps() - (cx - r.left - HW)); });
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { followScroll = true; renderMain(); });
   };
   tl.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; start = { dx: Math.max(30, Math.abs(a.clientX - b.clientX)), dy: Math.max(30, Math.abs(a.clientY - b.clientY)), z: pps(), s: app.settings.trackScale || 1 }; } }, true);
   tl.addEventListener('pointermove', e => {
@@ -739,13 +750,16 @@ export function updateTransport() {
 
 function startLoop() {
   cancelAnimationFrame(raf);
-  let last = 0;
+  let last = 0, wasBusy = false, lastPos = -1;
   const frame = ts => {
     raf = requestAnimationFrame(frame);
     const low = document.documentElement.classList.contains('lowfx');
     if (low && ts - last < 33) return; last = ts;
     if (!root?.isConnected) return;
-    if (engine.playing || recorder.state !== 'idle') placePlayhead();
+    const busy = engine.playing || recorder.state !== 'idle';
+    const pos = engine.position;
+    if (busy || wasBusy || pos !== lastPos) placePlayhead(); // also after stopping or an outside seek, so the stop point sits under the centre line
+    wasBusy = busy; lastPos = pos;
     if ((mode === 'mixer' || $('#st-insp [data-meter]', root)?.offsetParent) && (engine.playing || recorder.isOpen)) updateMeters();
     if (recorder.state !== 'idle' || $('#recpanel', root)?.dataset.open) updateRecPanel();
   };

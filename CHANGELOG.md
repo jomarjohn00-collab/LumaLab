@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.2 — 2026-12-23
+
+### Changed
+- The playhead line now **always** stays in the middle of the screen, also when stopped. Drag the timeline left/right to scrub the song under it; the time readout follows. Dragging during playback seeks when you let go. The timeline is padded so the very start of the song (0:00) can sit under the line. Pinch zoom zooms around the line.
+
 ## 1.6.1 — 2026-12-23
 
 ### Changed
