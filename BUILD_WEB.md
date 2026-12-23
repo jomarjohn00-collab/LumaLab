@@ -29,3 +29,17 @@ npm run build && python3 tests/e2e/smoke.py      # screenshots in tests/e2e/shot
 **One-time setup:** in the repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Until that is done the *Deploy to GitHub Pages* job checks the Pages API, finds it disabled, skips the deploy and shows a warning in the run summary (tests, build and the smoke test still run). After enabling it, re-run the workflow (Actions → Web → Re-run all jobs).
 
 The site is published at `https://jomarjohn00-collab.github.io/LumaLab/`.
+
+## Runtime config (1.3.0)
+
+`src/config.js` ships empty (Local mode). `npm run build` writes `dist/config.js` from `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AI_FUNCTION`, `PUBLIC_URL` when set (CI reads them from repository **variables**). See README → Cloud accounts.
+
+## Browser test suites
+
+```bash
+npm run build
+python3 tests/e2e/smoke.py      # record, edit, effects, export WAV/MP3, mastering, persistence, every effect renders
+python3 tests/e2e/v130.py       # loop, speed/key, tap tempo, keyboard, blend, presets, FLAC, version history, inspector, auto-master
+python3 tests/e2e/cloud.py      # Local mode + account/cloud UI against a fake Supabase client
+SHOTS=shots python3 tests/e2e/shots.py   # phone / tablet portrait / tablet landscape / desktop screenshots + overflow check
+```

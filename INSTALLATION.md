@@ -1,4 +1,4 @@
-# Installing LumaLab
+# Installing LumaLab Studio
 
 ## Android (APK)
 
@@ -34,3 +34,11 @@ Microphone access needs `https://` or `http://localhost`.
 ## Backups
 
 Projects live on the device. Use **Projects → ⋮ → Export .lumalab file** to back up a project (audio included) and **Projects → Import** to restore it on any device.
+
+## Install as an app (PWA) on iPhone, iPad, Windows, macOS, Linux
+
+Open the web app, then: **iPhone/iPad** Safari → Share → *Add to Home Screen*; **Chrome/Edge (Windows, macOS, Linux, ChromeOS, Android)** → address-bar install icon or menu → *Install LumaLab Studio*. It works offline after the first load.
+
+## Environment variables
+
+None are needed to use LumaLab. Cloud accounts are optional — see README → *Cloud accounts (optional) — environment variables*.

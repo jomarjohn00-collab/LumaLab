@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.0 — 2026-12-23
+
+LumaLab Studio 1.3.0 — new logo, responsive phone/tablet/desktop studio, more real-time vocal effects and presets, loop/speed/key, keyboard + MIDI, version history, FLAC export, optional accounts/cloud/AI.
+
+### Added
+- New LumaLab logo everywhere (favicon, PWA + maskable icons, Android launcher incl. adaptive/round icons, splash) and red-on-black accent.
+- Phone: 5-item bottom bar with a red Create (+) sheet; studio tool row (Input, +Fx, AutoPitch chip, Styles, Monitor). Tablet landscape / desktop: docked, resizable inspector (Track · Mixer with vertical faders and meters · Master tiles).
+- Effects: AutoPitch (renamed AutoTune), Pitch Correction, Studio / Hall / Plate reverb (distinct impulse characters), Tape Echo, 8-band Graphic EQ, Limiter (look-ahead 20:1 + safety clipper), Vocal Enhancer; chain Blend (latency-aligned wet/dry, live and in export).
+- Presets Natural, Clean, Studio, Pop, R&B, Rap, Deep Voice, Bright Voice, Soft Voice, Wide Vocal, Vintage; custom presets can be previewed (Keep/Revert), renamed, described, coloured, updated from a track and deleted.
+- Seamless loop playback with ruler region; playback speed 50–150 % (varispeed); live key shift ±12 st with "keep key"; tap tempo.
+- Virtual keyboard (touch, computer keys, Web MIDI) playing synth/bass tracks live and recording notes into the piano roll.
+- Version history per project (on save + every 5 min of autosave, up to 30; restore or open as copy).
+- Export FLAC (lossless, 16/24-bit, mid/side), mono downmix, 96 kHz; per-stem progress. Import FLAC/OGG/Opus where the platform decodes them; drag-and-drop audio onto the timeline.
+- Automatic mastering (tonal balance + crest-factor analysis picks the preset) and Light/Normal/Heavy.
+- Optional Supabase accounts: email sign-up + verification, sign-in, Google, password reset, profile/username/avatar, cloud projects, sharing & collaboration invites (RLS schema), sign out (device / all). AI music assistant via Edge Function with real configuration status. Local mode when not configured.
+- Themes AMOLED / Dark / Light, font size, reduced motion, studio density, docked-panel toggle, language (English, partial Filipino), audio output device selection (setSinkId) where supported.
+- Tests: v1.3 unit tests (effects/builders/presets/reverb characters/FLAC via ffmpeg/version), e2e suites for v1.3 features, cloud UI (fake client) and responsive screenshots with overflow checks; CI runs them all.
+
+### Fixed
+- The audio engine now starts with the saved sample-rate/buffer settings (it used to start with defaults on first tap).
+- Version snapshots capture the project at the moment of saving.
+- Account form no longer re-renders while you type (stale async render guard).
+
 ## 1.2.0 — 2026-12-23
 
 ### Added

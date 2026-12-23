@@ -1,29 +1,37 @@
-# LUMALAB
+# LumaLab Studio
 
 **RECORD. MIX. MASTER.** — *Your voice deserves a studio.*
 
-LumaLab is a free, private, mobile-first music production studio for **Android** and the **web**. Record vocals with your phone mic or a USB microphone, tune them with AutoTune, stack effects, build beats and bass lines, mix, master to streaming loudness and export WAV/MP3 — all on your device, with no account and no uploads.
+LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, tune them with AutoPitch, stack real-time vocal effects and presets, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, sharing, AI assistant).
 
-Version **1.2.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.3.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
-- Web app: https://jomarjohn00-collab.github.io/LumaLab/ (after GitHub Pages is enabled — see [BUILD_WEB.md](BUILD_WEB.md))
+- Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
 
-## Features (v1.2.0)
+## What's new in 1.3.0
 
-**New in 1.2.0:** Vocal styles with an Intensity knob (Essentials · Hip Hop · Hyperpop · Sci-Fi), an in-key Harmony effect (up to 8 voices), saved **My presets**, and a Recently used row on the Effects page. See [CHANGELOG.md](CHANGELOG.md).
+- **New logo and red-on-black look**, three layouts: phone (5-item bottom bar with a red **Create** button, full-screen multitrack, tool row with Input · +Fx · AutoPitch · Styles · Monitor), tablet (landscape gets the docked inspector, portrait keeps the full-screen timeline) and desktop (sidebar, timeline, docked **Track / Mixer / Master** inspector with vertical faders and meters, resizable).
+- **Effects:** AutoPitch, Pitch Correction, Studio / Hall / Plate reverb, Tape Echo, 8-band Graphic EQ, Limiter, Vocal Enhancer (plus the existing 16), chain **Blend** (wet/dry), and the spec presets **Natural, Clean, Studio, Pop, R&B, Rap, Deep Voice, Bright Voice, Soft Voice, Wide Vocal, Vintage** + Custom (save, preview with Keep/Revert, rename, describe, colour, update chain, delete).
+- **Transport:** seamless loop playback with a ruler region, playback speed 50–150 %, live key shift (with "keep key"), tap tempo.
+- **Virtual keyboard** (touch, computer keys, **Web MIDI** controllers) that plays synth/bass tracks through their effects and records into the piano roll.
+- **Projects:** version history (restore or open as copy), drag-and-drop audio onto the timeline.
+- **Export:** FLAC (lossless), mono downmix, 96 kHz, per-stem progress. **Mastering:** Automatic mastering (analyzes tonal balance and dynamics), Light/Normal/Heavy.
+- **Accounts (optional, Supabase):** email sign-up with verification, sign-in, Google, password reset, profile (username, display name, picture), cloud project storage, sharing & collaboration invites, secure sign-out (this device / everywhere). **AI music assistant** via your own Supabase Edge Function, with live configuration status.
+- **Customization:** AMOLED black / Dark / Light, accent colour, studio density, docked panel toggle, font size, reduced motion, performance mode, language (English; Filipino partial), audio **output** device selection where the platform allows it.
 
+## Features
 
 | Area | What works |
 |---|---|
 | **Recording** | Mic and USB-mic input selection (MediaDevices `deviceId`), input gain, live oscilloscope + level meter with clip LED, recording timer, 0/1/2-bar count-in, pause/resume, overdub while the project plays, sample-accurate punch-in (AudioWorklet capture), latency compensation, headphone monitoring through the track's effects, mono/stereo, disconnect/reconnect handling, screen kept awake while recording |
 | **Timeline** | Multitrack timeline with coloured tracks and clips; move (also across tracks), trim both edges, split at playhead, duplicate, delete, clip gain; snap to grid; zoom; tap the ruler to seek; undo/redo for every edit |
 | **Tempo** | BPM (30–300), time signatures (4/4, 3/4, 6/8, 2/4, 5/4, 7/8, 12/8), project key/scale, metronome with accented downbeat |
-| **Effects** (per track and master, any order) | Reverb (convolution, generated IR), Delay/Echo (ping-pong), Chorus, Flanger, Phaser, Distortion, Saturation, Compressor, 3-band EQ, De-esser (split-band), Noise gate (AudioWorklet), High-pass, Low-pass, Stereo widener (M/S + Haas), Pitch shift (voice/PSOLA or any-material mode), **AutoTune** |
+| **Effects** (per track and master, any order) | AutoPitch, Pitch Correction, Room/Studio/Hall/Plate reverb, Tape Echo, Graphic EQ, Limiter, Vocal Enhancer, Reverb (convolution, generated IR), Delay/Echo (ping-pong), Chorus, Flanger, Phaser, Distortion, Saturation, Compressor, 3-band EQ, De-esser (split-band), Noise gate (AudioWorklet), High-pass, Low-pass, Stereo widener (M/S + Haas), Pitch shift (voice/PSOLA or any-material mode), **AutoTune** |
 | **Vocal styles** | Classic, Natural, Duet, Big Harmony, Third, Trap Tune, Ad-Libs, Rap Punch, Glitch Pop, Angel, Robot, Alien; Intensity knob 0–100 % |
 | **Harmony** | Octave/fifth/fourth/third up and down voices, lead, blend, width, In-key (diatonic) mode |
 | **AutoTune** | AudioWorklet: YIN pitch detection + TD-PSOLA correction toward key/scale (major, minor, chromatic, pentatonics, harmonic minor), strength, retune speed (0 ms = robotic), formant shift, transpose, mix, live pitch readout. Presets: Natural, Pop Polish, Hard Tune, Robot, Chipmunk, Deep Voice |
-| **Chain presets** | Clean Vocal, Modern Pop, Club Echo, Full Drip, Hard Tune, Lo-Fi, Telephone, Rap Vocal, Big Room, Guitar Crunch |
+| **Chain presets** | Natural, Clean, Studio, Pop, R&B, Rap, Deep Voice, Bright Voice, Soft Voice, Wide Vocal, Vintage, Clean Vocal, Modern Pop, Club Echo, Full Drip, Hard Tune, Lo-Fi, Telephone, Rap Vocal, Big Room, Guitar Crunch |
 | **Mixer** | Volume, pan, mute, solo, stereo peak meters with clip indicators (tap to reset), master volume + master FX, plugin latency compensation for AutoTune/pitch tracks |
 | **Mastering** (offline, free) | Presets Universal, Warm, Balanced, Vocal, Hip-Hop, Pop, R&B, Electronic, Acoustic; intensity; EQ → glue compressor → M/S width → ITU-R BS.1770 LUFS normalisation (EBU R128 gating) → look-ahead true-peak limiter; before/after LUFS + true-peak readout; synced A/B preview; export mastered WAV/MP3 |
 | **Beat making** | Drum machine: 8-voice synthesized kit, 16-step grid, 1/2/4 bars, accents, swing. Synth & bass piano roll: Glass Lead, Soft Pad, Pluck, Electric Keys, Sub Bass, 808 Bass, Acid Bass; scale highlighting; note lengths 1/16–1 bar |
@@ -45,7 +53,7 @@ Version **1.2.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · ta
 | Storage | App-private storage (removed on uninstall) | Browser storage; LumaLab requests persistent storage, but clearing site data deletes projects — export `.lumalab` backups |
 | Sample rate | Device default, or 44.1/48 kHz from Settings | Same; Firefox requires the device rate when recording |
 
-**Not in v1.0.0** (honest list): track automation lanes, mixer presets, MIDI file import/export and external MIDI controllers, loop recording/comping, sample browser/library, AAC export, native (Oboe/AAudio) low-latency audio path, cloud sync/collaboration. These are documented in [CHANGELOG.md](CHANGELOG.md) under *Planned*.
+**Not in 1.3.0** (honest list): track automation lanes, MIDI *file* import/export, loop recording/comping, sample browser, AAC export, a native (Oboe/AAudio) low-latency path and multi-channel audio-interface routing (the WebView/browser records the interface's stereo/mono input only), real-time co-editing (collaboration is invite + sync, not live), and background recording when the app is suspended. Previously: cloud sync/collaboration. These are documented in [CHANGELOG.md](CHANGELOG.md) under *Planned*.
 
 ## Project layout
 
@@ -62,7 +70,9 @@ src/                     web app (served as-is: native ES modules, no bundler)
   vendor/lame.min.js     lamejs 1.2.1 (LGPL-3.0) for MP3 encoding
 android/                 Capacitor Android project (Android Studio compatible)
   app/src/main/java/com/lumalab/studio/  MainActivity.kt, LumaAudioPlugin.kt, AudioTypes.kt
-tests/                   node --test unit tests (DSP + model) and tests/e2e/smoke.py (headless Chromium)
+tests/                   node --test unit tests (DSP, model, v1.3 effects/FLAC) and tests/e2e/*.py (headless Chromium:
+                         smoke, v130 features, cloud UI with a fake Supabase client, responsive screenshots)
+supabase/                schema.sql (RLS) + functions/ai-assistant (Edge Function)
 scripts/build-web.mjs    copies src → dist, verifies every import, stamps version/service worker
 .github/workflows/       android.yml, web.yml, release.yml
 ```
@@ -83,11 +93,30 @@ npm run serve       # build and open http://localhost:8080
 
 1. Make sure the **Android** and **Web** workflows are green on `main`.
 2. Bump `version` in `package.json` and `versionName`/`versionCode` in `android/app/build.gradle`, add a CHANGELOG entry.
-3. `git tag v1.0.1 && git push origin v1.0.1` — **release.yml** builds the APKs/AAB and attaches them (plus `SHA256SUMS.txt`) to a GitHub Release.
+3. `git tag v1.3.1 && git push origin v1.3.1` — **release.yml** builds the APKs/AAB and attaches them (plus `SHA256SUMS.txt`) to a GitHub Release.
+
+## Cloud accounts (optional) — environment variables
+
+LumaLab runs fully in **Local mode** without any configuration. To turn on accounts, cloud projects, sharing and the AI assistant:
+
+1. Create a Supabase project, open the SQL editor and run [`supabase/schema.sql`](supabase/schema.sql) (tables, RLS, storage buckets `audio` + `avatars`, invite function).
+2. Authentication → URL configuration: add your Pages URL (e.g. `https://jomarjohn00-collab.github.io/LumaLab/`) and `com.lumalab.studio://auth-callback` as redirect URLs. Enable the Google provider if you want Google sign-in.
+3. GitHub → Settings → Secrets and variables → Actions → **Variables** (public values only):
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `SUPABASE_URL` | for cloud | `https://<project>.supabase.co` |
+| `SUPABASE_ANON_KEY` | for cloud | the **anon / publishable** key (the build refuses a service_role/secret key) |
+| `AI_FUNCTION` | no | Edge Function name, default `ai-assistant` |
+| `PUBLIC_URL` | no | web URL used for email links from the Android app |
+
+4. Optional AI assistant: `supabase functions deploy ai-assistant` and set **function secrets** `AI_PROVIDER_URL` (any OpenAI-compatible chat-completions endpoint), `AI_API_KEY`, `AI_MODEL`. The app shows the real status (not configured / sign in / function missing / connected).
+
+For a local build: `SUPABASE_URL=… SUPABASE_ANON_KEY=… npm run build` (writes `dist/config.js`). Never commit keys; the service_role key is never needed.
 
 ## Privacy
 
-Recordings never leave your device unless you export/share them. No analytics, no account, no API keys. The microphone permission is requested only when you first record.
+Recordings never leave your device unless you export/share them or upload a project to your own cloud account. No analytics. Only the AI assistant sends text (your question and a summary of track names/effects — never audio) to the AI service its owner configured. The microphone permission is requested only when you first record.
 
 ## Credits
 
