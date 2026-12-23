@@ -5,6 +5,7 @@ import { generateImpulse, driveCurve } from '../dsp/generators.js';
 import { Psola } from '../dsp/psola.js';
 import { DelayLinePitchShifter } from '../dsp/pitchshift.js';
 import { dbToLin } from '../dsp/dynamics.js';
+import { HARMONY_VOICES } from '../model/effects-def.js';
 
 const workletReady = new WeakMap();
 export function ensureWorklets(ctx) {
@@ -211,6 +212,29 @@ const builders = {
     return { input, output, update(q) { apply(q, true); return true; } };
   },
 
+  harmony(ctx, p) {
+    // Lead (delayed to line up with the voices) + one PSOLA voice per non-zero interval, panned alternately for width.
+    const input = ctx.createGain(), output = ctx.createGain(), lat = autotuneLatency(ctx.sampleRate);
+    const dryDelay = ctx.createDelay(1), lead = ctx.createGain(); dryDelay.delayTime.value = lat;
+    input.connect(dryDelay).connect(lead).connect(output);
+    const active = HARMONY_VOICES.filter(([k]) => p[k] > 0).map(([k]) => k);
+    const voices = active.map((k, i) => {
+      const iv = HARMONY_VOICES.find(v => v[0] === k)[1];
+      const node = new AudioWorkletNode(ctx, 'lumalab-autotune', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { params: voiceParams(p, iv) } });
+      const g = ctx.createGain(), pan = ctx.createStereoPanner();
+      input.connect(node).connect(g).connect(pan).connect(output);
+      return { k, iv, node, g, pan, side: i % 2 ? 1 : -1, rank: Math.floor(i / 2) + 1 };
+    });
+    const apply = (q, live) => {
+      const fn = live ? (a, v) => set(a, v, ctx) : setNow; fn(lead.gain, q.lead);
+      for (const v of voices) { fn(v.g.gain, q[v.k] * q.blend); fn(v.pan.pan, v.side * Math.min(1, q.width * (0.5 + 0.25 * v.rank))); if (live) v.node.port.postMessage({ params: voiceParams(q, v.iv) }); }
+    };
+    apply(p, false);
+    return { input, output, latency: lat, voices: active.join(','),
+      update(q) { if (HARMONY_VOICES.filter(([k]) => q[k] > 0).map(([k]) => k).join(',') !== active.join(',')) return false; apply(q, true); return true; },
+      dispose() { voices.forEach(v => v.node.port.close?.()); } };
+  },
+
   gate(ctx, p) {
     const node = new AudioWorkletNode(ctx, 'lumalab-gate', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { params: p } });
     return { input: node, output: node, update(q) { node.port.postMessage({ params: q }); return true; }, dispose() { node.port.close?.(); } };
@@ -239,6 +263,9 @@ const builders = {
       update(q) { if (q.mode !== 'any') return false; node.port.postMessage({ ratio: Math.pow(2, semis(q) / 12) }); w.mix(q.mix); return true; } };
   },
 };
+
+// One harmony voice: fixed interval, optionally snapped to the key/scale (diatonic harmony), fully wet.
+function voiceParams(q, iv) { return +q.inKey ? { correct: false, harmonize: true, shift: iv, key: Number(q.key), scale: q.scale, speed: 15, formant: 0, mix: 1 } : { correct: false, harmonize: false, shift: iv, formant: 0, mix: 1 }; }
 
 function filter(ctx, type, p) {
   const f = ctx.createBiquadFilter(); f.type = type;

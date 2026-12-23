@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProject, createTrack, addAudioClip, addPatternClip, splitClip, trimClip, moveClip, duplicateClip, deleteClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, audibleTrackIds, refreshPatternClips, History } from '../src/js/model/project.js';
 import { drumEvents, defaultBeat, metronomeTicks, snapTime, noteEvents, secPerBar } from '../src/js/dsp/music.js';
-import { EFFECTS, defaultParams, CHAIN_PRESETS, AUTOTUNE_PRESETS, chainFromPreset } from '../src/js/model/effects-def.js';
+import { EFFECTS, defaultParams, CHAIN_PRESETS, AUTOTUNE_PRESETS, chainFromPreset, STYLE_GROUPS, styleChain, findStyle, HARMONY_VOICES } from '../src/js/model/effects-def.js';
 
 const setup = () => { const p = createProject('T'); const t = createTrack(p, 'audio'); const c = addAudioClip(p, t.id, 'a1', 1, 4); return { p, t, c }; };
 
@@ -85,4 +85,18 @@ test('effect catalogue: defaults within ranges, presets reference real effects',
   for (const p of Object.values(AUTOTUNE_PRESETS)) for (const k of Object.keys(p)) assert.ok(k in EFFECTS.autotune.params, k);
   assert.equal(chainFromPreset('Modern Pop')[1].type, 'autotune');
   assert.equal(defaultParams('reverb').mix, 0.25);
+});
+
+test('v1.2 vocal styles: real effects, params in range, intensity scales the amount', () => {
+  for (const g of STYLE_GROUPS) for (const st of g.styles) for (const [t, p] of st.chain) {
+    assert.ok(EFFECTS[t], `${st.name}: ${t}`);
+    for (const [k, v] of Object.entries(p)) { const d = EFFECTS[t].params[k]; assert.ok(d, `${st.name} ${t}.${k}`); if (!d.options) assert.ok(v >= d.min && v <= d.max, `${st.name} ${t}.${k}=${v}`); }
+  }
+  const big = findStyle('Big Harmony');
+  const full = styleChain(big, 1, { key: 2, scale: 'minor' }), half = styleChain(big, 0.5, { key: 2, scale: 'minor' }), off = styleChain(big, 0, {});
+  const at = c => c.find(f => f.type === 'autotune'), hm = c => c.find(f => f.type === 'harmony');
+  assert.equal(at(full).params.strength, 0.9); assert.equal(at(half).params.strength, 0.45);
+  assert.equal(hm(half).params.blend, 0.5); assert.equal(hm(full).params.key, 2); assert.equal(hm(full).params.scale, 'minor');
+  assert.ok(off.every(f => !f.enabled || !['autotune', 'harmony', 'reverb'].includes(f.type)));
+  assert.equal(HARMONY_VOICES.length, 8); assert.ok(HARMONY_VOICES.every(([k]) => EFFECTS.harmony.params[k]));
 });

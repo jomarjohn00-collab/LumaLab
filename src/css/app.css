@@ -285,3 +285,29 @@ details summary { cursor: pointer; font-weight: 600; margin-top: 8px; }
   body[data-view="studio"] .nav button span { display: none; }
 }
 @media (max-width: 380px) { .seg button { padding: 7px 11px; } .time { font-size: 16px; min-width: 64px; } .pan { width: 90px; } }
+
+/* ---- v1.2: Vocal styles (style browser + Intensity knob) ---- */
+.vstyle { padding: 14px; border-radius: 22px; margin-bottom: 14px; display: grid; gap: 10px; }
+.vs-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.vs-knob { position: relative; width: 168px; height: 168px; margin: 0 auto; }
+.vs-knob svg { width: 100%; height: 100%; transform: rotate(135deg); }
+.vs-knob circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+.vs-knob .trk { stroke: rgba(255,255,255,.12); }
+.vs-knob .val { stroke: var(--accent); transition: stroke-dasharray .08s linear; }
+.vs-knob.idle .val { stroke: transparent; }
+.vs-knob::before { content: ""; position: absolute; inset: 26px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #2a2a30, #0c0c0f 70%); box-shadow: 0 10px 30px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08); }
+.vs-needle { position: absolute; left: 50%; top: 50%; width: 4px; height: 30px; margin: -46px 0 0 -2px; border-radius: 3px; background: #fff; transform-origin: 50% 46px; pointer-events: none; }
+.vs-knob.idle .vs-needle { background: rgba(255,255,255,.35); }
+.vs-knob input[type=range] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: grab; touch-action: none; }
+.vs-pct { position: absolute; left: 0; right: 0; bottom: -2px; text-align: center; font-weight: 700; font-size: 15px; }
+.vs-lab { position: absolute; left: 0; right: 0; top: -2px; text-align: center; font-size: 11px; }
+.vs-groups { justify-content: center; margin: 4px 0 0; }
+.vs-styles { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.vs-styles::-webkit-scrollbar { display: none; }
+.vs-btn { flex: none; width: 68px; display: grid; justify-items: center; gap: 6px; background: none; border: 0; color: inherit; }
+.vs-btn .vs-ic { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 18px; background: var(--glass-2); border: 1px solid var(--glass-border); }
+.vs-btn.on .vs-ic { background: #fff; color: #000; border-color: #fff; }
+.vs-btn small { font-size: 11.5px; text-align: center; line-height: 1.2; }
+.fx-presets .btn.ghost[disabled] { opacity: .45; }
+.vs-groups { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+.vs-groups::-webkit-scrollbar { display: none; }

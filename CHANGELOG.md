@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 — 2026-12-23
+
+### Added
+- **Vocal styles**: one-tap vocal sounds grouped as Essentials (Classic, Natural, Duet, Big Harmony, Third), Hip Hop (Trap Tune, Ad-Libs, Rap Punch), Hyperpop (Glitch Pop, Angel) and Sci-Fi (Robot, Alien), with a large **Intensity** knob that scales tuning strength, harmony blend and effect amounts live. Off button. Applying a style over a hand-built chain asks first (undo available).
+- **Harmony** effect: up to 8 voices (octave, fifth, fourth, third up; third, fourth, fifth, octave down) plus lead level, blend and stereo width. **In key** mode snaps each voice to the project key/scale, so a third is major or minor depending on the note (diatonic harmony). Works live and in export/mastering.
+- **My presets**: save any track chain as a named preset from the effects panel; apply it from the preset menu or the Effects page; delete it there.
+- **Recently used** row on the Effects page (effects, presets, styles), and Vocal styles / My presets sections with search.
+
+### Changed
+- Editing, reordering, adding or removing an effect detaches the vocal style (the chain becomes Custom) so the knob never overwrites manual edits.
+
 ## 1.0.0 — 2026-12-23
 
 First release of LUMALAB — RECORD. MIX. MASTER.

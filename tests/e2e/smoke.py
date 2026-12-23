@@ -56,6 +56,19 @@ async def main():
         await page.select_option('[data-preset]', 'Modern Pop')
         await page.wait_for_timeout(300)
         await page.screenshot(path=os.path.join(SHOTS, 'fx.png'))
+        # v1.2 vocal style + intensity + harmony + save preset
+        await step('vocal style Big Harmony', page.click('.vs-btn[data-style="Big Harmony"]'))
+        if await page.locator('.sheet [data-ok]').count(): await page.click('.sheet [data-ok]')
+        await page.wait_for_timeout(300)
+        types = await page.evaluate("window.__lumalab.app.project.tracks[0].fx.map(f=>f.type).join(',')"); assert 'harmony' in types, types
+        await page.evaluate("(()=>{const r=document.querySelector('[data-intensity]'); r.value=40; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
+        await page.wait_for_timeout(400)
+        st = await page.evaluate("JSON.stringify(window.__lumalab.app.project.tracks[0].style)"); assert '"intensity":0.4' in st, st
+        bl = await page.evaluate("window.__lumalab.app.project.tracks[0].fx.find(f=>f.type==='harmony').params.blend"); assert abs(bl - 0.4) < 1e-9, bl
+        await page.screenshot(path=os.path.join(SHOTS, 'vocalstyle.png'))
+        await step('save preset', page.click('[data-savepreset]'))
+        await page.fill('.dlg input', 'Smoke Preset'); await page.click('.dlg .btn.primary'); await page.wait_for_timeout(300)
+        n = await page.evaluate("window.__lumalab.app.settings.userPresets.length"); assert n == 1, n
         await page.click('.sheet-close')
         # drum track
         await step('add drum track', page.click('[data-act=addtrack]'))

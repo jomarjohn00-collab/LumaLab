@@ -34,3 +34,16 @@ export function nearestScaleNote(midiFloat, key = 0, scale = 'chromatic') {
   }
   return best;
 }
+
+/**
+ * Diatonic harmony: the note `semis` semitones away from `midi`, counted in scale steps
+ * (a "third up" is 2 steps: a major or a minor third depending on the degree). Chromatic scales move by semitones.
+ */
+export function harmonyNote(midi, semis, key = 0, scale = 'major') {
+  const pcs = SCALES[scale] || SCALES.chromatic; const n = pcs.length;
+  if (n === 12 || !semis) return Math.round(midi) + semis;
+  const root = nearestScaleNote(midi, key, scale); const rel = root - key;
+  const oct = Math.floor(rel / 12), idx = pcs.indexOf(((rel % 12) + 12) % 12);
+  const steps = Math.sign(semis) * Math.round(Math.abs(semis) * n / 12); const j = idx + steps;
+  return key + 12 * (oct + Math.floor(j / n)) + pcs[((j % n) + n) % n];
+}

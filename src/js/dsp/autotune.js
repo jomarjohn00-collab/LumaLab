@@ -2,7 +2,7 @@
 // of the chosen key/scale. Runs inside an AudioWorklet (one instance per track) and in Node unit tests.
 import { yin } from './yin.js';
 import { Psola } from './psola.js';
-import { freqToMidi, nearestScaleNote } from './scales.js';
+import { freqToMidi, nearestScaleNote, harmonyNote } from './scales.js';
 
 export const AUTOTUNE_DEFAULTS = {
   key: 0,             // 0 = C … 11 = B
@@ -12,6 +12,7 @@ export const AUTOTUNE_DEFAULTS = {
   formant: 0,         // formant shift in semitones (-6..+6)
   shift: 0,           // fixed transpose in semitones (-12..+12)
   correct: true,      // false = pure pitch/formant shifter (no snapping)
+  harmonize: false,   // true = harmony voice: detected note + shift, snapped to key/scale
   mix: 1,             // dry/wet
   threshold: 0.2,     // YIN voicing threshold
 };
@@ -58,7 +59,13 @@ export class AutoTuneCore {
     if (this.sinceDet >= this.hop) { this.sinceDet = 0; this._detect(); }
 
     let desired = 0;
-    if (this.freq > 0 && p.correct) {
+    if (p.harmonize) {
+      // Diatonic harmony voice: move the detected note by `shift` semitones, then snap to the key/scale,
+      // so a "third up" is a major or minor third depending on the scale degree. Unvoiced parts keep the plain interval.
+      if (this.freq > 0) { const mf = freqToMidi(this.freq); // hysteresis: while the sung note stays within 0.65 st of the last one, keep the same harmony note
+        let target; if (this.targetMidi >= 0 && this.lastRoot != null && Math.abs(mf - this.lastRoot) < 0.65) target = this.targetMidi; else { target = harmonyNote(mf, p.shift, p.key, p.scale); this.lastRoot = mf; }
+        this.targetMidi = target; desired = target - mf; } else { this.targetMidi = -1; this.lastRoot = null; desired = p.shift; }
+    } else if (this.freq > 0 && p.correct) {
       const mf = freqToMidi(this.freq);
       this.detMidi = mf;
       let target = nearestScaleNote(mf, p.key, p.scale);
@@ -72,7 +79,7 @@ export class AutoTuneCore {
     const blockMs = 1000 * n / this.sr;
     const alpha = p.speed <= 0.5 ? 1 : 1 - Math.exp(-blockMs / p.speed);
     this.curShift += (desired - this.curShift) * alpha;
-    const ratio = Math.pow(2, (this.curShift + p.shift) / 12);
+    const ratio = Math.pow(2, (this.curShift + (p.harmonize ? 0 : p.shift)) / 12);
     const formant = Math.pow(2, p.formant / 12);
 
     if (this.wet.length < n) this.wet = new Float32Array(n);

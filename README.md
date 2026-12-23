@@ -4,12 +4,15 @@
 
 LumaLab is a free, private, mobile-first music production studio for **Android** and the **web**. Record vocals with your phone mic or a USB microphone, tune them with AutoTune, stack effects, build beats and bass lines, mix, master to streaming loudness and export WAV/MP3 — all on your device, with no account and no uploads.
 
-Version **1.0.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.2.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (after GitHub Pages is enabled — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
 
-## Features (v1.0.0)
+## Features (v1.2.0)
+
+**New in 1.2.0:** Vocal styles with an Intensity knob (Essentials · Hip Hop · Hyperpop · Sci-Fi), an in-key Harmony effect (up to 8 voices), saved **My presets**, and a Recently used row on the Effects page. See [CHANGELOG.md](CHANGELOG.md).
+
 
 | Area | What works |
 |---|---|
@@ -17,6 +20,8 @@ Version **1.0.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · ta
 | **Timeline** | Multitrack timeline with coloured tracks and clips; move (also across tracks), trim both edges, split at playhead, duplicate, delete, clip gain; snap to grid; zoom; tap the ruler to seek; undo/redo for every edit |
 | **Tempo** | BPM (30–300), time signatures (4/4, 3/4, 6/8, 2/4, 5/4, 7/8, 12/8), project key/scale, metronome with accented downbeat |
 | **Effects** (per track and master, any order) | Reverb (convolution, generated IR), Delay/Echo (ping-pong), Chorus, Flanger, Phaser, Distortion, Saturation, Compressor, 3-band EQ, De-esser (split-band), Noise gate (AudioWorklet), High-pass, Low-pass, Stereo widener (M/S + Haas), Pitch shift (voice/PSOLA or any-material mode), **AutoTune** |
+| **Vocal styles** | Classic, Natural, Duet, Big Harmony, Third, Trap Tune, Ad-Libs, Rap Punch, Glitch Pop, Angel, Robot, Alien; Intensity knob 0–100 % |
+| **Harmony** | Octave/fifth/fourth/third up and down voices, lead, blend, width, In-key (diatonic) mode |
 | **AutoTune** | AudioWorklet: YIN pitch detection + TD-PSOLA correction toward key/scale (major, minor, chromatic, pentatonics, harmonic minor), strength, retune speed (0 ms = robotic), formant shift, transpose, mix, live pitch readout. Presets: Natural, Pop Polish, Hard Tune, Robot, Chipmunk, Deep Voice |
 | **Chain presets** | Clean Vocal, Modern Pop, Club Echo, Full Drip, Hard Tune, Lo-Fi, Telephone, Rap Vocal, Big Room, Guitar Crunch |
 | **Mixer** | Volume, pan, mute, solo, stereo peak meters with clip indicators (tap to reset), master volume + master FX, plugin latency compensation for AutoTune/pitch tracks |

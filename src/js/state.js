@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
   latencyMs: null, sampleRate: 'auto', latencyHint: 'interactive',
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
+  userPresets: [], recentFx: [], styleIntensity: 0.7,
 };
 
 export const app = new (class extends EventTarget {

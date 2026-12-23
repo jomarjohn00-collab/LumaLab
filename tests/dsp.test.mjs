@@ -102,6 +102,16 @@ test('AutoTune strength 0 leaves pitch alone; transpose works', () => {
   assert.ok(Math.abs(detect(z.subarray(30000, 33000)) - 400) < 5);
 });
 
+test('v1.2 harmony voice: third up is diatonic (major third on C, minor third on E in C major)', () => {
+  // C4 = 261.63 Hz -> E4 329.63 (major third); E4 329.63 -> G4 392.0 (minor third), both in C major
+  for (const [inF, outF] of [[261.63, 329.63], [329.63, 392.0]]) {
+    const v = new AutoTuneCore(SR, { correct: false, harmonize: true, shift: 4, key: 0, scale: 'major', speed: 0, mix: 1 });
+    const y = runBlocks((i, o) => v.process(i, o), harm(inF, 1.2));
+    const got = detect(y.subarray(40000, 43000));
+    assert.ok(Math.abs(got - outF) / outF < 0.012, `${inF} -> ${got} (want ${outF})`);
+  }
+});
+
 test('AutoTune is allocation-stable and finite on silence and noise', () => {
   const a = new AutoTuneCore(SR);
   let s = 3; const nz = new Float32Array(SR).map(() => { s = (s * 16807) % 2147483647; return (s / 2147483647 - 0.5) * 0.1; });

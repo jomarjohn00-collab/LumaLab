@@ -1,6 +1,6 @@
 // Theme: accent color, background style, automatic light mode for low-end phones.
 import { app } from './state.js';
-export const VERSION = '1.0.0';
+export const VERSION = '1.2.0';
 
 export function isLowEnd() {
   const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;

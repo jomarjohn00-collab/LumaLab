@@ -39,6 +39,26 @@ export const EFFECTS = {
       mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
     },
   },
+  harmony: {
+    name: 'Harmony', category: 'pitch', tag: 'Harmonizer', worklet: true,
+    desc: 'Stacks pitched copies of your voice (octaves, fifths, fourths, thirds). "In key" snaps every voice to the song key.',
+    params: {
+      octaveUp: P('Octave Up', 0, 1, 0, 0.01, '%', { pct: true }),
+      fifthUp: P('Fifth Up', 0, 1, 0, 0.01, '%', { pct: true }),
+      fourthUp: P('Fourth Up', 0, 1, 0, 0.01, '%', { pct: true }),
+      thirdUp: P('Third Up', 0, 1, 0, 0.01, '%', { pct: true }),
+      thirdDown: P('Third Down', 0, 1, 0, 0.01, '%', { pct: true }),
+      fourthDown: P('Fourth Down', 0, 1, 0, 0.01, '%', { pct: true }),
+      fifthDown: P('Fifth Down', 0, 1, 0, 0.01, '%', { pct: true }),
+      octaveDown: P('Octave Down', 0, 1, 0, 0.01, '%', { pct: true }),
+      lead: P('Lead voice', 0, 1, 1, 0.01, '%', { pct: true }),
+      blend: P('Blend', 0, 1, 1, 0.01, '%', { pct: true }),
+      width: P('Width', 0, 1, 0.6, 0.01, '%', { pct: true }),
+      inKey: CHOICE('In key', [[1, 'On'], [0, 'Off']], 1),
+      key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
+      scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic']], 'major'),
+    },
+  },
   gate: {
     name: 'Noise Gate', category: 'polish', tag: 'Gate', worklet: true,
     desc: 'Silences background noise between phrases.',
@@ -135,3 +155,47 @@ export const AUTOTUNE_PRESETS = {
 };
 
 export const chainFromPreset = name => (CHAIN_PRESETS[name] || []).map(([t, p]) => newFx(t, p));
+
+/** Harmony voice table: param key -> semitone interval (diatonic snapping happens in the worklet when "In key" is on). */
+export const HARMONY_VOICES = [['octaveUp', 12], ['fifthUp', 7], ['fourthUp', 5], ['thirdUp', 4], ['thirdDown', -3], ['fourthDown', -5], ['fifthDown', -7], ['octaveDown', -12]];
+
+/**
+ * Vocal styles (one-tap vocal sounds with an Intensity knob, grouped like a style browser).
+ * Each style is a chain; `scale` lists the params that follow Intensity (value at 100 %; 0 % = effect off).
+ */
+const V = (name, desc, chain) => ({ name, desc, chain });
+export const STYLE_GROUPS = [
+  { id: 'essentials', name: 'Essentials', styles: [
+    V('Classic', 'Clean pitch correction with a touch of room.', [['autotune', { strength: 0.9, speed: 25 }], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['reverb', { mix: 0.15, decay: 1.4 }]]),
+    V('Natural', 'Gentle, transparent tuning.', [['autotune', { strength: 0.55, speed: 70 }], ['compressor', { threshold: -22, ratio: 2.5, makeup: 2 }], ['reverb', { mix: 0.1, decay: 1.2 }]]),
+    V('Duet', 'A second voice an octave below, panned wide.', [['autotune', { strength: 0.85, speed: 30 }], ['harmony', { octaveDown: 0.55, lead: 1, width: 0.7 }], ['reverb', { mix: 0.16 }]]),
+    V('Big Harmony', 'Thirds and fifths stacked around the lead.', [['autotune', { strength: 0.9, speed: 20 }], ['harmony', { thirdUp: 0.45, fifthUp: 0.35, fourthDown: 0.3, octaveUp: 0.15, width: 0.9 }], ['reverb', { mix: 0.22, decay: 2 }]]),
+    V('Third', 'One in-key harmony a third above.', [['autotune', { strength: 0.85, speed: 30 }], ['harmony', { thirdUp: 0.55, width: 0.5 }], ['reverb', { mix: 0.15 }]]),
+  ] },
+  { id: 'hiphop', name: 'Hip Hop', styles: [
+    V('Trap Tune', 'Fast, hard tuning with slap delay.', [['autotune', { strength: 1, speed: 5 }], ['compressor', { threshold: -24, ratio: 5, makeup: 6 }], ['delay', { time: 0.18, feedback: 0.2, mix: 0.15 }]]),
+    V('Ad-Libs', 'Higher, thinner background ad-libs.', [['highpass', { frequency: 250 }], ['pitch', { semitones: 3, mix: 0.6 }], ['delay', { time: 0.375, feedback: 0.4, mix: 0.3, pingpong: 1 }]]),
+    V('Rap Punch', 'Upfront, compressed rap vocal.', [['highpass', { frequency: 100 }], ['compressor', { threshold: -26, ratio: 6, makeup: 7 }], ['saturation', { drive: 0.3, mix: 0.4 }]]),
+  ] },
+  { id: 'hyperpop', name: 'Hyperpop', styles: [
+    V('Glitch Pop', 'Robotic tune pitched up with shimmer.', [['autotune', { strength: 1, speed: 0, formant: 2, shift: 5 }], ['chorus', { mix: 0.35 }], ['reverb', { mix: 0.3, decay: 2.5 }]]),
+    V('Angel', 'Octave-up choir and a huge space.', [['autotune', { strength: 1, speed: 0 }], ['harmony', { octaveUp: 0.6, fifthUp: 0.3, width: 1 }], ['reverb', { mix: 0.4, decay: 4 }]]),
+  ] },
+  { id: 'scifi', name: 'Sci-Fi', styles: [
+    V('Robot', 'Metallic robot voice.', [['autotune', { strength: 1, speed: 0, formant: -1.5, scale: 'chromatic' }], ['flanger', { mix: 0.4 }], ['distortion', { drive: 0.2, type: 'tube', output: -3 }]]),
+    V('Alien', 'Formant-shifted, phased and wide.', [['pitch', { semitones: -4, formant: 3, mix: 1 }], ['phaser', { mix: 0.5 }], ['widener', { width: 1.6, haas: 10 }]]),
+  ] },
+];
+export const findStyle = name => STYLE_GROUPS.flatMap(g => g.styles).find(s => s.name === name) || null;
+// Params that follow the Intensity knob, per effect type (scaled from 0 to the style's value).
+const INTENSITY_KEYS = { autotune: ['strength'], harmony: ['blend'], pitch: ['mix'], reverb: ['mix'], delay: ['mix'], chorus: ['mix'], flanger: ['mix'], phaser: ['mix'], saturation: ['mix'], distortion: ['drive'], widener: ['width'] };
+/** Build a style's chain at an intensity (0..1). Effects whose amount reaches 0 stay in the chain but are switched off. */
+export function styleChain(style, intensity = 0.7, project = {}) {
+  const k = Math.max(0, Math.min(1, intensity));
+  return style.chain.map(([t, p]) => {
+    const full = { ...defaultParams(t), ...p }, q = { ...full };
+    for (const key of INTENSITY_KEYS[t] || []) q[key] = t === 'widener' ? 1 + (full[key] - 1) * k : full[key] * k;
+    if (t === 'autotune' || t === 'harmony') { q.key = project.key ?? q.key; if (!p.scale) q.scale = ['major', 'minor', 'chromatic'].includes(project.scale) ? project.scale : 'chromatic'; }
+    const f = newFx(t, q); if (k === 0 && (INTENSITY_KEYS[t] || []).length) f.enabled = false; return f;
+  });
+}

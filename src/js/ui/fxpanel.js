@@ -1,8 +1,8 @@
 // Effect-chain editor for a track or the master bus, plus the add-effect picker.
-import { $, $$, esc, icon, sheet, toast } from './dom.js';
+import { $, $$, esc, icon, sheet, toast, prompt, confirmDlg } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
-import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, newFx, chainFromPreset } from '../model/effects-def.js';
+import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS, findStyle, styleChain, newFx, chainFromPreset } from '../model/effects-def.js';
 import { midiName } from '../dsp/scales.js';
 
 const targetOf = id => (id === 'master' ? app.project.master : track(id));
@@ -25,19 +25,41 @@ export function openFxPanel(targetId) {
   const box = $('.fxpanel', s.body);
   let pitchTimer = null, open = new Set(tgt.fx.slice(-1).map(f => f.id));
 
+  let group = (t0 => STYLE_GROUPS.find(g => g.styles.some(x => x.name === t0?.style?.name))?.id || 'essentials')(tgt);
+  const styleHtml = t => {
+    const cur = t.style?.name, k = t.style?.intensity ?? app.settings.styleIntensity, g = STYLE_GROUPS.find(x => x.id === group);
+    const deg = -135 + 270 * k, C = 2 * Math.PI * 44, arc = C * 0.75;
+    return `<section class="vstyle glass">
+      <div class="vs-head"><b>Vocal style</b><small class="muted">${cur ? esc(cur) : 'Off — pick a style'}</small></div>
+      <div class="vs-knob ${cur ? '' : 'idle'}"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="trk" cx="50" cy="50" r="44" style="stroke-dasharray:${arc} ${C}"/><circle class="val" cx="50" cy="50" r="44" style="stroke-dasharray:${arc * k} ${C}"/></svg>
+        <i class="vs-needle" style="transform:rotate(${deg}deg)"></i>
+        <input type="range" min="0" max="100" step="1" value="${Math.round(k * 100)}" data-intensity aria-label="Style intensity" ${cur ? '' : 'disabled'}>
+        <span class="vs-pct" data-ipct>${cur ? Math.round(k * 100) + '%' : 'Off'}</span><small class="vs-lab muted">Intensity</small></div>
+      <div class="chips vs-groups" role="tablist">${STYLE_GROUPS.map(x => `<button class="chip ${x.id === group ? 'on' : ''}" data-sgroup="${x.id}" role="tab" aria-selected="${x.id === group}">${esc(x.name)}</button>`).join('')}</div>
+      <div class="vs-styles">${cur ? `<button class="vs-btn" data-style=""><span class="vs-ic">✕</span><small>Off</small></button>` : ''}${g.styles.map(x => `<button class="vs-btn ${x.name === cur ? 'on' : ''}" data-style="${esc(x.name)}" title="${esc(x.desc)}"><span class="vs-ic">${esc(x.name.slice(0, 1))}</span><small>${esc(x.name)}</small></button>`).join('')}</div>
+    </section>`;
+  };
+  const applyIntensity = (t, k) => { const st = findStyle(t.style?.name); if (!st) return; const c = styleChain(st, k, app.project);
+    if (c.length !== t.fx.length || c.some((f, i) => f.type !== t.fx[i].type)) return false;
+    c.forEach((f, i) => { Object.assign(t.fx[i].params, f.params); t.fx[i].enabled = f.enabled; }); t.style.intensity = k; return true; };
+
   const render = () => {
     const t = targetOf(targetId); if (!t) return s.close();
-    box.innerHTML = `
+    const ups = app.settings.userPresets || [];
+    box.innerHTML = `${targetId === 'master' ? '' : styleHtml(t)}
       <div class="fx-presets">
         <label class="ctl inline"><span>Preset</span><select class="field" data-preset>
           <option value="">${t.fxPreset ? 'Custom' : 'Choose a preset…'}</option>
-          ${Object.keys(CHAIN_PRESETS).map(n => `<option ${t.fxPreset === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          ${ups.length ? `<optgroup label="My presets">${ups.map(u => `<option value="u:${esc(u.name)}" ${t.fxPreset === 'u:' + u.name ? 'selected' : ''}>★ ${esc(u.name)}</option>`).join('')}</optgroup>` : ''}
+          <optgroup label="LumaLab presets">${Object.keys(CHAIN_PRESETS).map(n => `<option ${t.fxPreset === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>
         </select></label>
         <button class="btn primary sm" data-add>${icon('plus')} Add effect</button>
+        <button class="btn ghost sm" data-savepreset ${t.fx.length ? '' : 'disabled'}>${icon('star')} Save as preset</button>
       </div>
       ${t.fx.length ? '' : '<p class="muted pad">No effects yet. Pick a preset or add effects one by one — they run top to bottom.</p>'}
       <div class="fx-list">${t.fx.map((f, i) => card(f, i, t.fx.length)).join('')}</div>`;
     bindPitchReadout();
+    $('.vs-btn.on', box)?.scrollIntoView({ block: 'nearest', inline: 'center' });
   };
 
   const card = (f, i, n) => {
@@ -69,12 +91,18 @@ export function openFxPanel(targetId) {
   let gesture = null;
   box.addEventListener('input', e => {
     const el = e.target, t = targetOf(targetId);
+    if (el.dataset.intensity !== undefined) {
+      const k = +el.value / 100; if (gesture !== 'intensity') { snapshotForUndo('Style intensity'); gesture = 'intensity'; }
+      if (applyIntensity(t, k) === false) { t.style = null; toast('The chain was edited, so the style was detached'); render(); return; }
+      const knob = el.closest('.vs-knob'), C = 2 * Math.PI * 44; $('.val', knob).style.strokeDasharray = `${C * 0.75 * k} ${C}`; $('.vs-needle', knob).style.transform = `rotate(${-135 + 270 * k}deg)`; $('[data-ipct]', knob).textContent = Math.round(k * 100) + '%';
+      changed({ render: false }); return;
+    }
     if (el.dataset.fx) {
       const f = t.fx.find(x => x.id === el.dataset.fx), p = EFFECTS[f.type].params[el.dataset.k];
       const g = f.id + el.dataset.k; if (gesture !== g) { snapshotForUndo(`${EFFECTS[f.type].name} ${p.label}`); gesture = g; }
       f.params[el.dataset.k] = p.type === 'choice' ? (typeof p.def === 'number' ? Number(el.value) : el.value) : fromSlider(p, el.value);
       const lab = $(`[data-val="${f.id}-${el.dataset.k}"]`, box); if (lab) lab.textContent = fmt(p, f.params[el.dataset.k]);
-      t.fxPreset = '';
+      t.fxPreset = ''; t.style = null;
       changed({ render: false });
       if (p.type === 'choice') bindPitchReadout();
     }
@@ -82,12 +110,16 @@ export function openFxPanel(targetId) {
   box.addEventListener('change', e => {
     gesture = null;
     const el = e.target, t = targetOf(targetId);
-    if (el.dataset.preset !== undefined && el.value) {
+    if (el.dataset.preset !== undefined && el.value.startsWith('u:')) {
+      const u = (app.settings.userPresets || []).find(x => 'u:' + x.name === el.value); if (!u) return;
+      commit(`Preset ${u.name}`, () => { t.fx = u.chain.map(([ty, p, en]) => { const f = newFx(ty, p); f.enabled = en !== false; return f; }); t.fxPreset = el.value; t.style = null; });
+      open = new Set(); render(); toast(`Preset: ${u.name}`); app.saveSettings({ recentFx: recent(el.value) });
+    } else if (el.dataset.preset !== undefined && el.value) {
       const name = el.value;
-      commit(`Preset ${name}`, () => { t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (f.type === 'autotune') { f.params.key = app.project.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic'; } }); });
+      commit(`Preset ${name}`, () => { t.style = null; t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (f.type === 'autotune') { f.params.key = app.project.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic'; } }); });
       open = new Set(); render(); toast(`Preset: ${name}`);
     } else if (el.dataset.en) {
-      commit('Toggle effect', () => { const f = t.fx.find(x => x.id === el.dataset.en); f.enabled = el.checked; t.fxPreset = ''; });
+      commit('Toggle effect', () => { const f = t.fx.find(x => x.id === el.dataset.en); f.enabled = el.checked; t.fxPreset = ''; t.style = null; });
       render();
     }
   });
@@ -95,12 +127,27 @@ export function openFxPanel(targetId) {
     const b = e.target.closest('button'); if (!b) return;
     const t = targetOf(targetId), d = b.dataset;
     if (d.add !== undefined) return openPicker(targetId, f => { open.add(f.id); render(); });
+    if (d.sgroup) { group = d.sgroup; render(); return; }
+    if (d.style !== undefined) {
+      if (!d.style) { commit('Vocal style off', () => { t.fx = []; t.style = null; t.fxPreset = ''; }); open = new Set(); render(); toast('Vocal style off'); return; }
+      const st = findStyle(d.style), k = t.style?.intensity ?? app.settings.styleIntensity;
+      const go = () => { commit(`Style ${st.name}`, () => { t.fx = styleChain(st, k, app.project); t.style = { name: st.name, intensity: k }; t.fxPreset = ''; }); open = new Set(); render(); toast(`Style: ${st.name}`); app.saveSettings({ recentFx: recent('s:' + st.name) }); };
+      if (t.fx.length && !t.style) return confirmDlg('Replace effects?', `“${st.name}” replaces the ${t.fx.length} effect(s) on this track. Undo brings them back.`, { ok: 'Replace' }).then(ok => ok && go());
+      return go();
+    }
+    if (d.savepreset !== undefined) {
+      prompt('Save preset', t.style?.name ? `My ${t.style.name}` : 'My preset', { placeholder: 'Preset name' }).then(name => {
+        name = (name || '').trim(); if (!name) return; const ups = (app.settings.userPresets || []).filter(u => u.name !== name);
+        ups.unshift({ name, created: Date.now(), chain: t.fx.map(f => [f.type, { ...f.params }, f.enabled]) }); app.saveSettings({ userPresets: ups.slice(0, 100) });
+        commit('Save preset', () => { t.fxPreset = 'u:' + name; }); render(); toast(`Saved “${name}” to My presets`); });
+      return;
+    }
     if (d.toggle) { open.has(d.toggle) ? open.delete(d.toggle) : open.add(d.toggle); $(`[data-card="${d.toggle}"]`, box).classList.toggle('open'); return; }
     if (d.up || d.down) {
       const id = d.up || d.down, i = t.fx.findIndex(f => f.id === id), j = i + (d.up ? -1 : 1);
-      commit('Reorder effects', () => { const [f] = t.fx.splice(i, 1); t.fx.splice(j, 0, f); t.fxPreset = ''; }); render(); return;
+      commit('Reorder effects', () => { const [f] = t.fx.splice(i, 1); t.fx.splice(j, 0, f); t.fxPreset = ''; t.style = null; }); render(); return;
     }
-    if (d.rm) { commit('Remove effect', () => { t.fx = t.fx.filter(f => f.id !== d.rm); t.fxPreset = ''; }); render(); return; }
+    if (d.rm) { commit('Remove effect', () => { t.fx = t.fx.filter(f => f.id !== d.rm); t.fxPreset = ''; t.style = null; }); render(); return; }
     if (d.atp) {
       commit(`AutoTune ${d.atp}`, () => { const f = t.fx.find(x => x.id === d.fxid); Object.assign(f.params, AUTOTUNE_PRESETS[d.atp]); t.fxPreset = ''; });
       render(); toast(`AutoTune: ${d.atp}`);
@@ -123,13 +170,30 @@ export function openPicker(targetId, cb) {
 export function addEffect(targetId, type) {
   const extra = type === 'autotune' ? { key: app.project.key, scale: ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic' } : {};
   const f = newFx(type, extra);
-  commit(`Add ${EFFECTS[type].name}`, () => { const t = targetOf(targetId); t.fx.push(f); t.fxPreset = ''; });
+  commit(`Add ${EFFECTS[type].name}`, () => { const t = targetOf(targetId); t.fx.push(f); t.fxPreset = ''; t.style = null; });
+  app.saveSettings({ recentFx: recent(type) });
   toast(`${EFFECTS[type].name} added`);
   return f;
 }
 
 export function applyPreset(targetId, name) {
-  commit(`Preset ${name}`, () => { const t = targetOf(targetId); t.fx = chainFromPreset(name); t.fxPreset = name; });
+  commit(`Preset ${name}`, () => { const t = targetOf(targetId); t.fx = chainFromPreset(name); t.fxPreset = name; t.style = null; });
+  app.saveSettings({ recentFx: recent(name) });
   toast(`Preset “${name}” applied`);
 }
 export { $$ };
+
+/** most-recent-first list of used effects ("type"), presets ("Name" / "u:Name") and styles ("s:Name"), max 12 */
+export const recent = id => [id, ...(app.settings.recentFx || []).filter(x => x !== id)].slice(0, 12);
+
+/** apply a vocal style or a saved preset from outside the panel (Effects page) */
+export function applyStyle(targetId, name) {
+  const st = findStyle(name); if (!st) return; const k = app.settings.styleIntensity;
+  commit(`Style ${name}`, () => { const t = targetOf(targetId); t.fx = styleChain(st, k, app.project); t.style = { name, intensity: k }; t.fxPreset = ''; });
+  app.saveSettings({ recentFx: recent('s:' + name) }); toast(`Style “${name}” applied`);
+}
+export function applyUserPreset(targetId, name) {
+  const u = (app.settings.userPresets || []).find(x => x.name === name); if (!u) return;
+  commit(`Preset ${name}`, () => { const t = targetOf(targetId); t.fx = u.chain.map(([ty, p, en]) => { const f = newFx(ty, p); f.enabled = en !== false; return f; }); t.fxPreset = 'u:' + name; t.style = null; });
+  app.saveSettings({ recentFx: recent('u:' + name) }); toast(`Preset “${name}” applied`);
+}
