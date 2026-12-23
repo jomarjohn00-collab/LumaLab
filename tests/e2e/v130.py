@@ -74,6 +74,20 @@ async def main():
         await page.wait_for_selector('.vrow'); await page.locator('[data-copy]').nth(1).click(); await page.wait_for_selector('.studio')
         info = await page.evaluate(f"[{J}.app.project.bpm, {J}.app.project.name]"); print('  copy:', info)
         ok(info[0] == 120 and '(' in info[1], 'opened the older version as a copy')
+        # desktop docked inspector + AutoPitch chip + automatic mastering
+        ok(await page.locator('#st-insp .insp-tabs').count() == 1, 'desktop shows the docked inspector')
+        await page.click('#st-insp [data-itab=mixer]'); ok(await page.locator('#st-insp .vstrip').count() >= 2, 'inspector mixer strips')
+        await page.evaluate("(()=>{const r=document.querySelector('#st-insp [data-svol]'); r.value=0.5; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
+        tid = await page.evaluate("document.querySelector('#st-insp [data-svol]').dataset.svol")
+        ok(await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==='{tid}').volume") == 0.5, 'inspector fader sets track volume')
+        await page.click('#st-insp [data-itab=master]'); await page.click('#st-insp [data-mpreset="Warm"]'); await page.click('#st-insp [data-mint="85"]')
+        ms = await page.evaluate(f"{J}.app.project.mastering"); ok(ms['preset'] == 'Warm' and ms['intensity'] == 85 and ms['enabled'], 'inspector mastering tiles + Heavy')
+        await page.evaluate(f"(()=>{{const a={J}.app; a.selectedTrack=a.project.tracks.find(t=>t.type==='audio')?.id || a.project.tracks[0].id; a.emit('change');}})()")
+        aud = await page.evaluate(f"{J}.app.project.tracks.some(t=>t.type==='audio')")
+        if aud:
+            await page.click('[data-act=autopitch]'); on = await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==={J}.app.selectedTrack).fx.some(f=>f.type==='autotune'&&f.enabled)"); ok(on, 'AutoPitch chip adds AutoPitch')
+        await page.evaluate(f"{J}.app.emit('navigate','mastering')"); await page.click('[data-auto]')
+        await page.wait_for_selector('.m-stats', timeout=60000); why = await page.inner_text('[data-autowhy]'); ok('·' in why, f'automatic mastering: {why}')
         await b.close()
     bad = [e for e in errors if 'favicon' not in e]
     if bad: print('CONSOLE ERRORS:\n' + '\n'.join(bad)); sys.exit(1)

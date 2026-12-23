@@ -10,6 +10,8 @@ import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
 import { openFxPanel } from './fxpanel.js';
+import { EFFECTS, CHAIN_PRESETS, newFx, chainFromPreset } from '../model/effects-def.js';
+import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
@@ -53,7 +55,7 @@ export function mountStudio(container) {
       <button class="icon-btn sm" data-act="zoomout" aria-label="Zoom out">${icon('zoomOut')}</button>
       <button class="icon-btn sm" data-act="zoomin" aria-label="Zoom in">${icon('zoomIn')}</button>
     </div>
-    <div class="st-main" id="st-main"></div>
+    <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
     <div class="clipbar glass" id="clipbar" hidden>
       <button data-clip="split">${icon('split')}<span>Split</span></button>
       <button data-clip="dup">${icon('copy')}<span>Duplicate</span></button>
@@ -62,6 +64,13 @@ export function mountStudio(container) {
       <button data-clip="del" class="danger">${icon('trash')}<span>Delete</span></button>
     </div>
     <div class="recpanel glass" id="recpanel" hidden></div>
+    <div class="st-tools" role="toolbar" aria-label="Track tools">
+      <button class="tool" data-act="input" title="Input, gain & monitoring">${icon('mic')}<span>Input</span></button>
+      <button class="tool" data-act="selfx" title="Effects on the selected track">${icon('fx')}<span>+Fx</span></button>
+      <button class="tool pill" data-act="autopitch" title="AutoPitch on the selected track">${icon('wand')}<span>AutoPitch</span></button>
+      <button class="tool" data-act="styles" title="Vocal styles">${icon('sparkle')}<span>Styles</span></button>
+      <button class="tool" data-act="monitor" title="Hear yourself while recording (use headphones)">${icon('headphones')}<span>Monitor</span></button>
+    </div>
     <footer class="transport glass">
       <button class="icon-btn" data-act="mixer" aria-label="Mixer">${icon('mixer')}</button>
       <button class="icon-btn" data-act="undo" aria-label="Undo">${icon('undo')}</button>
@@ -74,8 +83,11 @@ export function mountStudio(container) {
     </footer>
   </div>`;
   root.onclick = onClick;
+  bindInspector();
+  bindDrop();
   renderHeader();
   renderMain();
+  renderInspector();
   updateTransport();
   startLoop();
 }
@@ -96,13 +108,17 @@ function renderHeader() {
   $('[data-rate]', tb).textContent = `${engine.rate === 1 ? '1' : engine.rate.toFixed(2)}×${engine.pitch ? ` ${engine.pitch > 0 ? '+' : ''}${engine.pitch} st` : ''}`;
   $('[data-act=metro]', root).classList.toggle('on', engine.metronome);
   $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  const st = track(app.selectedTrack), ap = st?.fx.find(f => f.type === 'autotune');
+  $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !st || st.type !== 'audio';
+  $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
+  $('[data-act=selfx]', root).disabled = $('[data-act=styles]', root).disabled = !st;
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
   $('[data-act=redo]', root).disabled = !app.history.canRedo;
 }
 
 export function refreshStudio() {
   if (!root || !app.project || !$('.studio', root)) return;
-  renderHeader(); renderMain(); updateClipbar();
+  renderHeader(); renderMain(); updateClipbar(); renderInspector();
   if (live?.el) $(`.tl-row[data-track="${live.trackId}"] .tl-lane`, root)?.appendChild(live.el); // keep the growing take visible
 }
 
@@ -265,6 +281,7 @@ function onClipPointer(e) {
 function selectTrack(id, rerender = true) {
   app.selectedTrack = id;
   $$('.tl-row[data-track]', root).forEach(r => r.classList.toggle('sel', r.dataset.track === id));
+  if (!rerender) { renderHeader(); renderInspector(); }
   if (rerender) refreshStudio();
 }
 
@@ -300,6 +317,11 @@ async function onClick(e) {
     case 'countin': app.saveSettings({ countIn: (app.settings.countIn + 1) % 3 }); renderHeader(); return;
     case 'snap': app.saveSettings({ snap: !app.settings.snap }); renderHeader(); return;
     case 'loop': return toggleLoop();
+    case 'input': return openInputSheet();
+    case 'selfx': return app.selectedTrack && openFxPanel(app.selectedTrack);
+    case 'styles': return app.selectedTrack && openFxPanel(app.selectedTrack);
+    case 'autopitch': return toggleAutoPitch();
+    case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack)); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
     case 'zoomin': app.saveSettings({ zoom: Math.min(400, Math.round(pps() * 1.4)) }); renderMain(); return;
@@ -590,7 +612,7 @@ function startLoop() {
     if (low && ts - last < 33) return; last = ts;
     if (!root?.isConnected) return;
     if (engine.playing || recorder.state !== 'idle') placePlayhead();
-    if (mode === 'mixer' && (engine.playing || recorder.isOpen)) updateMeters();
+    if ((mode === 'mixer' || $('#st-insp [data-meter]', root)?.offsetParent) && (engine.playing || recorder.isOpen)) updateMeters();
     if (recorder.state !== 'idle' || $('#recpanel', root)?.dataset.open) updateRecPanel();
   };
   raf = requestAnimationFrame(frame);
@@ -848,10 +870,17 @@ function updateMeters() {
     if (!el || !obj) return;
     const [l, r] = g.readMeter(obj), bars = el.children;
     const pc = v => Math.max(0, Math.min(100, (20 * Math.log10(Math.max(1e-5, v)) + 60) / 60 * 100)) + '%';
-    bars[0].style.width = pc(l); bars[1].style.width = pc(r); el.classList.toggle('clip', obj.clip);
+    const k = el.classList.contains('vert') ? 'height' : 'width';
+    bars[0].style[k] = pc(l); bars[1].style[k] = pc(r); el.classList.toggle('clip', obj.clip);
   };
-  for (const t of app.project.tracks) set($(`[data-meter="${t.id}"]`, root), g.strip(t.id));
-  set($('[data-meter="master"]', root), g.master);
+  const vals = new Map(); // read each analyser once per frame, paint every meter showing it (mixer + inspector)
+  for (const el of $$('[data-meter]', root)) {
+    const id = el.dataset.meter, obj = id === 'master' ? g.master : g.strip(id); if (!obj) continue;
+    if (!vals.has(id)) vals.set(id, g.readMeter(obj));
+    const [l, r] = vals.get(id), bars = el.children, pc = v => Math.max(0, Math.min(100, (20 * Math.log10(Math.max(1e-5, v)) + 60) / 60 * 100)) + '%';
+    const k = el.classList.contains('vert') ? 'height' : 'width'; bars[0].style[k] = pc(l); bars[1].style[k] = pc(r); el.classList.toggle('clip', obj.clip);
+  }
+  return; set;
 }
 
 export function stopAllAudio() { if (recorder.state !== 'idle') finishRecording(); engine.stop(); updateTransport(); }
@@ -864,4 +893,110 @@ export function studioKey(e) {
   else if ((e.key === 'Delete' || e.key === 'Backspace') && app.selectedClip) clipAction('del');
   else if (e.key === 's' && !e.ctrlKey && !e.metaKey && app.selectedClip) clipAction('split');
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject().then(() => toast('Project saved')); }
+}
+
+/* ---------- AutoPitch quick toggle (BandLab-style chip) ---------- */
+function toggleAutoPitch() {
+  const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
+  const f = t.fx.find(x => x.type === 'autotune');
+  if (f) { commit(f.enabled ? 'AutoPitch off' : 'AutoPitch on', () => { f.enabled = !f.enabled; t.fxPreset = ''; t.style = null; }); toast(f.enabled ? 'AutoPitch on' : 'AutoPitch off', 1200); return; }
+  const p = app.project;
+  commit('AutoPitch on', () => { t.fx.unshift(newFx('autotune', { key: p.key, scale: ['major', 'minor', 'chromatic'].includes(p.scale) ? p.scale : 'chromatic', strength: 0.85, speed: 25 })); t.fxPreset = ''; t.style = null; });
+  toast(`AutoPitch on (${NOTE_NAMES[p.key]} ${p.scale}) — fine-tune it in +Fx`, 2000);
+}
+
+/* ---------- drag & drop audio files onto the timeline ---------- */
+function bindDrop() {
+  const main = $('#st-main', root);
+  main.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); main.classList.add('drop'); } });
+  main.addEventListener('dragleave', () => main.classList.remove('drop'));
+  main.addEventListener('drop', async e => {
+    e.preventDefault(); main.classList.remove('drop');
+    const files = [...(e.dataTransfer?.files || [])].filter(f => /^audio\//.test(f.type) || /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|webm)$/i.test(f.name)); if (!files.length) return toast('Drop audio files (WAV, MP3, M4A, FLAC, OGG)');
+    const ticks = $('.tl-ticks', root), row = e.target.closest?.('.tl-row[data-track]');
+    if (ticks) { let t = (e.clientX - ticks.getBoundingClientRect().left) / pps(); if (app.settings.snap) t = snapTime(Math.max(0, t), app.project.bpm, 1); engine.seek(Math.max(0, t)); }
+    if (row) app.selectedTrack = row.dataset.track;
+    for (const f of files) await importAudioFile(f, { newTrack: !row || track(row.dataset.track)?.type !== 'audio' });
+  });
+}
+
+/* ---------- docked inspector (tablet landscape / desktop): track, mixer, master ---------- */
+let inspTab = 'track';
+function renderInspector() {
+  const box = $('#st-insp', root); if (!box || !app.project) return;
+  if (getComputedStyle(box).display === 'none') return; // phone / portrait: hidden by CSS, nothing to render
+  const p = app.project, t = track(app.selectedTrack);
+  const db = v => (20 * Math.log10(Math.max(1e-4, v))).toFixed(1);
+  const tabs = `<div class="seg-tabs insp-tabs">${[['track', 'Track'], ['mixer', 'Mixer'], ['master', 'Master']].map(([k, l]) => `<button class="chip ${k === inspTab ? 'on' : ''}" data-itab="${k}">${l}</button>`).join('')}</div>`;
+  let body = '';
+  if (inspTab === 'track') {
+    body = !t ? '<p class="muted small">Select a track to edit it here.</p>' : `<div class="insp-track" style="--c:${t.color}">
+      <div class="insp-name"><span class="dot"></span><input class="field" value="${esc(t.name)}" maxlength="40" data-iname aria-label="Track name"></div>
+      <div class="swatches sm">${TRACK_COLORS.map(c => `<button class="swatch ${c === t.color ? 'on' : ''}" style="--c:${c}" data-icolor="${c}" aria-label="Colour ${c}"></button>`).join('')}</div>
+      <label class="ctl"><span>Volume <b data-ivolv>${db(t.volume)} dB</b></span><input type="range" min="0" max="1.5" step="0.01" value="${t.volume}" data-ivol></label>
+      <label class="ctl"><span>Pan <b data-ipanv>${t.pan === 0 ? 'C' : (t.pan < 0 ? 'L' : 'R') + Math.round(Math.abs(t.pan) * 100)}</b></span><input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-ipan></label>
+      <div class="row-gap"><button class="chip ${t.mute ? 'on' : ''}" data-imute>Mute</button><button class="chip ${t.solo ? 'on' : ''}" data-isolo>Solo</button><button class="chip" data-iup>Move up</button><button class="chip" data-idown>Move down</button></div>
+      <div class="meter st" data-meter="${t.id}"><i></i><i></i><b class="clipled"></b></div>
+      <h3>Effects rack ${t.fxPreset ? `<small class="muted">${esc(t.fxPreset.replace(/^u:/, '★ '))}</small>` : ''}</h3>
+      <div class="insp-fx">${t.fx.map(f => `<label class="insp-fxrow"><input type="checkbox" data-ifx="${f.id}" ${f.enabled ? 'checked' : ''}><span>${esc(EFFECTS[f.type]?.name || f.type)}</span><small class="muted">${esc(EFFECTS[f.type]?.tag || '')}</small></label>`).join('') || '<p class="muted small">No effects.</p>'}</div>
+      ${t.fx.length ? `<label class="ctl"><span>Blend <b data-iblv>${Math.round((t.fxBlend ?? 1) * 100)}%</b></span><input type="range" min="0" max="100" step="1" value="${Math.round((t.fxBlend ?? 1) * 100)}" data-iblend></label>` : ''}
+      <div class="row-gap"><select class="field" data-ipreset><option value="">Apply preset…</option>${Object.keys(CHAIN_PRESETS).map(n => `<option>${esc(n)}</option>`).join('')}</select><button class="btn sm primary" data-iopenfx>Edit effects</button></div></div>`;
+  } else if (inspTab === 'mixer') {
+    const strip = (x, i) => `<div class="vstrip" style="--c:${x.color}" data-track="${x.id}"><small class="vs-n">${i + 1}</small>
+      <div class="vfader"><input type="range" min="0" max="1.5" step="0.01" value="${x.volume}" data-svol="${x.id}" aria-label="${esc(x.name)} volume" orient="vertical"><div class="meter vert" data-meter="${x.id}"><i></i><i></i><b class="clipled"></b></div></div>
+      <input type="range" class="vpan" min="-1" max="1" step="0.01" value="${x.pan}" data-span="${x.id}" aria-label="${esc(x.name)} pan">
+      <div class="ms"><button class="m ${x.mute ? 'on' : ''}" data-smute="${x.id}">M</button><button class="s ${x.solo ? 'on' : ''}" data-ssolo="${x.id}">S</button></div><small class="vs-name">${esc(x.name)}</small></div>`;
+    body = `<div class="vmixer">${p.tracks.map(strip).join('')}<div class="vstrip master" style="--c:#fff"><small class="vs-n">M</small><div class="vfader"><input type="range" min="0" max="1.5" step="0.01" value="${p.master.volume}" data-mvol2 aria-label="Master volume" orient="vertical"><div class="meter vert" data-meter="master"><i></i><i></i><b class="clipled"></b></div></div><button class="chip" data-imfx>FX</button><small class="vs-name">Master</small></div></div>`;
+  } else {
+    const ms = p.mastering;
+    body = `<div class="insp-master"><label class="switch"><input type="checkbox" data-mon2 ${ms.enabled ? 'checked' : ''}><span></span>Master the mix when exporting</label>
+      <div class="mtiles">${Object.keys(MASTERING_PRESETS).map(n => `<button class="mtile ${n === ms.preset ? 'on' : ''}" data-mpreset="${esc(n)}"><span>${MASTER_GLYPH[n] || '◆'}</span><small>${esc(n)}</small></button>`).join('')}</div>
+      <div class="seg-tabs">${[['Light', 25], ['Normal', 50], ['Heavy', 85]].map(([l, v]) => `<button class="chip ${Math.abs(ms.intensity - v) < 13 ? 'on' : ''}" data-mint="${v}">${l}</button>`).join('')}</div>
+      <p class="small muted">${esc(MASTERING_PRESETS[ms.preset]?.desc || '')} Target ${ms.targetLufs} LUFS.</p>
+      <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
+      <button class="btn primary sm" data-gomaster>Open mastering (A/B preview, loudness)</button></div>`;
+  }
+  box.innerHTML = tabs + body;
+}
+const MASTER_GLYPH = { Universal: '◎', Warm: '☀', Balanced: '⚖', Vocal: '🎤', 'Hip-Hop': '⚡', Pop: '✦', 'R&B': '♥', Electronic: '◈', Acoustic: '♪' };
+
+function bindInspector() {
+  const box = $('#st-insp', root); if (!box) return;
+  let gesture = null;
+  box.addEventListener('input', e => {
+    const el = e.target, d = el.dataset, t = track(app.selectedTrack), p = app.project;
+    const g = Object.keys(d)[0] + (d.svol || d.span || ''); if (gesture !== g) { snapshotForUndo('Mixer'); gesture = g; }
+    if (d.ivol !== undefined && t) { t.volume = +el.value; $('[data-ivolv]', box).textContent = `${(20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1)} dB`; }
+    else if (d.ipan !== undefined && t) { t.pan = +el.value; $('[data-ipanv]', box).textContent = t.pan === 0 ? 'C' : (t.pan < 0 ? 'L' : 'R') + Math.round(Math.abs(t.pan) * 100); }
+    else if (d.iblend !== undefined && t) { t.fxBlend = +el.value / 100; $('[data-iblv]', box).textContent = el.value + '%'; }
+    else if (d.svol) track(d.svol).volume = +el.value;
+    else if (d.span) track(d.span).pan = +el.value;
+    else if (d.mvol2 !== undefined) p.master.volume = +el.value;
+    else return;
+    changed({ render: false });
+  });
+  box.addEventListener('change', e => {
+    gesture = null; const el = e.target, d = el.dataset, t = track(app.selectedTrack), p = app.project;
+    if (d.iname !== undefined && t && el.value.trim()) commit('Rename track', () => (t.name = el.value.trim()));
+    if (d.ifx && t) { const f = t.fx.find(x => x.id === d.ifx); commit('Toggle effect', () => { f.enabled = el.checked; t.fxPreset = ''; t.style = null; }); }
+    if (d.ipreset !== undefined && t && el.value) { const n = el.value; commit(`Preset ${n}`, () => { t.fx = chainFromPreset(n); t.fxPreset = n; t.style = null; t.fx.forEach(f => { if (f.type === 'autotune' || f.type === 'pitchcorrect') { f.params.key = p.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(p.scale) ? p.scale : 'chromatic'; } }); }); toast(`Preset: ${n}`); }
+    if (d.mon2 !== undefined) commit(el.checked ? 'Mastering on' : 'Mastering off', () => (p.mastering.enabled = el.checked));
+  });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const d = b.dataset, t = track(app.selectedTrack), p = app.project;
+    if (d.itab) { inspTab = d.itab; return renderInspector(); }
+    if (d.icolor && t) return commit('Track color', () => (t.color = d.icolor));
+    if (d.imute !== undefined && t) return commit('Mute', () => (t.mute = !t.mute));
+    if (d.isolo !== undefined && t) return commit('Solo', () => (t.solo = !t.solo));
+    if ((d.iup !== undefined || d.idown !== undefined) && t) return commit('Move track', pp => moveTrack(pp, t.id, d.iup !== undefined ? -1 : 1));
+    if (d.iopenfx !== undefined && t) return openFxPanel(t.id);
+    if (d.smute) { const x = track(d.smute); return commit('Mute', () => (x.mute = !x.mute)); }
+    if (d.ssolo) { const x = track(d.ssolo); return commit('Solo', () => (x.solo = !x.solo)); }
+    if (d.imfx !== undefined) return openFxPanel('master');
+    if (d.mpreset) return commit('Mastering preset', () => { p.mastering.preset = d.mpreset; p.mastering.enabled = true; });
+    if (d.mint) return commit('Mastering intensity', () => { p.mastering.intensity = +d.mint; p.mastering.enabled = true; });
+    if (d.gomaster !== undefined) return app.emit('navigate', 'mastering');
+    const led = e.target.closest('.meter'); if (led) { const id = led.dataset.meter, s = id === 'master' ? engine.graph?.master : engine.graph?.strip(id); if (s) s.clip = false; led.classList.remove('clip'); }
+  });
+  new ResizeObserver(() => { if (box.childElementCount === 0) renderInspector(); }).observe(box);
 }

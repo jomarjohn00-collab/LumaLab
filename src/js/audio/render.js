@@ -103,6 +103,30 @@ export async function master(mixBuf, settings) {
   return { buffer: bufferOf(r.chans, sr), before, after: r.after, gainDb: r.gainDb };
 }
 
+/**
+ * Automatic mastering choice: measures the mix's tonal balance (low < 150 Hz, high > 6 kHz energy relative to the full
+ * band) and crest factor, then picks the preset that compensates. Returns {preset, intensity, why, stats}.
+ */
+export async function suggestMastering(mix) {
+  const band = async (type, f) => {
+    const ctx = new OfflineAudioContext(1, mix.length, mix.sampleRate), src = ctx.createBufferSource(); src.buffer = mix;
+    let node = src; if (type) { const b1 = ctx.createBiquadFilter(), b2 = ctx.createBiquadFilter(); b1.type = b2.type = type; b1.frequency.value = b2.frequency.value = f; src.connect(b1).connect(b2); node = b2; }
+    node.connect(ctx.destination); src.start(); const d = (await ctx.startRendering()).getChannelData(0);
+    let e = 0, pk = 0; for (let i = 0; i < d.length; i++) { e += d[i] * d[i]; const a = Math.abs(d[i]); if (a > pk) pk = a; } return { rms: Math.sqrt(e / d.length), pk };
+  };
+  const full = await band(null), lo = await band('lowpass', 150), hi = await band('highpass', 6000);
+  if (full.rms < 1e-5) throw new Error('The mix is silent — record or add something first.');
+  const lowR = 20 * Math.log10(lo.rms / full.rms), highR = 20 * Math.log10(Math.max(1e-9, hi.rms) / full.rms), crest = 20 * Math.log10(full.pk / full.rms);
+  let preset = 'Universal', why = 'Balanced tone — a clean, open master.';
+  if (lowR > -3) { preset = 'Vocal'; why = 'Lots of low end — tightening lows and bringing the vocal forward.'; }
+  else if (lowR < -14) { preset = 'Warm'; why = 'Thin low end — adding warmth and body.'; }
+  else if (highR < -26) { preset = 'Pop'; why = 'Dull top end — adding brightness and air.'; }
+  else if (highR > -12) { preset = 'Balanced'; why = 'Already bright — gentle, transparent glue.'; }
+  if (crest > 20 && preset === 'Universal') { preset = 'Acoustic'; why = 'Very dynamic material — keeping it natural.'; }
+  const intensity = crest > 18 ? 40 : crest < 10 ? 35 : 50;
+  return { preset, intensity, why, stats: { lowR, highR, crest } };
+}
+
 /** Encode an AudioBuffer. format: 'wav' | 'mp3' | 'flac'; channels: 'stereo' | 'mono' (downmix) */
 export async function encode(buf, { format = 'wav', bitDepth = 24, kbps = 192, channels = 'stereo' } = {}, onProgress) {
   let chans = chansOf(buf);

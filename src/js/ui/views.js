@@ -8,7 +8,7 @@ import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS }
 import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
 import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset } from './fxpanel.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
-import { renderMix, master, encode } from '../audio/render.js';
+import { renderMix, master, encode, suggestMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
 import { Recorder } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
@@ -202,6 +202,7 @@ export function mountEffects(el) {
 }
 
 /* ---------------- Mastering ---------------- */
+const MGLYPH = { Universal: '◎', Warm: '☀', Balanced: '⚖', Vocal: '🎤', 'Hip-Hop': '⚡', Pop: '✦', 'R&B': '♥', Electronic: '◈', Acoustic: '♪' };
 let mres = null, abSrc = null, abState = { which: 'B', playing: false, t0: 0, off: 0 };
 export function mountMastering(el) {
   if (!app.project) {
@@ -213,8 +214,10 @@ export function mountMastering(el) {
   if (mres && mres.projectId !== app.project.id) mres = null;
   el.innerHTML = `<div class="mastering">
     <div class="sec-head"><h1>Mastering</h1><span class="muted small">${esc(app.project.name)}</span></div>
-    <div class="m-presets">${Object.entries(MASTERING_PRESETS).map(([n, p]) => `<button class="m-preset glass ${m.preset === n ? 'on' : ''}" data-preset="${esc(n)}"><b>${esc(n)}</b><small>${esc(p.desc)}</small></button>`).join('')}</div>
+    <div class="m-presets">${Object.entries(MASTERING_PRESETS).map(([n, p]) => `<button class="m-preset glass ${m.preset === n ? 'on' : ''}" data-preset="${esc(n)}"><span class="m-glyph" aria-hidden="true">${MGLYPH[n] || '◆'}</span><b>${esc(n)}</b><small>${esc(p.desc)}</small></button>`).join('')}</div>
     <div class="glass pad-box">
+      <div class="row-gap auto-row"><button class="btn" data-auto>${icon('sparkle')} Automatic mastering</button><span class="small muted" data-autowhy>Analyzes your mix's tonal balance and dynamics, then picks a preset.</span></div>
+      <div class="seg-tabs">${[['Light', 25], ['Normal', 50], ['Heavy', 85]].map(([l, v]) => `<button class="chip ${Math.abs(m.intensity - v) < 13 ? 'on' : ''}" data-mint="${v}">${l}</button>`).join('')}</div>
       <label class="ctl"><span>Intensity <b id="m-int">${m.intensity}</b></span><input type="range" min="0" max="100" step="1" value="${m.intensity}" data-int></label>
       <div class="two"><label class="ctl"><span>Loudness target</span><select class="field" data-target>${LUFS_TARGETS.map(([v, l]) => `<option value="${v}" ${m.targetLufs === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>True-peak ceiling</span><select class="field" data-ceil>${[-0.3, -0.5, -1, -1.5, -2].map(v => `<option value="${v}" ${m.ceilingDb === v ? 'selected' : ''}>${v} dBTP</option>`).join('')}</select></label></div>
@@ -238,6 +241,13 @@ export function mountMastering(el) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.preset) { save('Mastering preset', ms => { ms.preset = b.dataset.preset; ms.targetLufs = MASTERING_PRESETS[b.dataset.preset].target; }); return mountMastering(el); }
     if (b.dataset.run !== undefined) return runMaster(el);
+    if (b.dataset.mint) { save('Mastering intensity', ms => (ms.intensity = +b.dataset.mint)); return mountMastering(el); }
+    if (b.dataset.auto !== undefined) {
+      b.disabled = true; $('[data-autowhy]', el).textContent = 'Analyzing your mix…';
+      try { const mix = await renderMix(app.project, { sampleRate: 44100 }); const s = await suggestMastering(mix); save('Automatic mastering', ms => { ms.preset = s.preset; ms.intensity = s.intensity; ms.targetLufs = MASTERING_PRESETS[s.preset].target; ms.enabled = true; }); mountMastering(el); $('[data-autowhy]', el).textContent = `${s.preset} · ${s.intensity}: ${s.why}`; return runMaster(el); }
+      catch (err) { toast(err.message); b.disabled = false; $('[data-autowhy]', el).textContent = ''; }
+      return;
+    }
     if (b.dataset.ab) return abToggle(el, b.dataset.ab);
     if (b.dataset.abplay !== undefined) return abPlay(el);
     if (b.dataset.mexp) return exportMastered(b.dataset.mexp);
