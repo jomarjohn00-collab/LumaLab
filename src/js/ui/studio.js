@@ -42,7 +42,7 @@ export function mountStudio(container) {
       <span class="time mono" id="st-time">00:00.0</span>
       <button class="chip" data-act="bpm" title="Tempo"></button>
       <button class="chip" data-act="sig" title="Time signature"></button>
-      <button class="chip" data-act="key" title="Project key (used by AutoTune and piano roll)"></button>
+      <button class="chip" data-act="key" title="Project key (used by AutoPitch, harmony and piano roll)"></button>
       <button class="chip toggle" data-act="countin" title="Count-in before recording"></button>
       <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}</button>
       <span class="spacer"></span>
@@ -356,7 +356,7 @@ function editSignature() {
 
 function editKey() {
   const p = app.project;
-  const s = sheet(`<div class="dlg"><p class="muted small">The project key is the default for new AutoTune effects and highlights notes in the piano roll.</p>
+  const s = sheet(`<div class="dlg"><p class="muted small">The project key is the default for new AutoPitch effects and highlights notes in the piano roll.</p>
     <div class="grid-buttons keys">${NOTE_NAMES.map((n, i) => `<button class="btn ${p.key === i ? 'primary' : 'ghost'}" data-k="${i}">${n}</button>`).join('')}</div>
     <div class="grid-buttons">${Object.entries(SCALE_LABELS).map(([k, l]) => `<button class="btn ${p.scale === k ? 'primary' : 'ghost'}" data-sc="${k}">${l}</button>`).join('')}</div></div>`, { title: 'Key & scale' });
   s.body.onclick = e => {

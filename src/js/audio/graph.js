@@ -11,9 +11,16 @@ export class MixGraph {
     this.ctx = ctx; this.meters = meters; this.strips = new Map();
     const m = this.master = {};
     m.input = ctx.createGain(); m.post = ctx.createGain(); m.volume = ctx.createGain();
-    m.chain = buildChain(ctx, [], m.input, m.post); m.sig = fxSignature([]);
+    this._blendNodes(m); m.chain = buildChain(ctx, [], m.input, m.wet); m.sig = fxSignature([]);
     m.post.connect(m.volume).connect(destination || ctx.destination);
     if (meters) this._attachMeters(m, m.volume);
+  }
+
+  /** chain Blend (wet/dry): input -> [chain] -> wet -> post, and input -> latency-matched delay -> dry -> post */
+  _blendNodes(obj) {
+    const ctx = this.ctx;
+    obj.wet = ctx.createGain(); obj.dry = ctx.createGain(); obj.dryDelay = ctx.createDelay(1); obj.dry.gain.value = 0;
+    obj.wet.connect(obj.post); obj.input.connect(obj.dryDelay).connect(obj.dry).connect(obj.post);
   }
 
   _attachMeters(obj, node) {
@@ -44,7 +51,7 @@ export class MixGraph {
     s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
     s.post.connect(s.volume).connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    s.chain = buildChain(ctx, track.fx, s.input, s.post); s.sig = fxSignature(track.fx);
+    this._blendNodes(s); s.chain = buildChain(ctx, track.fx, s.input, s.wet); s.sig = fxSignature(track.fx); s.dryDelay.delayTime.value = s.chain.latency;
     this.strips.set(track.id, s);
     return s;
   }
@@ -52,7 +59,8 @@ export class MixGraph {
   _rebuild(obj, fx) {
     disposeChain(obj.chain);
     try { obj.input.disconnect(); } catch { /* */ }
-    obj.chain = buildChain(this.ctx, fx, obj.input, obj.post);
+    obj.input.connect(obj.dryDelay);
+    obj.chain = buildChain(this.ctx, fx, obj.input, obj.wet); obj.dryDelay.delayTime.value = obj.chain.latency;
     obj.sig = fxSignature(fx);
   }
 
@@ -75,6 +83,7 @@ export class MixGraph {
       if (!s) s = this._createStrip(t);
       else if (s.sig !== fxSignature(t.fx)) this._rebuild(s, t.fx);
       else if (!this._updateParams(s, t.fx)) this._rebuild(s, t.fx);
+      const bl = t.fxBlend ?? 1; set(s.wet.gain, bl); set(s.dry.gain, 1 - bl);
       set(s.volume.gain, t.volume); set(s.pan.pan, t.pan); set(s.mute.gain, audible.has(t.id) ? 1 : 0);
     }
     for (const [id, s] of this.strips) if (!project.tracks.some(t => t.id === id)) {
@@ -84,6 +93,7 @@ export class MixGraph {
     const m = this.master;
     if (m.sig !== fxSignature(project.master.fx)) this._rebuild(m, project.master.fx);
     else if (!this._updateParams(m, project.master.fx)) this._rebuild(m, project.master.fx);
+    const mb = project.master.fxBlend ?? 1; set(m.wet.gain, mb); set(m.dry.gain, 1 - mb);
     set(m.volume.gain, project.master.volume);
   }
 

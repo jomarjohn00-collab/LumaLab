@@ -9,28 +9,32 @@ export function prng(seed = 1) {
  * Stereo reverb impulse response: early reflections + exponentially decaying, progressively darker noise tail.
  * @returns {Float32Array[]} [left, right]
  */
-export function generateImpulse(sampleRate, { decay = 2.2, preDelay = 0.015, damping = 0.5, size = 0.7, seed = 7 } = {}) {
+export function generateImpulse(sampleRate, { decay = 2.2, preDelay = 0.015, damping = 0.5, size = 0.7, seed = 7, character = 'room' } = {}) {
+  // character: room (default) | studio (strong, tight early reflections) | hall (slow diffuse build-up, dark) | plate (no
+  // discrete reflections, instantly dense and bright)
   const len = Math.max(1, Math.round(sampleRate * (preDelay + decay)));
   const out = [new Float32Array(len), new Float32Array(len)];
   const pd = Math.round(preDelay * sampleRate);
+  const C = { room: [0.15, 0.8, 0, 8, 0.6, 0.045], studio: [0.2, 0.85, 0, 14, 0.9, 0.03], hall: [0.25, 0.9, 0.07, 6, 0.35, 0.09], plate: [0.04, 0.45, 0, 0, 0, 0] }[character] || [0.15, 0.8, 0, 8, 0.6, 0.045];
+  const [k0, kd, build, taps, erGain, erSpread] = C;
   for (let c = 0; c < 2; c++) {
     const rnd = prng(seed + c * 101);
     const x = out[c];
     let lp = 0;
     for (let i = pd; i < len; i++) {
       const t = (i - pd) / sampleRate;
-      const env = Math.pow(10, -3 * t / decay);           // -60 dB at `decay` seconds
+      let env = Math.pow(10, -3 * t / decay);           // -60 dB at `decay` seconds
+      if (build) env *= 1 - Math.exp(-t / build);        // hall: diffuse energy builds up before it decays
       // damping: one-pole lowpass whose cutoff falls over time
-      const k = Math.min(0.99, 0.15 + damping * 0.8 * Math.min(1, t / decay));
+      const k = Math.min(0.99, k0 + damping * kd * Math.min(1, t / decay));
       const n = rnd() * 2 - 1;
       lp = lp * k + n * (1 - k);
       x[i] = lp * env * (1 + k);
     }
     // early reflections
-    const taps = 8;
     for (let t = 0; t < taps; t++) {
-      const d = pd + Math.round(sampleRate * (0.004 + size * 0.045 * (t + rnd()) / taps));
-      if (d < len) x[d] += (rnd() > 0.5 ? 1 : -1) * 0.6 * Math.pow(0.8, t);
+      const d = pd + Math.round(sampleRate * (0.004 + size * erSpread * (t + rnd()) / taps));
+      if (d < len) x[d] += (rnd() > 0.5 ? 1 : -1) * erGain * Math.pow(0.8, t);
     }
   }
   // normalise energy so wet level is comparable across sizes

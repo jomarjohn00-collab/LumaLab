@@ -19,7 +19,7 @@ const pitchLatency = sr => (latencyCache['p' + sr] ??= new DelayLinePitchShifter
 
 const irCache = new Map();
 function impulse(ctx, p) {
-  const key = `${ctx.sampleRate}|${p.decay.toFixed(2)}|${p.preDelay.toFixed(3)}|${p.damping.toFixed(2)}|${p.size.toFixed(2)}`;
+  const key = `${ctx.sampleRate}|${p.character || 'room'}|${p.decay.toFixed(2)}|${p.preDelay.toFixed(3)}|${p.damping.toFixed(2)}|${p.size.toFixed(2)}`;
   let chans = irCache.get(key);
   if (!chans) { chans = generateImpulse(ctx.sampleRate, p); irCache.set(key, chans); if (irCache.size > 24) irCache.delete(irCache.keys().next().value); }
   const b = ctx.createBuffer(2, chans[0].length, ctx.sampleRate);
@@ -53,6 +53,76 @@ const builders = {
       if (q.decay !== last.decay || q.preDelay !== last.preDelay || q.damping !== last.damping || q.size !== last.size) conv.buffer = impulse(ctx, q);
       last = { ...q }; return true;
     } };
+  },
+
+  studioReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'studio' }); },
+  hallReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'hall' }); },
+  plateReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'plate' }); },
+  pitchcorrect(ctx, p) { return builders.autotune(ctx, { ...p, formant: 0, shift: 0 }); },
+
+  echo(ctx, p) {
+    // tape echo: delay line whose feedback loop runs through band-limiting filters and a soft saturator, so every
+    // repeat is darker and grittier; a slow LFO on the delay time adds wow/flutter
+    const w = wetDry(ctx), d = ctx.createDelay(2), hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), sh = ctx.createWaveShaper(), fb = ctx.createGain(), pre = ctx.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 160; lp.type = 'lowpass'; sh.oversample = '2x';
+    const wow = lfo(ctx, 0.6, 0), flutter = lfo(ctx, 6.5, 0);
+    wow.gain.connect(d.delayTime); flutter.gain.connect(d.delayTime);
+    w.input.connect(pre).connect(d); d.connect(hp).connect(lp).connect(sh); sh.connect(fb).connect(d); sh.connect(w.wet);
+    let lastDrive = -1;
+    const apply = (q, live) => {
+      const fn = live ? (a, v) => set(a, v, ctx) : setNow;
+      fn(d.delayTime, q.time); fn(lp.frequency, q.tone); fn(fb.gain, q.feedback); fn(pre.gain, 1 + q.drive);
+      fn(wow.gain.gain, q.wow * 0.0025); fn(flutter.gain.gain, q.wow * 0.0004);
+      if (q.drive !== lastDrive) { sh.curve = driveCurve(0.05 + q.drive * 0.5, 'soft'); lastDrive = q.drive; }
+      w.mix(q.mix, live);
+    };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { try { wow.osc.stop(); flutter.osc.stop(); } catch { /* */ } } };
+  },
+
+  geq(ctx, p) {
+    const bands = [100, 200, 400, 800, 1600, 3200, 6400, 12800].map(f => { const b = ctx.createBiquadFilter(); b.type = 'peaking'; b.frequency.value = f; b.Q.value = 1.41; return [f, b]; });
+    const out = ctx.createGain();
+    bands.reduce((a, [, b]) => (a ? a.connect(b) : b), null).connect(out);
+    const apply = (q, live) => { const fn = live ? (a, v) => set(a, v, ctx) : setNow; for (const [f, b] of bands) fn(b.gain, q['g' + f] || 0); fn(out.gain, dbToLin(q.output || 0)); };
+    apply(p, false);
+    return { input: bands[0][1], output: out, update(q) { apply(q, true); return true; } };
+  },
+
+  limiter(ctx, p) {
+    // input gain -> 20:1 compressor (Web Audio's built-in ~6 ms look-ahead) with threshold at the ceiling -> soft clipper
+    // scaled so its knee sits just under the ceiling (guarantees no overs) -> back to unity
+    const inG = ctx.createGain(), c = ctx.createDynamicsCompressor(), up = ctx.createGain(), sh = ctx.createWaveShaper(), down = ctx.createGain();
+    c.ratio.value = 20; c.knee.value = 0; c.attack.value = 0.001;
+    const curve = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = (i / 512) - 1, a = Math.abs(x); curve[i] = Math.sign(x) * (a < 0.9 ? a : 0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1)); }
+    sh.curve = curve; sh.oversample = '4x';
+    inG.connect(c).connect(up).connect(sh).connect(down);
+    const apply = (q, live) => {
+      const fn = live ? (a, v) => set(a, v, ctx) : setNow, ceil = dbToLin(q.ceiling);
+      fn(inG.gain, dbToLin(q.gain)); fn(c.threshold, q.ceiling - 0.5); fn(c.release, q.release / 1000); fn(up.gain, 1 / ceil); fn(down.gain, ceil);
+    };
+    apply(p, false);
+    return { input: inG, output: down, node: c, update(q) { apply(q, true); return true; } };
+  },
+
+  enhancer(ctx, p) {
+    const input = ctx.createGain(), output = ctx.createGain();
+    const hp = ctx.createBiquadFilter(), body = ctx.createBiquadFilter(), pres = ctx.createBiquadFilter(), air = ctx.createBiquadFilter(), comp = ctx.createDynamicsCompressor(), mk = ctx.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 80; hp.Q.value = 0.7; body.type = 'peaking'; body.frequency.value = 220; body.Q.value = 0.8;
+    pres.type = 'peaking'; pres.frequency.value = 3500; pres.Q.value = 0.9; air.type = 'highshelf'; air.frequency.value = 10000;
+    comp.attack.value = 0.01; comp.release.value = 0.15; comp.knee.value = 8;
+    input.connect(hp).connect(body).connect(pres).connect(air).connect(comp).connect(mk).connect(output);
+    // exciter: harmonics generated from the top band only, added in parallel
+    const xhp = ctx.createBiquadFilter(), xsh = ctx.createWaveShaper(), xg = ctx.createGain(), xhp2 = ctx.createBiquadFilter();
+    xhp.type = xhp2.type = 'highpass'; xhp.frequency.value = 3000; xhp2.frequency.value = 2500; xsh.curve = driveCurve(0.6, 'tube'); xsh.oversample = '2x';
+    hp.connect(xhp).connect(xsh).connect(xhp2).connect(xg).connect(output);
+    const apply = (q, live) => {
+      const fn = live ? (a, v) => set(a, v, ctx) : setNow, a = q.amount;
+      fn(body.gain, q.body * 3 * a * 2); fn(pres.gain, q.presence * 6 * a * 1.4); fn(air.gain, q.air * 7 * a * 1.4);
+      fn(comp.threshold, -14 - a * 12); fn(comp.ratio, 1.5 + a * 2.5); fn(mk.gain, dbToLin(a * 4)); fn(xg.gain, a * q.air * 0.12);
+    };
+    apply(p, false);
+    return { input, output, update(q) { apply(q, true); return true; } };
   },
 
   delay(ctx, p) {
@@ -306,3 +376,4 @@ export function buildChain(ctx, fxList, input, output) {
 export function disposeChain(chain) {
   for (const i of chain?.instances || []) { try { i.dispose?.(); } catch { /* ignore */ } try { i.output.disconnect(); } catch { /* ignore */ } try { i.input.disconnect(); } catch { /* ignore */ } }
 }
+export const EFFECT_TYPES = Object.keys(builders);

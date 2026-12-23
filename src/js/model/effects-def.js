@@ -16,8 +16,8 @@ export const FX_CATEGORIES = [
 
 export const EFFECTS = {
   autotune: {
-    name: 'AutoTune', category: 'pitch', tag: 'Pitch correction', worklet: true,
-    desc: 'Real-time pitch correction toward a key and scale (YIN detection + PSOLA).',
+    name: 'AutoPitch', category: 'pitch', tag: 'Auto-tune', worklet: true,
+    desc: 'Real-time auto-tune toward a key and scale (YIN pitch detection + PSOLA). Fast retune = hard tune, slow = natural.',
     params: {
       key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
       scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic'], ['majorPentatonic', 'Maj. pent.'], ['minorPentatonic', 'Min. pent.'], ['harmonicMinor', 'Harm. minor']], 'major'),
@@ -25,6 +25,17 @@ export const EFFECTS = {
       speed: P('Retune speed', 0, 200, 25, 1, 'ms'),
       formant: P('Formant', -6, 6, 0, 0.1, 'st'),
       shift: P('Transpose', -12, 12, 0, 1, 'st'),
+      mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
+    },
+  },
+  pitchcorrect: {
+    name: 'Pitch Correction', category: 'pitch', tag: 'Pitch correction', worklet: true,
+    desc: 'Transparent, natural pitch correction: gently pulls notes toward the key with a slow retune so the voice keeps its expression.',
+    params: {
+      key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
+      scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic']], 'major'),
+      strength: P('Amount', 0, 1, 0.6, 0.01, '%', { pct: true }),
+      speed: P('Retune speed', 20, 400, 90, 1, 'ms'),
       mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
     },
   },
@@ -85,17 +96,45 @@ export const EFFECTS = {
       high: P('High', -15, 15, 0, 0.5, 'dB'), highFreq: P('High freq', 2000, 16000, 8000, 50, 'Hz', { log: true }),
     },
   },
+  geq: {
+    name: 'Graphic EQ', category: 'tone', tag: 'Equalizer', desc: '8-band graphic equalizer (100 Hz – 12.8 kHz, one octave apart).',
+    params: { g100: P('100 Hz', -12, 12, 0, 0.5, 'dB'), g200: P('200 Hz', -12, 12, 0, 0.5, 'dB'), g400: P('400 Hz', -12, 12, 0, 0.5, 'dB'), g800: P('800 Hz', -12, 12, 0, 0.5, 'dB'), g1600: P('1.6k Hz', -12, 12, 0, 0.5, 'dB'), g3200: P('3.2k Hz', -12, 12, 0, 0.5, 'dB'), g6400: P('6.4k Hz', -12, 12, 0, 0.5, 'dB'), g12800: P('12.8k Hz', -12, 12, 0, 0.5, 'dB'), output: P('Output', -12, 12, 0, 0.5, 'dB') },
+  },
   compressor: {
     name: 'Compressor', category: 'dynamics', tag: 'Compressor', desc: 'Evens out level so the performance sits forward.',
     params: { threshold: P('Threshold', -60, 0, -20, 1, 'dB'), ratio: P('Ratio', 1, 20, 4, 0.1, ':1'), attack: P('Attack', 0, 200, 8, 0.5, 'ms'), release: P('Release', 10, 1000, 160, 1, 'ms'), knee: P('Knee', 0, 40, 6, 1, 'dB'), makeup: P('Makeup', 0, 24, 4, 0.5, 'dB') },
   },
+  limiter: {
+    name: 'Limiter', category: 'dynamics', tag: 'Limiter', desc: 'Brick-wall limiter: 20:1 look-ahead compression plus a soft safety clipper so peaks never pass the ceiling.',
+    params: { gain: P('Input gain', 0, 18, 3, 0.5, 'dB'), ceiling: P('Ceiling', -12, 0, -1, 0.1, 'dB'), release: P('Release', 10, 500, 80, 1, 'ms') },
+  },
+  enhancer: {
+    name: 'Vocal Enhancer', category: 'polish', tag: 'Enhancer', desc: 'One-stop vocal polish: rumble cut, body, presence and air EQ, gentle leveling and a high-frequency exciter.',
+    params: { amount: P('Amount', 0, 1, 0.5, 0.01, '%', { pct: true }), body: P('Body', 0, 1, 0.3, 0.01, '%', { pct: true }), presence: P('Presence', 0, 1, 0.5, 0.01, '%', { pct: true }), air: P('Air', 0, 1, 0.45, 0.01, '%', { pct: true }) },
+  },
   reverb: {
-    name: 'Reverb', category: 'space', tag: 'Reverb', desc: 'Convolution reverb with a generated room/hall impulse.',
+    name: 'Room Reverb', category: 'space', tag: 'Reverb', desc: 'Convolution reverb with a generated room impulse (choose Studio, Hall or Plate reverb for those characters).',
     params: { mix: P('Mix', 0, 1, 0.25, 0.01, '%', { pct: true }), decay: P('Decay', 0.2, 8, 2.2, 0.1, 's'), preDelay: P('Pre-delay', 0, 0.2, 0.02, 0.001, 's'), damping: P('Damping', 0, 1, 0.5, 0.01, '%', { pct: true }), size: P('Size', 0, 1, 0.6, 0.01, '%', { pct: true }) },
+  },
+  studioReverb: {
+    name: 'Studio Reverb', category: 'space', tag: 'Reverb', desc: 'Short, controlled vocal-booth/live-room ambience with clear early reflections.',
+    params: { mix: P('Mix', 0, 1, 0.18, 0.01, '%', { pct: true }), decay: P('Decay', 0.2, 8, 0.9, 0.1, 's'), preDelay: P('Pre-delay', 0, 0.2, 0.008, 0.001, 's'), damping: P('Damping', 0, 1, 0.55, 0.01, '%', { pct: true }), size: P('Size', 0, 1, 0.35, 0.01, '%', { pct: true }) },
+  },
+  hallReverb: {
+    name: 'Hall Reverb', category: 'space', tag: 'Reverb', desc: 'Large concert hall: long pre-delay, slow diffuse build-up and a dark, lush tail.',
+    params: { mix: P('Mix', 0, 1, 0.25, 0.01, '%', { pct: true }), decay: P('Decay', 0.2, 8, 3.2, 0.1, 's'), preDelay: P('Pre-delay', 0, 0.2, 0.035, 0.001, 's'), damping: P('Damping', 0, 1, 0.65, 0.01, '%', { pct: true }), size: P('Size', 0, 1, 0.9, 0.01, '%', { pct: true }) },
+  },
+  plateReverb: {
+    name: 'Plate Reverb', category: 'space', tag: 'Reverb', desc: 'Classic studio plate: instantly dense, bright and smooth — the go-to vocal reverb.',
+    params: { mix: P('Mix', 0, 1, 0.22, 0.01, '%', { pct: true }), decay: P('Decay', 0.2, 8, 1.8, 0.1, 's'), preDelay: P('Pre-delay', 0, 0.2, 0.012, 0.001, 's'), damping: P('Damping', 0, 1, 0.25, 0.01, '%', { pct: true }), size: P('Size', 0, 1, 0.6, 0.01, '%', { pct: true }) },
   },
   delay: {
     name: 'Delay / Echo', category: 'space', tag: 'Delay', desc: 'Tempo-free echo with feedback tone control and ping-pong.',
     params: { time: P('Time', 0.02, 1.5, 0.32, 0.005, 's'), feedback: P('Feedback', 0, 0.95, 0.35, 0.01, '%', { pct: true }), tone: P('Tone', 500, 16000, 5000, 50, 'Hz', { log: true }), mix: P('Mix', 0, 1, 0.25, 0.01, '%', { pct: true }), pingpong: CHOICE('Ping-pong', [[0, 'Off'], [1, 'On']], 0) },
+  },
+  echo: {
+    name: 'Tape Echo', category: 'space', tag: 'Echo', desc: 'Warm analog-style echo: each repeat gets darker and grittier, with tape wow and flutter.',
+    params: { time: P('Time', 0.05, 1.2, 0.42, 0.005, 's'), feedback: P('Repeats', 0, 0.9, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 800, 8000, 2800, 50, 'Hz', { log: true }), drive: P('Tape drive', 0, 1, 0.35, 0.01, '%', { pct: true }), wow: P('Wow', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.22, 0.01, '%', { pct: true }) },
   },
   chorus: {
     name: 'Chorus', category: 'modulation', tag: 'Modulation', desc: 'Thickens a sound with detuned, modulated copies.',
@@ -132,6 +171,19 @@ export const newFx = (type, params = {}) => ({ id: `fx_${Date.now().toString(36)
 
 /** Named effect chains (track presets) */
 export const CHAIN_PRESETS = {
+  // v1.3.0 vocal presets
+  Natural: [['highpass', { frequency: 80 }], ['pitchcorrect', { strength: 0.5, speed: 110 }], ['compressor', { threshold: -22, ratio: 2.2, makeup: 2 }], ['studioReverb', { mix: 0.12 }]],
+  Clean: [['highpass', { frequency: 90 }], ['gate', { threshold: -52 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['eq3', { low: -1, mid: 0.5, midFreq: 2500, high: 1.5 }]],
+  Studio: [['highpass', { frequency: 90 }], ['pitchcorrect', { strength: 0.65, speed: 70 }], ['deesser', {}], ['compressor', { threshold: -21, ratio: 3.5, makeup: 4 }], ['enhancer', { amount: 0.45 }], ['plateReverb', { mix: 0.16 }], ['limiter', { gain: 0, ceiling: -1 }]],
+  Pop: [['highpass', { frequency: 100 }], ['autotune', { strength: 0.85, speed: 22 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 4, makeup: 5 }], ['enhancer', { amount: 0.6, air: 0.7 }], ['delay', { time: 0.25, feedback: 0.2, mix: 0.1 }], ['plateReverb', { mix: 0.2 }]],
+  'R&B': [['highpass', { frequency: 85 }], ['autotune', { strength: 0.7, speed: 45 }], ['compressor', { threshold: -22, ratio: 3, makeup: 4 }], ['eq3', { low: 1, mid: -1, midFreq: 600, high: 2 }], ['chorus', { mix: 0.15, depth: 0.3 }], ['hallReverb', { mix: 0.22, decay: 2.6 }]],
+  Rap: [['highpass', { frequency: 100 }], ['gate', {}], ['compressor', { threshold: -25, ratio: 6, attack: 4, makeup: 7 }], ['eq3', { mid: 2, midFreq: 3000, high: 2 }], ['saturation', { drive: 0.25, mix: 0.4 }], ['studioReverb', { mix: 0.08 }]],
+  'Deep Voice': [['highpass', { frequency: 60 }], ['pitch', { semitones: -3, formant: -1.5, mode: 'voice' }], ['eq3', { low: 3, lowFreq: 140, high: -1 }], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['studioReverb', { mix: 0.1 }]],
+  'Bright Voice': [['highpass', { frequency: 120 }], ['deesser', { threshold: -30 }], ['eq3', { low: -2, mid: 1.5, midFreq: 3500, high: 4.5, highFreq: 9000 }], ['enhancer', { amount: 0.55, presence: 0.7, air: 0.8 }], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['plateReverb', { mix: 0.15 }]],
+  'Soft Voice': [['highpass', { frequency: 80 }], ['deesser', { threshold: -32 }], ['compressor', { threshold: -26, ratio: 2, attack: 20, makeup: 4 }], ['eq3', { low: 0.5, mid: -1.5, midFreq: 2800, high: -1 }], ['lowpass', { frequency: 11000 }], ['hallReverb', { mix: 0.2, decay: 2.4 }]],
+  'Wide Vocal': [['highpass', { frequency: 100 }], ['compressor', { threshold: -22, ratio: 3.5, makeup: 4 }], ['chorus', { mix: 0.25, depth: 0.35 }], ['widener', { width: 1.7, haas: 12 }], ['delay', { time: 0.3, feedback: 0.25, mix: 0.12, pingpong: 1 }], ['plateReverb', { mix: 0.2 }]],
+  Vintage: [['highpass', { frequency: 180 }], ['lowpass', { frequency: 6500 }], ['saturation', { drive: 0.55, mix: 0.7 }], ['compressor', { threshold: -20, ratio: 4, attack: 15, makeup: 4 }], ['echo', { time: 0.12, feedback: 0.15, mix: 0.18 }], ['plateReverb', { mix: 0.18, damping: 0.6 }]],
+  // earlier presets (kept so saved projects and habits still work)
   'Clean Vocal': [['highpass', { frequency: 90 }], ['gate', { threshold: -50 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 4 }], ['eq3', { low: -1, mid: 1, midFreq: 2500, high: 2.5 }], ['reverb', { mix: 0.15, decay: 1.4 }]],
   'Modern Pop': [['highpass', { frequency: 100 }], ['autotune', { strength: 0.8, speed: 20 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 4, makeup: 5 }], ['eq3', { low: -2, high: 3.5 }], ['delay', { time: 0.25, feedback: 0.2, mix: 0.12 }], ['reverb', { mix: 0.18, decay: 1.8 }]],
   'Club Echo': [['highpass', { frequency: 120 }], ['compressor', { threshold: -18, ratio: 4 }], ['delay', { time: 0.375, feedback: 0.45, mix: 0.3, pingpong: 1 }], ['reverb', { mix: 0.3, decay: 3 }]],
@@ -147,6 +199,7 @@ export const CHAIN_PRESETS = {
 /** AutoTune presets */
 export const AUTOTUNE_PRESETS = {
   Natural: { strength: 0.55, speed: 60, formant: 0, shift: 0 },
+  'Pitch Correction': { strength: 0.6, speed: 90, formant: 0, shift: 0 },
   'Pop Polish': { strength: 0.85, speed: 25, formant: 0, shift: 0 },
   'Hard Tune': { strength: 1, speed: 0, formant: 0, shift: 0 },
   Robot: { strength: 1, speed: 0, formant: -1.5, shift: 0, scale: 'chromatic' },
@@ -188,7 +241,7 @@ export const STYLE_GROUPS = [
 ];
 export const findStyle = name => STYLE_GROUPS.flatMap(g => g.styles).find(s => s.name === name) || null;
 // Params that follow the Intensity knob, per effect type (scaled from 0 to the style's value).
-const INTENSITY_KEYS = { autotune: ['strength'], harmony: ['blend'], pitch: ['mix'], reverb: ['mix'], delay: ['mix'], chorus: ['mix'], flanger: ['mix'], phaser: ['mix'], saturation: ['mix'], distortion: ['drive'], widener: ['width'] };
+const INTENSITY_KEYS = { pitchcorrect: ['strength'], studioReverb: ['mix'], hallReverb: ['mix'], plateReverb: ['mix'], echo: ['mix'], enhancer: ['amount'], autotune: ['strength'], harmony: ['blend'], pitch: ['mix'], reverb: ['mix'], delay: ['mix'], chorus: ['mix'], flanger: ['mix'], phaser: ['mix'], saturation: ['mix'], distortion: ['drive'], widener: ['width'] };
 /** Build a style's chain at an intensity (0..1). Effects whose amount reaches 0 stay in the chain but are switched off. */
 export function styleChain(style, intensity = 0.7, project = {}) {
   const k = Math.max(0, Math.min(1, intensity));

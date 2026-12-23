@@ -1,10 +1,11 @@
 // Effect-chain editor for a track or the master bus, plus the add-effect picker.
 import { $, $$, esc, icon, sheet, toast, prompt, confirmDlg } from './dom.js';
-import { app, commit, changed, snapshotForUndo, track } from '../state.js';
+import { app, commit, changed, snapshotForUndo, track, undo } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS, findStyle, styleChain, newFx, chainFromPreset } from '../model/effects-def.js';
 import { midiName } from '../dsp/scales.js';
 
+const TUNERS = ['autotune', 'pitchcorrect'];
 const targetOf = id => (id === 'master' ? app.project.master : track(id));
 const fmt = (p, v) => {
   if (p.type === 'choice') return '';
@@ -56,6 +57,7 @@ export function openFxPanel(targetId) {
         <button class="btn primary sm" data-add>${icon('plus')} Add effect</button>
         <button class="btn ghost sm" data-savepreset ${t.fx.length ? '' : 'disabled'}>${icon('star')} Save as preset</button>
       </div>
+      ${t.fx.length ? `<label class="ctl blend glass"><span>Blend <small class="muted">wet / dry for the whole chain</small> <b data-blendv>${Math.round((t.fxBlend ?? 1) * 100)}%</b></span><input type="range" min="0" max="100" step="1" value="${Math.round((t.fxBlend ?? 1) * 100)}" data-blend aria-label="Chain blend"></label>` : ''}
       ${t.fx.length ? '' : '<p class="muted pad">No effects yet. Pick a preset or add effects one by one — they run top to bottom.</p>'}
       <div class="fx-list">${t.fx.map((f, i) => card(f, i, t.fx.length)).join('')}</div>`;
     bindPitchReadout();
@@ -67,7 +69,7 @@ export function openFxPanel(targetId) {
     const params = Object.entries(def.params).map(([k, p]) => p.type === 'choice'
       ? `<label class="ctl"><span>${esc(p.label)}</span><select class="field" data-fx="${f.id}" data-k="${k}">${p.options.map(([v, l]) => `<option value="${esc(v)}" ${String(f.params[k]) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
       : `<label class="ctl"><span>${esc(p.label)} <b data-val="${f.id}-${k}">${fmt(p, f.params[k])}</b></span><input type="range" data-fx="${f.id}" data-k="${k}" min="${p.log ? 0 : p.min}" max="${p.log ? 1 : p.max}" step="${p.log ? 0.001 : p.step}" value="${toSlider(p, f.params[k])}"></label>`).join('');
-    const atPresets = f.type === 'autotune' ? `<div class="chips">${Object.keys(AUTOTUNE_PRESETS).map(n => `<button class="chip" data-atp="${esc(n)}" data-fxid="${f.id}">${esc(n)}</button>`).join('')}</div><div class="pitch-read small mono" data-pitch="${f.id}">Pitch: —</div>` : '';
+    const atPresets = TUNERS.includes(f.type) ? f.type === 'pitchcorrect' ? `<div class="pitch-read small mono" data-pitch="${f.id}">Pitch: —</div>` : `<div class="chips">${Object.keys(AUTOTUNE_PRESETS).map(n => `<button class="chip" data-atp="${esc(n)}" data-fxid="${f.id}">${esc(n)}</button>`).join('')}</div><div class="pitch-read small mono" data-pitch="${f.id}">Pitch: —</div>` : '';
     return `<div class="fx-card glass ${f.enabled ? '' : 'off'} ${isOpen ? 'open' : ''}" data-card="${f.id}">
       <div class="fx-head">
         <label class="switch sm" title="On/off"><input type="checkbox" data-en="${f.id}" ${f.enabled ? 'checked' : ''}><span></span></label>
@@ -82,7 +84,7 @@ export function openFxPanel(targetId) {
   const bindPitchReadout = () => {
     clearInterval(pitchTimer);
     const t = targetOf(targetId);
-    const at = t.fx.find(f => f.type === 'autotune' && f.enabled); if (!at) return;
+    const at = t.fx.find(f => TUNERS.includes(f.type) && f.enabled); if (!at) return;
     const strip = targetId === 'master' ? engine.graph?.master : engine.graph?.strip(targetId);
     const inst = strip?.chain.instances.find(x => x.id === at.id); if (!inst) return;
     inst.onPitch = d => { const el = $(`[data-pitch="${at.id}"]`, box); if (el) el.textContent = d.freq > 0 ? `Pitch: ${d.freq.toFixed(1)} Hz → ${d.target >= 0 ? midiName(d.target) : '—'} (${d.shift >= 0 ? '+' : ''}${(d.shift * 100).toFixed(0)} ct)` : 'Pitch: — (play or monitor a voice)'; };
@@ -96,6 +98,10 @@ export function openFxPanel(targetId) {
       if (applyIntensity(t, k) === false) { t.style = null; toast('The chain was edited, so the style was detached'); render(); return; }
       const knob = el.closest('.vs-knob'), C = 2 * Math.PI * 44; $('.val', knob).style.strokeDasharray = `${C * 0.75 * k} ${C}`; $('.vs-needle', knob).style.transform = `rotate(${-135 + 270 * k}deg)`; $('[data-ipct]', knob).textContent = Math.round(k * 100) + '%';
       changed({ render: false }); return;
+    }
+    if (el.dataset.blend !== undefined) {
+      if (gesture !== 'blend') { snapshotForUndo('Chain blend'); gesture = 'blend'; }
+      t.fxBlend = +el.value / 100; $('[data-blendv]', box).textContent = el.value + '%'; changed({ render: false }); return;
     }
     if (el.dataset.fx) {
       const f = t.fx.find(x => x.id === el.dataset.fx), p = EFFECTS[f.type].params[el.dataset.k];
@@ -112,11 +118,11 @@ export function openFxPanel(targetId) {
     const el = e.target, t = targetOf(targetId);
     if (el.dataset.preset !== undefined && el.value.startsWith('u:')) {
       const u = (app.settings.userPresets || []).find(x => 'u:' + x.name === el.value); if (!u) return;
-      commit(`Preset ${u.name}`, () => { t.fx = u.chain.map(([ty, p, en]) => { const f = newFx(ty, p); f.enabled = en !== false; return f; }); t.fxPreset = el.value; t.style = null; });
+      commit(`Preset ${u.name}`, () => { t.fx = userChain(u); t.fxPreset = el.value; t.style = null; });
       open = new Set(); render(); toast(`Preset: ${u.name}`); app.saveSettings({ recentFx: recent(el.value) });
     } else if (el.dataset.preset !== undefined && el.value) {
       const name = el.value;
-      commit(`Preset ${name}`, () => { t.style = null; t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (f.type === 'autotune') { f.params.key = app.project.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic'; } }); });
+      commit(`Preset ${name}`, () => { t.style = null; t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (TUNERS.includes(f.type)) { f.params.key = app.project.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic'; } }); });
       open = new Set(); render(); toast(`Preset: ${name}`);
     } else if (el.dataset.en) {
       commit('Toggle effect', () => { const f = t.fx.find(x => x.id === el.dataset.en); f.enabled = el.checked; t.fxPreset = ''; t.style = null; });
@@ -149,8 +155,8 @@ export function openFxPanel(targetId) {
     }
     if (d.rm) { commit('Remove effect', () => { t.fx = t.fx.filter(f => f.id !== d.rm); t.fxPreset = ''; t.style = null; }); render(); return; }
     if (d.atp) {
-      commit(`AutoTune ${d.atp}`, () => { const f = t.fx.find(x => x.id === d.fxid); Object.assign(f.params, AUTOTUNE_PRESETS[d.atp]); t.fxPreset = ''; });
-      render(); toast(`AutoTune: ${d.atp}`);
+      commit(`AutoPitch ${d.atp}`, () => { const f = t.fx.find(x => x.id === d.fxid); Object.assign(f.params, AUTOTUNE_PRESETS[d.atp]); t.fxPreset = ''; });
+      render(); toast(`AutoPitch: ${d.atp}`);
     }
   });
   render();
@@ -168,7 +174,7 @@ export function openPicker(targetId, cb) {
 }
 
 export function addEffect(targetId, type) {
-  const extra = type === 'autotune' ? { key: app.project.key, scale: ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic' } : {};
+  const extra = TUNERS.includes(type) ? { key: app.project.key, scale: ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic' } : {};
   const f = newFx(type, extra);
   commit(`Add ${EFFECTS[type].name}`, () => { const t = targetOf(targetId); t.fx.push(f); t.fxPreset = ''; t.style = null; });
   app.saveSettings({ recentFx: recent(type) });
@@ -194,6 +200,62 @@ export function applyStyle(targetId, name) {
 }
 export function applyUserPreset(targetId, name) {
   const u = (app.settings.userPresets || []).find(x => x.name === name); if (!u) return;
-  commit(`Preset ${name}`, () => { const t = targetOf(targetId); t.fx = u.chain.map(([ty, p, en]) => { const f = newFx(ty, p); f.enabled = en !== false; return f; }); t.fxPreset = 'u:' + name; t.style = null; });
+  commit(`Preset ${name}`, () => { const t = targetOf(targetId); t.fx = userChain(u); t.fxPreset = 'u:' + name; t.style = null; });
   app.saveSettings({ recentFx: recent('u:' + name) }); toast(`Preset “${name}” applied`);
+}
+
+const userChain = u => userChain(u);
+
+/**
+ * Audition a preset/style on a track: it is applied (one undo step), playback starts if stopped, and a bar offers
+ * Keep or Revert. Revert undoes exactly the preview; Keep leaves it applied.
+ */
+export async function previewChain(targetId, kind, name) {
+  const t = targetOf(targetId); if (!t) return;
+  const label = kind === 'style' ? `Style ${name}` : `Preset ${name}`;
+  const before = JSON.stringify(t.fx);
+  if (kind === 'style') applyStyle(targetId, name); else if (kind === 'user') applyUserPreset(targetId, name); else applyPreset(targetId, name);
+  if (JSON.stringify(targetOf(targetId).fx) === before) return;
+  let started = false;
+  if (!engine.playing && app.project.clips.length) {
+    await engine.init(); await engine.resume();
+    const c = app.project.clips.find(x => x.trackId === targetId && x.id === app.selectedClip) || app.project.clips.find(x => x.trackId === targetId) || app.project.clips[0];
+    await engine.play(c ? c.start : engine.pos); started = true;
+  }
+  const bar = sheet(`<div class="dlg preview-bar"><p>Previewing <b>${esc(name)}</b> on <b>${esc(t.name)}</b>${app.project.clips.length ? '' : ' — record or import audio to hear it'}.</p>
+    <div class="row-end"><button class="btn ghost" data-revert>Revert</button><button class="btn primary" data-keep>Keep</button></div></div>`, { title: 'Preview', cls: 'compact', onClose: () => { if (started && engine.playing) engine.stop(); } });
+  $('[data-revert]', bar.body).onclick = () => { if (app.history.canUndo) { undo(); toast(`Reverted ${label}`); } bar.close(); };
+  $('[data-keep]', bar.body).onclick = () => { toast(`Kept ${label}`); bar.close(); };
+}
+
+const PRESET_COLORS = ['#f31b2c', '#ff7a3d', '#ffc23d', '#2bd98f', '#22c3e6', '#3d8bff', '#8b5cff', '#ff5cc8', '#e0e0e0'];
+/** Preset details: rename, description, colour, replace its chain with the selected track's chain, or delete. */
+export function editUserPreset(name, onDone) {
+  const ups = app.settings.userPresets || [], u = ups.find(x => x.name === name); if (!u) return;
+  const tgt = app.project && targetOf(app.selectedTrack);
+  const s = sheet(`<div class="dlg preset-details">
+    <label class="ctl"><span>Name</span><input class="field" data-n value="${esc(u.name)}" maxlength="40"></label>
+    <label class="ctl"><span>Description <small class="muted" data-cnt>${(u.desc || '').length}/80</small></span><textarea class="field" data-d maxlength="80" rows="2" placeholder="Describe your preset in a few words…">${esc(u.desc || '')}</textarea></label>
+    <div class="swatches">${PRESET_COLORS.map(c => `<button class="swatch ${c === (u.color || PRESET_COLORS[0]) ? 'on' : ''}" style="--c:${c}" data-c="${c}" aria-label="Colour ${c}"></button>`).join('')}</div>
+    <p class="small muted">${u.chain.length} effect${u.chain.length === 1 ? '' : 's'}: ${esc(u.chain.map(([ty]) => EFFECTS[ty]?.name || ty).join(' → '))}</p>
+    ${tgt?.fx?.length ? `<label class="check"><input type="checkbox" data-upd> Replace the chain with the effects on “${esc(tgt.name)}” (${tgt.fx.length})</label>` : ''}
+    <div class="row-end"><button class="btn ghost danger" data-del>${icon('trash')} Delete</button><button class="btn primary" data-save>Save</button></div></div>`, { title: 'Preset details' });
+  let color = u.color || PRESET_COLORS[0];
+  $('[data-d]', s.body).oninput = e => { $('[data-cnt]', s.body).textContent = `${e.target.value.length}/80`; };
+  s.body.addEventListener('click', async e => {
+    const c = e.target.closest('[data-c]'); if (c) { color = c.dataset.c; $$('.swatch', s.body).forEach(b => b.classList.toggle('on', b === c)); return; }
+    if (e.target.closest('[data-del]')) {
+      if (!(await confirmDlg('Delete preset?', `“${u.name}” will be removed from My presets.`, { ok: 'Delete', danger: true }))) return;
+      app.saveSettings({ userPresets: (app.settings.userPresets || []).filter(x => x.name !== u.name) }); toast(`Deleted “${u.name}”`); s.close(); onDone?.(); return;
+    }
+    if (e.target.closest('[data-save]')) {
+      const n = $('[data-n]', s.body).value.trim(); if (!n) return toast('Give the preset a name');
+      if (n !== u.name && ups.some(x => x.name === n)) return toast(`You already have a preset called “${n}”`);
+      const upd = { ...u, name: n, desc: $('[data-d]', s.body).value.trim(), color, edited: Date.now() };
+      if ($('[data-upd]', s.body)?.checked) upd.chain = tgt.fx.map(f => [f.type, { ...f.params }, f.enabled]);
+      app.saveSettings({ userPresets: (app.settings.userPresets || []).map(x => (x.name === u.name ? upd : x)) });
+      if (n !== u.name && app.project) for (const t of app.project.tracks) if (t.fxPreset === 'u:' + u.name) t.fxPreset = 'u:' + n;
+      toast(`Saved “${n}”`); s.close(); onDone?.();
+    }
+  });
 }

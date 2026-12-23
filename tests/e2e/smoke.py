@@ -125,6 +125,25 @@ async def main():
         for v in ['effects', 'settings', 'home']:
             await page.click(f'[data-nav={v}]'); await page.wait_for_timeout(300)
         await page.screenshot(path=os.path.join(SHOTS, 'settings.png')) if False else None
+        # v1.3.0: every effect renders offline (finite, non-silent output) through the real Web Audio builders
+        await step('render every effect offline', page.wait_for_timeout(10))
+        res = await page.evaluate("""(async()=>{
+          const fx = await import('./js/audio/effects.js'), defs = await import('./js/model/effects-def.js');
+          const out = {};
+          for (const type of Object.keys(defs.EFFECTS)) {
+            const ctx = new OfflineAudioContext(2, 24000, 48000); await fx.ensureWorklets(ctx);
+            const src = ctx.createOscillator(); src.frequency.value = 220; src.type = 'sawtooth';
+            const g = ctx.createGain(); g.gain.value = 0.3; src.connect(g);
+            const chain = fx.buildChain(ctx, [defs.newFx(type)], g, ctx.destination); src.start();
+            const buf = await ctx.startRendering(); const d = buf.getChannelData(0);
+            let peak = 0, ok = true; for (const v of d) { if (!Number.isFinite(v)) ok = false; peak = Math.max(peak, Math.abs(v)); }
+            out[type] = ok ? +peak.toFixed(3) : 'NaN'; fx.disposeChain(chain);
+          }
+          return out; })()""")
+        print('  effect peaks', res)
+        bad_fx = [k for k, v in res.items() if v == 'NaN' or v < 0.01]
+        assert not bad_fx, bad_fx
+        lim = res['limiter']; assert lim <= 0.95, ('limiter ceiling exceeded', lim)
         await b.close()
     bad = [e for e in errors if 'favicon' not in e]
     if bad: print('CONSOLE ERRORS:\n' + '\n'.join(bad)); sys.exit(1)

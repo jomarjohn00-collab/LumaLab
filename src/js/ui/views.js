@@ -6,7 +6,7 @@ import { engine } from '../audio/engine.js';
 import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip } from '../model/project.js';
 import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS } from '../model/effects-def.js';
 import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
-import { addEffect, applyPreset, applyStyle, applyUserPreset } from './fxpanel.js';
+import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset } from './fxpanel.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
 import { renderMix, master, encode } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
@@ -134,16 +134,23 @@ export function mountEffects(el) {
     ${recentHtml}
     ${favList.length ? `<section><h2>Favorites</h2><div class="fx-grid">${favList.map(tile).join('')}</div></section>` : ''}
     ${styleList.length ? `<section id="cat-styles"><h2>Vocal styles</h2><p class="small muted">One-tap vocal sounds. Fine-tune the Intensity knob in the track's effects.</p>${STYLE_GROUPS.map(g => { const l = g.styles.filter(x => styleList.includes(x)); return l.length ? `<h3 class="small muted">${esc(g.name)}</h3><div class="fx-grid">${l.map(x => `<button class="fx-tile glass preset" data-style="${esc(x.name)}"><span class="tag">Style</span><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></button>`).join('')}</div>` : ''; }).join('')}</section>` : ''}
-    ${myList.length ? `<section id="cat-mine"><h2>My presets</h2><div class="fx-grid">${myList.map(u => `<div class="fx-tile glass preset"><button class="fx-add" data-upreset="${esc(u.name)}"><span class="tag">My preset</span><b>${esc(u.name)}</b><small>${u.chain.map(([t]) => EFFECTS[t]?.name || t).join(' → ')}</small></button><button class="star on" data-updel="${esc(u.name)}" aria-label="Delete preset ${esc(u.name)}">${icon('trash')}</button></div>`).join('')}</div></section>` : ''}
+    ${myList.length ? `<section id="cat-mine"><h2>My presets</h2><div class="fx-grid">${myList.map(u => `<div class="fx-tile glass preset" style="--pc:${u.color || 'var(--accent)'}"><button class="fx-add" data-upreset="${esc(u.name)}"><span class="tag">My preset</span><b>${esc(u.name)}</b>${u.desc ? `<small class="pdesc">${esc(u.desc)}</small>` : ''}<small>${u.chain.map(([t]) => EFFECTS[t]?.name || t).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="user:${esc(u.name)}" aria-label="Preview ${esc(u.name)}">${icon('play')}</button><button class="icon-btn sm" data-upedit="${esc(u.name)}" aria-label="Edit ${esc(u.name)}">${icon('edit')}</button></span></div>`).join('')}</div></section>` : ''}
     <section id="cat-presets"><h2>Vocal chain presets</h2><p class="small muted">Complete effect chains — applying one replaces the track's current chain (undo is available).</p>
-      <div class="fx-grid">${Object.entries(CHAIN_PRESETS).filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).map(([n, chain]) => `<button class="fx-tile glass preset" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${chain.map(([t]) => EFFECTS[t].name).join(' → ')}</small></button>`).join('')}</div></section>
-    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'pitch' ? `<p class="small muted">AutoTune presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
+      <div class="fx-grid">${Object.entries(CHAIN_PRESETS).filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).map(([n, chain]) => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${chain.map(([t]) => EFFECTS[t].name).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="preset:${esc(n)}" aria-label="Preview ${esc(n)}">${icon('play')}</button></span></div>`).join('')}</div></section>
+    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'pitch' ? `<p class="small muted">AutoPitch presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
   </div>`;
   const s = $('[data-search]', el);
   s.oninput = () => { el.dataset.q = s.value; const pos = s.selectionStart; mountEffects(el); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(pos, pos); };
   el.onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.jump) return $(`#cat-${b.dataset.jump}`, el)?.scrollIntoView({ behavior: 'smooth' });
+    if (b.dataset.upedit) return editUserPreset(b.dataset.upedit, () => mountEffects(el));
+    if (b.dataset.preview) {
+      if (!app.project) { toast('Open or create a project first'); return go('projects'); }
+      const tgt = track(app.selectedTrack) ? app.selectedTrack : 'master', [kind, ...rest] = b.dataset.preview.split(':');
+      if (kind === 'style' && tgt === 'master') return toast('Select a vocal track in the Studio first');
+      return previewChain(tgt, kind, rest.join(':'));
+    }
     if (b.dataset.updel) { const n = b.dataset.updel; app.saveSettings({ userPresets: (app.settings.userPresets || []).filter(u => u.name !== n) }); toast(`Deleted “${n}”`); return mountEffects(el); }
     if (b.dataset.star) { favs.has(b.dataset.star) ? favs.delete(b.dataset.star) : favs.add(b.dataset.star); app.saveSettings({ favorites: [...favs] }); return mountEffects(el); }
     if (!app.project) { toast('Open or create a project first'); return go('projects'); }

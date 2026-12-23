@@ -311,3 +311,13 @@ details summary { cursor: pointer; font-weight: 600; margin-top: 8px; }
 .fx-presets .btn.ghost[disabled] { opacity: .45; }
 .vs-groups { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
 .vs-groups::-webkit-scrollbar { display: none; }
+
+/* ---------- v1.3.0: presets, blend ---------- */
+.ctl.blend { padding: 10px 14px; border-radius: var(--r); margin: 6px 0 10px; }
+.tile-acts { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.fx-tile.preset:has(.tile-acts) .fx-add { padding-right: 76px; }
+.fx-tile.preset[style*="--pc"] { border-left: 3px solid var(--pc); }
+.fx-tile .pdesc { color: var(--text); opacity: .85; }
+.preset-details textarea { resize: vertical; min-height: 56px; font: inherit; }
+.check { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.preview-bar p { margin: 0 0 10px; }
