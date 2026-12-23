@@ -602,7 +602,7 @@ function updateRecPanel() {
   const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth * dpr, hh = cv.clientHeight * dpr;
   if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
   const g = cv.getContext('2d'); g.clearRect(0, 0, w, hh);
-  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#8b5cff'; g.lineWidth = 2 * dpr; g.beginPath();
+  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c'; g.lineWidth = 2 * dpr; g.beginPath();
   for (let x = 0; x < w; x++) { const v = waveBuf[Math.floor(x / w * waveBuf.length)] || 0; const y = hh / 2 - v * hh * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); }
   g.stroke();
   const m = $('#rp-meter', panel), db = 20 * Math.log10(Math.max(1e-5, recorder.peak));

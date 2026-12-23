@@ -15,7 +15,7 @@ const NAV = [
 const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings };
 
 function buildNav() {
-  $('#nav').innerHTML = `<div class="nav-brand"><span class="logo-mark"></span><b>LUMALAB</b></div>` +
+  $('#nav').innerHTML = `<div class="nav-brand"><span class="logo-mark"></span><b>LumaLab <i>Studio</i></b></div>` +
     NAV.map(([id, label, ic]) => `<button data-nav="${id}" aria-label="${label}">${icon(ic)}<span>${label}</span></button>`).join('');
   $('#nav').onclick = e => { const b = e.target.closest('[data-nav]'); if (b) navigate(b.dataset.nav); };
 }

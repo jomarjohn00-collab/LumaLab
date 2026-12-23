@@ -5,7 +5,7 @@ import { engine } from './audio/engine.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
-  accent: '#8b5cff', background: 'black', lowPower: 'auto', autosave: true,
+  accent: '#f31b2c', background: 'black', lowPower: 'auto', autosave: true,
   inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
   latencyMs: null, sampleRate: 'auto', latencyHint: 'interactive',
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
@@ -19,6 +19,8 @@ export const app = new (class extends EventTarget {
     this.project = null; this.history = new History(120); this.dirty = false;
     this.selectedTrack = null; this.selectedClip = null; this.view = 'home';
     this.settings = { ...DEFAULT_SETTINGS, ...safeParse(localStorage.getItem(SETTINGS_KEY)) };
+    // 1.3.0: the brand accent moved from purple to the logo's red; keep any colour the user picked themselves
+    if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
     this._snapTimer = null; this._saveTimer = null;
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }

@@ -253,7 +253,7 @@ async function exportMastered(format) {
 export const stopMasteringPreview = abStop;
 
 /* ---------------- Settings ---------------- */
-const ACCENTS = ['#8b5cff', '#ff3b6b', '#22c3e6', '#2bd98f', '#ffc23d', '#ff7a3d', '#3d8bff', '#ff5cc8', '#ffffff'];
+const ACCENTS = ['#f31b2c', '#8b5cff', '#ff3b6b', '#22c3e6', '#2bd98f', '#ffc23d', '#ff7a3d', '#3d8bff', '#ff5cc8', '#ffffff'];
 export async function mountSettings(el) {
   const st = app.settings;
   const est = await store.estimate();

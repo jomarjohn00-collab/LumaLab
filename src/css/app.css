@@ -1,6 +1,6 @@
 /* LumaLab — Pure Black Liquid Glass */
 :root {
-  --accent: #8b5cff; --accent-rgb: 139,92,255; --on-accent: #fff;
+  --accent: #f31b2c; --accent-rgb: 243,27,44; --on-accent: #fff;
   --bg: #000; --fg: #f4f4f7; --muted: #9a9aa6; --line: rgba(255,255,255,.08);
   --glass: rgba(255,255,255,.055); --glass-2: rgba(255,255,255,.09); --glass-border: rgba(255,255,255,.10);
   --rec: #ff2d3d; --ok: #2bd98f; --warn: #ffc23d;
@@ -46,7 +46,7 @@ h1 { font-size: 28px; margin: 0; letter-spacing: -.02em; } h2 { font-size: 18px;
 }
 
 /* logo */
-.logo-mark { width: 28px; height: 28px; border-radius: 9px; flex: none; background: url(../icons/icon.svg) center/cover; box-shadow: 0 0 18px rgba(var(--accent-rgb), .45); }
+.logo-mark { width: 28px; height: 28px; border-radius: 9px; flex: none; background: url(../icons/icon-192.png) center/cover; box-shadow: 0 0 18px rgba(var(--accent-rgb), .45); }
 .logo-mark.big { width: 84px; height: 84px; border-radius: 24px; margin: 0 auto 14px; }
 
 /* controls */
