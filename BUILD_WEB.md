@@ -26,6 +26,6 @@ npm run build && python3 tests/e2e/smoke.py      # screenshots in tests/e2e/shot
 
 `.github/workflows/web.yml` runs on every push to `main`: unit tests → build → browser smoke test → deploy `dist/` with `actions/deploy-pages`.
 
-**One-time setup:** in the repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Until that is done the *Deploy to GitHub Pages* job fails with a "Pages not enabled / Not Found" error (tests and build still pass). After enabling it, re-run the workflow (Actions → Web → Re-run all jobs).
+**One-time setup:** in the repository, open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**. Until that is done the *Deploy to GitHub Pages* job checks the Pages API, finds it disabled, skips the deploy and shows a warning in the run summary (tests, build and the smoke test still run). After enabling it, re-run the workflow (Actions → Web → Re-run all jobs).
 
 The site is published at `https://jomarjohn00-collab.github.io/LumaLab/`.
