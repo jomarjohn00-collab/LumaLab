@@ -61,6 +61,19 @@ async def main():
         mid = await page.evaluate(f'{J}.app.project.tracks[0].fxPreset'); ok(mid == 'Vintage', 'preview applied Vintage')
         await page.click('[data-revert]'); after = await page.evaluate(f'[{J}.app.project.tracks[0].fx.length, {J}.app.project.tracks[0].fxPreset]')
         ok(after[0] == before and after[1] != 'Vintage', 'preview reverted')
+        # FLAC + mono export
+        await page.click('#nav [data-nav=studio]'); await page.wait_for_selector('.studio')
+        await page.click('[data-act=export]'); await page.select_option('select[name=format]', 'flac'); await page.select_option('select[name=channels]', 'mono')
+        async with page.expect_download(timeout=60000) as dl: await page.click('[data-go]')
+        d = await dl.value; data = open(await d.path(), 'rb').read(); ok(data[:4] == b'fLaC' and (data[20] >> 1) & 7 == 0, f'FLAC mono export {d.suggested_filename} {len(data)} bytes')
+        await page.wait_for_timeout(800)
+        # version history: manual saves create versions; restore as copy
+        await page.click('[data-act=save]'); await page.evaluate(f"{J}.app.project.bpm = 97"); await page.click('[data-act=save]'); await page.wait_for_timeout(300)
+        vl = await page.evaluate(f"{J}.store.listVersions({J}.app.project.id).then(l=>l.map(v=>[v.reason,v.project.bpm]))"); print('  versions', vl); vs = len(vl); ok(vs >= 2, f'{vs} versions saved')
+        await page.click('#nav [data-nav=projects]'); await page.click('.prow.current [data-menu]'); await page.click('.popmenu button:has-text("Version history")')
+        await page.wait_for_selector('.vrow'); await page.locator('[data-copy]').nth(1).click(); await page.wait_for_selector('.studio')
+        info = await page.evaluate(f"[{J}.app.project.bpm, {J}.app.project.name]"); print('  copy:', info)
+        ok(info[0] == 120 and '(' in info[1], 'opened the older version as a copy')
         await b.close()
     bad = [e for e in errors if 'favicon' not in e]
     if bad: print('CONSOLE ERRORS:\n' + '\n'.join(bad)); sys.exit(1)

@@ -509,7 +509,7 @@ export function openNewTrackSheet() {
     <button class="nt" data-type="drums"><span class="nt-ic">${icon('drums')}</span><b>Drum Machine</b><small>Step-sequence beats with the LumaLab kit</small></button>
     <button class="nt" data-type="synth"><span class="nt-ic">${icon('keys')}</span><b>Synth</b><small>Leads, pads, plucks & keys in a piano roll</small></button>
     <button class="nt" data-type="bass"><span class="nt-ic">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
-    <label class="nt"><span class="nt-ic">${icon('upload')}</span><b>Import audio</b><small>WAV, MP3, M4A, OGG… from your device</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.flac" hidden multiple></label>
+    <label class="nt"><span class="nt-ic">${icon('upload')}</span><b>Import audio</b><small>WAV, MP3, M4A, FLAC, OGG/Opus (as your browser supports)</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden multiple></label>
   </div>`, { title: 'New track' });
   s.body.onclick = e => {
     const b = e.target.closest('[data-type]'); if (!b) return;
@@ -537,7 +537,7 @@ export async function importAudioFile(file, { newTrack = false } = {}) {
     });
     app.selectedTrack = t.id; refreshStudio();
     toast(`Imported ${file.name} (${buf.duration.toFixed(1)} s)`);
-  } catch (err) { console.error(err); toast(`Couldn't import ${file.name}: unsupported or damaged file`); }
+  } catch (err) { console.error(err); toast(`Couldn't import ${file.name}: this format isn't supported by this browser/WebView, or the file is damaged`); }
 }
 
 function trackMenu(anchor, t) {

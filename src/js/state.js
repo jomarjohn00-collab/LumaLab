@@ -81,7 +81,9 @@ function scheduleSnapshot() {
 export async function saveProject({ quiet = false } = {}) {
   if (!app.project) return;
   clearTimeout(app._saveTimer);
+  const snap = structuredClone(app.project); // version = the state at the moment of saving, even if edits continue
   await store.saveProject(app.project);
+  try { await store.addVersion(snap, quiet ? 'auto' : 'manual'); } catch (e) { console.warn('version snapshot failed', e); }
   app.dirty = false;
   app.emit('saved', { quiet });
 }
@@ -110,3 +112,15 @@ export function engineOpts() {
 }
 
 export { uid };
+
+/** restore a saved version of the open (or another) project; the current state is kept as a version first */
+export async function restoreVersion(vid, { asCopy = false } = {}) {
+  const v = await store.getVersion(vid); if (!v) throw new Error('Version not found');
+  const p = structuredClone(v.project);
+  if (asCopy) { p.id = uid('prj'); p.name = `${v.name} (${new Date(v.time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })})`; p.created = Date.now(); await store.saveProject(p); return p; }
+  const cur = app.project?.id === p.id ? app.project : await store.getProject(p.id);
+  if (cur) await store.addVersion(cur, 'before restore');
+  await store.saveProject(p);
+  if (app.project?.id === p.id) { app.dirty = false; await openProject(p); }
+  return p;
+}

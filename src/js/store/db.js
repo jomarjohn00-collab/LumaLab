@@ -1,5 +1,5 @@
 // IndexedDB persistence: projects (JSON), audio (raw Float32 channel data), crash-recovery snapshots.
-const DB_NAME = 'lumalab', DB_VERSION = 1;
+const DB_NAME = 'lumalab', DB_VERSION = 2; // v2 (1.3.0): + versions (project history)
 let dbp = null;
 
 function open() {
@@ -11,6 +11,7 @@ function open() {
       if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('recovery')) db.createObjectStore('recovery', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('versions')) db.createObjectStore('versions', { keyPath: 'vid' }).createIndex('project', 'projectId');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -38,7 +39,28 @@ export const store = {
   },
   getProject: id => tx('projects', 'readonly', s => req2p(s.get(id))),
   async saveProject(p) { p.updated = Date.now(); await tx('projects', 'readwrite', s => s.put(structuredClone(p))); await this.clearRecovery(p.id); return p; },
-  deleteProject: id => tx('projects', 'readwrite', s => s.delete(id)),
+  async deleteProject(id) { await tx('projects', 'readwrite', s => s.delete(id)); await this.deleteVersions(id); },
+
+  /* ---- version history: snapshots of the project JSON (audio is shared, so versions are small) ---- */
+  async listVersions(projectId) {
+    const all = await tx('versions', 'readonly', s => req2p(s.index('project').getAll(projectId)));
+    return (all || []).sort((a, b) => b.time - a.time);
+  },
+  getVersion: vid => tx('versions', 'readonly', s => req2p(s.get(vid))),
+  async deleteVersions(projectId) { for (const v of await this.listVersions(projectId)) await tx('versions', 'readwrite', s => s.delete(v.vid)); },
+  /** add a snapshot when asked explicitly (manual save, before a restore) or when the newest is older than `minGapMs`; keeps `keep` */
+  async addVersion(p, reason = 'auto', { minGapMs = 5 * 60000, keep = 30 } = {}) {
+    const list = await this.listVersions(p.id);
+    if (reason === 'auto' && list[0] && Date.now() - list[0].time < minGapMs) return null;
+    p = structuredClone(p);
+    const same = (a, b) => JSON.stringify({ ...a, updated: 0 }) === JSON.stringify({ ...b, updated: 0 });
+    if (list[0] && same(list[0].project, p)) return null; // nothing changed
+    const v = { vid: `${p.id}:${Date.now()}`, projectId: p.id, time: Date.now(), reason, name: p.name, tracks: p.tracks.length, clips: p.clips.length, project: p };
+    await tx('versions', 'readwrite', s => s.put(v));
+    for (const old of list.slice(keep - 1)) await tx('versions', 'readwrite', s => s.delete(old.vid));
+    return v;
+  },
+  allVersions: () => tx('versions', 'readonly', s => req2p(s.getAll())),
 
   /** audio record: {id, name, sampleRate, length, channels: ArrayBuffer[]} */
   putAudio: rec => tx('audio', 'readwrite', s => s.put(rec)),
@@ -53,9 +75,9 @@ export const store = {
 
   /** delete audio no project references any more */
   async garbageCollect() {
-    const projects = await this.listProjects(), rec = await this.listRecovery();
+    const projects = await this.listProjects(), rec = await this.listRecovery(), vers = await this.allVersions();
     const used = new Set();
-    for (const p of [...projects, ...rec.map(r => r.project)]) for (const c of p.clips) if (c.audioId) used.add(c.audioId);
+    for (const p of [...projects, ...rec.map(r => r.project), ...vers.map(v => v.project)]) for (const c of p.clips) if (c.audioId) used.add(c.audioId);
     for (const id of await this.allAudioIds()) if (!used.has(id)) await this.deleteAudio(id);
   },
 

@@ -54,3 +54,26 @@ test('version metadata is 1.3.0 everywhere', () => {
   const g = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
   assert.match(g, /versionName "1\.3\.0"/); assert.match(g, /versionCode 10300/);
 });
+
+import { encodeFlac } from '../src/js/dsp/flac.js';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+
+test('FLAC encoder output decodes losslessly (ffmpeg)', { skip: !hasFfmpeg && 'ffmpeg not installed' }, () => {
+  const sr = 44100, n = 44100 * 2 + 123, L = new Float32Array(n), R = new Float32Array(n);
+  for (let i = 0; i < n; i++) { L[i] = 0.5 * Math.sin(2 * Math.PI * 440 * i / sr) + 0.05 * Math.sin(i * 0.37); R[i] = i < 5000 ? 0 : 0.45 * Math.sin(2 * Math.PI * 441 * i / sr); }
+  const dir = mkdtempSync(join(tmpdir(), 'flac'));
+  for (const bits of [16, 24]) for (const chans of [[L, R], [L]]) {
+    const bytes = encodeFlac(chans, sr, bits, { seed: 1 }); const f = join(dir, `t${bits}${chans.length}.flac`); writeFileSync(f, bytes);
+    const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', bits === 16 ? 's16le' : 's32le', '-acodec', bits === 16 ? 'pcm_s16le' : 'pcm_s32le', '-'], { maxBuffer: 1 << 28 });
+    const ints = bits === 16 ? new Int16Array(raw.buffer, raw.byteOffset, raw.length / 2) : new Int32Array(raw.buffer, raw.byteOffset, raw.length / 4);
+    assert.equal(ints.length, n * chans.length, `${bits}-bit ${chans.length}ch sample count`);
+    const max = 2 ** (bits - 1) - 1, scale = bits === 16 ? 1 : 256; let err = 0;
+    for (let i = 0; i < n; i++) for (let c = 0; c < chans.length; c++) err = Math.max(err, Math.abs(ints[i * chans.length + c] / scale / max - chans[c][i]));
+    assert.ok(err < (bits === 16 ? 3 / 32768 : 2 / 8388608), `${bits}-bit ${chans.length}ch max error ${err}`);
+    assert.ok(bytes.length < n * chans.length * (bits / 8), 'compressed smaller than PCM');
+  }
+});

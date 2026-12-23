@@ -1,5 +1,6 @@
 // Module worker: loudness analysis and the final mastering stage, off the UI thread.
 import { finishMaster, loudnessStats } from '../dsp/finish.js';
+import { encodeFlac } from '../dsp/flac.js';
 
 self.onmessage = e => {
   const { id, cmd, chans, sr } = e.data;
@@ -9,6 +10,10 @@ self.onmessage = e => {
       const r = finishMaster(chans, sr, { target: e.data.target, ceilingDb: e.data.ceilingDb });
       self.postMessage({ id, result: r }, r.chans.map(c => c.buffer));
       return;
+    }
+    if (cmd === 'flac') {
+      const bytes = encodeFlac(chans, sr, e.data.bitDepth, { onProgress: x => self.postMessage({ id, progress: x }) });
+      self.postMessage({ id, result: new Blob([bytes], { type: 'audio/flac' }) }); return;
     }
     throw new Error('unknown cmd ' + cmd);
   } catch (err) { self.postMessage({ id, error: String(err?.message || err) }); }

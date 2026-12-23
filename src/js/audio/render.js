@@ -103,9 +103,11 @@ export async function master(mixBuf, settings) {
   return { buffer: bufferOf(r.chans, sr), before, after: r.after, gainDb: r.gainDb };
 }
 
-/** Encode an AudioBuffer. format: 'wav' | 'mp3' */
-export async function encode(buf, { format = 'wav', bitDepth = 24, kbps = 192 } = {}, onProgress) {
-  const chans = chansOf(buf);
+/** Encode an AudioBuffer. format: 'wav' | 'mp3' | 'flac'; channels: 'stereo' | 'mono' (downmix) */
+export async function encode(buf, { format = 'wav', bitDepth = 24, kbps = 192, channels = 'stereo' } = {}, onProgress) {
+  let chans = chansOf(buf);
+  if (channels === 'mono' && chans.length > 1) { const m = new Float32Array(chans[0].length); for (let i = 0; i < m.length; i++) m[i] = (chans[0][i] + chans[1][i]) * 0.5; chans = [m]; }
+  if (format === 'flac') return workerCall(dspWorker(), { cmd: 'flac', chans, sr: buf.sampleRate, bitDepth: bitDepth === 16 ? 16 : 24 }, chans.map(c => c.buffer), onProgress);
   if (format === 'mp3') return workerCall(mp3Worker(), { chans, sr: buf.sampleRate, kbps }, chans.map(c => c.buffer), onProgress);
   return new Blob([encodeWav(chans, buf.sampleRate, bitDepth)], { type: 'audio/wav' });
 }

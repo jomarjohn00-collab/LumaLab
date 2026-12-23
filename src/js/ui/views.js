@@ -1,6 +1,6 @@
 // Home, Projects, Effects browser, Mastering and Settings screens.
 import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, fmtDb } from './dom.js';
-import { app, openProject, newProject, saveProject, commit, track } from '../state.js';
+import { app, openProject, newProject, saveProject, commit, track, restoreVersion } from '../state.js';
 import { store, audioRecord } from '../store/db.js';
 import { engine } from '../audio/engine.js';
 import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip } from '../model/project.js';
@@ -31,7 +31,7 @@ export async function mountHome(el) {
     <section class="quick">
       <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>Record vocals</b><small>New session, ready to record</small></button>
       <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>Make a beat</b><small>Drum machine + bass</small></button>
-      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>Import audio</b><small>Start from a file</small><input type="file" accept="audio/*" hidden data-q="import"></label>
+      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>Import audio</b><small>Start from a file</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden data-q="import"></label>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>Master a song</b><small>Import & master a track</small></button>
     </section>
     <section><div class="sec-head"><h2>Recent projects</h2><button class="link" data-goto="projects">See all</button></div>
@@ -88,9 +88,23 @@ async function projectMenu(anchor, id, el) {
     { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename project', p.name); if (!n) return; if (isOpen) { app.project.name = n; await saveProject(); } else { p.name = n; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
-    { label: 'Export .lumalab file', icon: 'download', action: () => exportProjectFile(isOpen ? app.project : p) },
+    { label: 'Version history', icon: 'history', action: () => versionSheet(id, el) },
+    { label: 'Share / export .lumalab', icon: 'share', action: () => exportProjectFile(isOpen ? app.project : p) },
     { label: 'Delete', icon: 'trash', danger: true, action: async () => { if (!(await confirmDlg('Delete project?', `“${p.name}” and its recordings will be permanently deleted from this device.`, { ok: 'Delete', danger: true }))) return; if (isOpen) { engine.stop(); app.project = null; } await store.deleteProject(id); await store.clearRecovery(id); await store.garbageCollect(); toast('Project deleted'); mountProjects(el); } },
   ]);
+}
+
+export async function versionSheet(id, el) {
+  if (app.project?.id === id && app.dirty) await saveProject({ quiet: true });
+  const list = await store.listVersions(id);
+  const s = sheet(`<div class="versions">${list.length ? list.map(v => `<div class="vrow glass"><div><b>${fmtDate(v.time)}</b><small class="muted">${esc(v.reason === 'manual' ? 'Saved' : v.reason === 'auto' ? 'Auto-save' : v.reason)} · ${v.tracks} track${v.tracks === 1 ? '' : 's'} · ${v.clips} clip${v.clips === 1 ? '' : 's'}</small></div>
+      <button class="btn ghost sm" data-copy="${esc(v.vid)}">Open as copy</button><button class="btn primary sm" data-restore="${esc(v.vid)}">Restore</button></div>`).join('') : '<p class="muted pad">No earlier versions yet. LumaLab keeps a version each time you save and every 5 minutes of auto-save (up to 30).</p>'}</div>`, { title: 'Version history' });
+  s.body.onclick = async e => {
+    const r = e.target.closest('[data-restore]'), c = e.target.closest('[data-copy]'); if (!r && !c) return;
+    if (r && !(await confirmDlg('Restore this version?', 'The current state is kept in the history first, so you can come back to it.', { ok: 'Restore' }))) return;
+    try { const p = await restoreVersion((r || c).dataset.restore || (r || c).dataset.copy, { asCopy: !!c }); toast(c ? `Opened copy “${p.name}”` : 'Version restored'); s.close(); if (c) { await openProject(p); go('studio'); } else if (el) mountProjects(el); }
+    catch (err) { toast(err.message); }
+  };
 }
 
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
