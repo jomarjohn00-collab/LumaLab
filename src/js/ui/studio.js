@@ -4,6 +4,7 @@ import { app, commit, changed, track, undo, redo, saveProject, snapshotForUndo, 
 import { engine } from '../audio/engine.js';
 import { recorder, Recorder } from '../audio/recorder.js';
 import { store, audioRecord } from '../store/db.js';
+import { playNoteLive } from '../audio/instruments.js';
 import { createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
 import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
@@ -45,6 +46,8 @@ export function mountStudio(container) {
       <button class="chip" data-act="key" title="Project key (used by AutoPitch, harmony and piano roll)"></button>
       <button class="chip toggle" data-act="countin" title="Count-in before recording"></button>
       <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}</button>
+      <button class="chip toggle" data-act="loop" title="Loop playback (set the region in Transport)">${icon('loop')}</button>
+      <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
       <span class="spacer"></span>
       <button class="icon-btn sm" data-act="zoomout" aria-label="Zoom out">${icon('zoomOut')}</button>
       <button class="icon-btn sm" data-act="zoomin" aria-label="Zoom in">${icon('zoomIn')}</button>
@@ -66,6 +69,7 @@ export function mountStudio(container) {
       <button class="icon-btn play" data-act="play" aria-label="Play">${icon('play')}</button>
       <button class="icon-btn" data-act="redo" aria-label="Redo">${icon('redo')}</button>
       <button class="icon-btn" data-act="metro" aria-label="Metronome">${icon('metro')}</button>
+      <button class="icon-btn kbd-btn" data-act="keyboard" aria-label="Keyboard">${icon('piano')}</button>
     </footer>
   </div>`;
   root.onclick = onClick;
@@ -86,6 +90,9 @@ function renderHeader() {
   const ci = app.settings.countIn;
   const cib = $('[data-act=countin]', root); cib.textContent = ci ? `Count-in ${ci}` : 'No count-in'; cib.classList.toggle('on', !!ci);
   $('[data-act=snap]', root).classList.toggle('on', app.settings.snap);
+  $('[data-act=loop]', root).classList.toggle('on', !!p.loop?.on);
+  const tb = $('[data-act=transport]', root); tb.classList.toggle('on', engine.rate !== 1 || engine.pitch !== 0);
+  $('[data-rate]', tb).textContent = `${engine.rate === 1 ? '1' : engine.rate.toFixed(2)}×${engine.pitch ? ` ${engine.pitch > 0 ? '+' : ''}${engine.pitch} st` : ''}`;
   $('[data-act=metro]', root).classList.toggle('on', engine.metronome);
   $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
@@ -106,7 +113,7 @@ function renderMain() {
   const W = Math.ceil(dur * pps());
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner" style="width:${HW + W}px;--hw:${HW}px">
-    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}</div></div>
+    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
     ${p.tracks.map(t => rowHtml(t, W)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
     <div class="tl-playhead" id="playhead"></div>
@@ -290,6 +297,9 @@ async function onClick(e) {
     case 'key': return editKey();
     case 'countin': app.saveSettings({ countIn: (app.settings.countIn + 1) % 3 }); renderHeader(); return;
     case 'snap': app.saveSettings({ snap: !app.settings.snap }); renderHeader(); return;
+    case 'loop': return toggleLoop();
+    case 'transport': return transportSheet();
+    case 'keyboard': return openKeyboard();
     case 'zoomin': app.saveSettings({ zoom: Math.min(400, Math.round(pps() * 1.4)) }); renderMain(); return;
     case 'zoomout': app.saveSettings({ zoom: Math.max(8, Math.round(pps() / 1.4)) }); renderMain(); return;
     case 'addtrack': return openNewTrackSheet();
@@ -340,12 +350,139 @@ function addPattern(t, at, open = true) {
   if (open) editClip(c);
 }
 
-async function editTempo() {
-  const p = app.project;
-  const v = await prompt('Tempo (BPM)', String(p.bpm), { ok: 'Set tempo' });
-  const n = Math.round(Number(v)); if (!v) return;
-  if (!(n >= 30 && n <= 300)) return toast('Tempo must be 30–300 BPM');
-  commit('Change tempo', pp => { const old = pp.bpm; pp.bpm = n; refreshPatternClips(pp, old); });
+function editTempo() {
+  const p = app.project; let taps = [];
+  const s = sheet(`<div class="dlg tempo">
+    <div class="tempo-row"><button class="icon-btn" data-d="-1" aria-label="Slower">−</button><input class="field mono" type="number" min="30" max="300" step="1" value="${p.bpm}" data-bpm aria-label="Tempo in BPM"><button class="icon-btn" data-d="1" aria-label="Faster">+</button></div>
+    <button class="btn tap" data-tap>Tap tempo</button><p class="small muted" data-tapinfo>Tap at least 4 times in time with the beat.</p>
+    <div class="row-end"><button class="btn primary" data-set>Set tempo</button></div></div>`, { title: 'Tempo (BPM)' });
+  const inp = $('[data-bpm]', s.body);
+  s.body.onclick = e => {
+    const d = e.target.closest('[data-d]'); if (d) { inp.value = Math.max(30, Math.min(300, (+inp.value || p.bpm) + +d.dataset.d)); return; }
+    if (e.target.closest('[data-tap]')) {
+      const now = performance.now(); if (taps.length && now - taps[taps.length - 1] > 2000) taps = []; taps.push(now); taps = taps.slice(-8);
+      if (taps.length >= 2) { const iv = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); inp.value = Math.max(30, Math.min(300, Math.round(60000 / iv))); }
+      $('[data-tapinfo]', s.body).textContent = taps.length < 4 ? `${taps.length} tap${taps.length > 1 ? 's' : ''}… keep going` : `${inp.value} BPM from ${taps.length} taps`;
+      if (engine.ctx) engine.click(engine.ctx.currentTime + 0.01, taps.length % p.beatsPerBar === 1);
+      return;
+    }
+    if (e.target.closest('[data-set]')) {
+      const n = Math.round(+inp.value); if (!(n >= 30 && n <= 300)) return toast('Tempo must be 30–300 BPM');
+      if (n !== p.bpm) commit('Change tempo', pp => { const old = pp.bpm; pp.bpm = n; refreshPatternClips(pp, old); });
+      s.close();
+    }
+  };
+}
+
+/* ---------- loop, speed, key shift ---------- */
+function defaultLoop() {
+  const p = app.project, bar = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit), c = p.clips.find(x => x.id === app.selectedClip);
+  if (c) { const a = Math.floor(c.start / bar) * bar, b = Math.max(a + bar, Math.ceil((c.start + c.duration) / bar - 1e-6) * bar); return { start: a, end: b }; }
+  const a = Math.floor(engine.position / bar) * bar; return { start: a, end: a + 4 * bar };
+}
+function toggleLoop() {
+  const p = app.project, on = !p.loop?.on;
+  commit(on ? 'Loop on' : 'Loop off', pp => { pp.loop = { ...(pp.loop?.end > pp.loop?.start ? pp.loop : defaultLoop()), on }; });
+  if (engine.playing) engine.play(engine.position);
+  toast(on ? `Looping bars ${barLabel(p.loop)}` : 'Loop off', 1400);
+}
+const barLabel = L => { const p = app.project, bar = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit); return `${Math.round(L.start / bar) + 1}–${Math.round(L.end / bar)}`; };
+
+function transportSheet() {
+  const p = app.project, bar = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit);
+  const L = p.loop?.end > p.loop?.start ? p.loop : { ...defaultLoop(), on: false };
+  const s = sheet(`<div class="dlg transport-sheet">
+    <label class="ctl"><span>Playback speed <b data-sv>${Math.round(engine.rate * 100)}%</b></span><input type="range" min="50" max="150" step="5" value="${Math.round(engine.rate * 100)}" data-speed></label>
+    <label class="check"><input type="checkbox" data-keep ${engine.pitch === Math.round(-12 * Math.log2(engine.rate)) && engine.rate !== 1 ? 'checked' : ''}> Keep the original key (compensates pitch in semitone steps)</label>
+    <label class="ctl"><span>Key shift <b data-pv>${engine.pitch > 0 ? '+' : ''}${engine.pitch} st</b></span><input type="range" min="-12" max="12" step="1" value="${engine.pitch}" data-pitch></label>
+    <p class="small muted">Speed is tape-style varispeed (pitch follows speed); key shift transposes the whole mix in real time. Both affect playback only — recording runs at 1× and exports always use the original speed and key.</p>
+    <h3>Loop region</h3>
+    <div class="loop-row"><label class="ctl"><span>From bar</span><input class="field" type="number" min="1" step="1" value="${Math.round(L.start / bar) + 1}" data-lfrom></label><label class="ctl"><span>To bar (end)</span><input class="field" type="number" min="1" step="1" value="${Math.round(L.end / bar)}" data-lto></label></div>
+    <div class="row-end"><button class="btn ghost" data-lclip ${app.selectedClip ? '' : 'disabled'}>Fit selected clip</button><button class="btn ghost" data-reset>Reset 1× / 0 st</button><button class="btn primary" data-lset>${L.on ? 'Update loop' : 'Loop these bars'}</button></div></div>`, { title: 'Transport' });
+  const sp = $('[data-speed]', s.body), pi = $('[data-pitch]', s.body), keep = $('[data-keep]', s.body);
+  const apply = () => {
+    engine.setRate(+sp.value / 100); if (keep.checked) pi.value = Math.round(-12 * Math.log2(engine.rate));
+    engine.setPitch(+pi.value); $('[data-sv]', s.body).textContent = `${sp.value}%`; $('[data-pv]', s.body).textContent = `${engine.pitch > 0 ? '+' : ''}${engine.pitch} st`; renderHeader();
+  };
+  sp.onchange = apply; sp.oninput = () => { $('[data-sv]', s.body).textContent = `${sp.value}%`; }; pi.oninput = () => { keep.checked = false; apply(); }; keep.onchange = apply;
+  s.body.addEventListener('click', e => {
+    if (e.target.closest('[data-reset]')) { sp.value = 100; pi.value = 0; keep.checked = false; apply(); return; }
+    if (e.target.closest('[data-lclip]')) { const d = defaultLoop(); $('[data-lfrom]', s.body).value = Math.round(d.start / bar) + 1; $('[data-lto]', s.body).value = Math.round(d.end / bar); return; }
+    if (e.target.closest('[data-lset]')) {
+      const a = Math.max(1, Math.round(+$('[data-lfrom]', s.body).value)), b = Math.round(+$('[data-lto]', s.body).value);
+      if (!(b >= a)) return toast('The loop must end on or after its first bar');
+      commit('Loop region', pp => { pp.loop = { on: true, start: (a - 1) * bar, end: b * bar }; });
+      if (engine.playing) engine.play(engine.position); toast(`Looping bars ${a}–${b}`); s.close();
+    }
+  });
+}
+
+/* ---------- virtual keyboard + Web MIDI ---------- */
+let midiAccess = null;
+function keyboardTrack() {
+  const t = track(app.selectedTrack); if (t && (t.type === 'synth' || t.type === 'bass')) return t;
+  return app.project.tracks.find(x => x.type === 'synth' || x.type === 'bass') || null;
+}
+function openKeyboard() {
+  let t = keyboardTrack();
+  if (!t) { t = commit('Add track', p => createTrack(p, 'synth')); app.selectedTrack = t.id; refreshStudio(); }
+  let octave = 4, recording = false; const held = new Map(), recNotes = [];
+  const keys = [];
+  for (let i = 0; i < 24; i++) { const n = i % 12, black = [1, 3, 6, 8, 10].includes(n); keys.push({ i, black }); }
+  const s = sheet(`<div class="kbd">
+    <div class="kbd-bar"><select class="field" data-ktrack>${app.project.tracks.filter(x => x.type === 'synth' || x.type === 'bass').map(x => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <button class="icon-btn sm" data-oct="-1" aria-label="Octave down">−</button><span class="mono" data-octv>C${octave}</span><button class="icon-btn sm" data-oct="1" aria-label="Octave up">+</button>
+      <button class="chip toggle" data-krec>${icon('rec')} Record notes</button><span class="small muted" data-midi>MIDI: checking…</span></div>
+    <div class="keys" data-keys>${keys.map(k => `<button class="key ${k.black ? 'black' : 'white'}" data-i="${k.i}" aria-label="Key ${k.i}"></button>`).join('')}</div>
+    <p class="small muted">Play with touch, your computer keyboard (A W S E D F T G Y H U J K) or a USB/Bluetooth MIDI keyboard. Notes go through the track's instrument and effects. Turn on <b>Record notes</b>, press play, and what you play is written into the track's piano roll at the playhead (quantized to 1/16).</p></div>`, { title: 'Keyboard', onClose: () => { for (const n of held.values()) n.v.release(); held.clear(); window.removeEventListener('keydown', kd, true); window.removeEventListener('keyup', ku, true); if (midiAccess) for (const i of midiAccess.inputs.values()) i.onmidimessage = null; flushRec(); } });
+  const midiOf = i => 12 * (octave + 1) + i;
+  const noteOn = async (midi, vel = 0.8, src = midi) => {
+    if (held.has(src)) return;
+    await engine.init(); await engine.resume();
+    const strip = engine.graph.strip(t.id); if (!strip) return;
+    const inst = t.instrument || (t.type === 'bass' ? 'sub' : 'lead');
+    held.set(src, { v: playNoteLive(engine.ctx, strip.input, inst, midi, vel), midi, at: engine.position, vel });
+    $(`.key[data-i="${midi - midiOf(0)}"]`, s.body)?.classList.add('on');
+  };
+  const noteOff = src => {
+    const n = held.get(src); if (!n) return; n.v.release(); held.delete(src);
+    $(`.key[data-i="${n.midi - midiOf(0)}"]`, s.body)?.classList.remove('on');
+    if (recording && engine.playing) recNotes.push({ midi: n.midi, start: n.at, end: engine.position, vel: n.vel });
+  };
+  const flushRec = () => {
+    if (!recNotes.length) return;
+    const p = app.project, st = 60 / p.bpm / 4, notes = recNotes.splice(0);
+    commit('Record notes', pp => {
+      for (const n of notes) {
+        let c = pp.clips.find(x => x.trackId === t.id && x.kind === 'notes' && n.start >= x.start && n.start < x.start + x.duration);
+        if (!c) { const bar = secPerBar(pp.bpm, pp.beatsPerBar, pp.beatUnit); c = addPatternClip(pp, t.id, 'notes', Math.floor(n.start / bar) * bar); c.pattern.instrument = t.instrument || c.pattern.instrument; }
+        const step = Math.round((n.start - c.start + (c.offset || 0)) / st); if (step >= c.pattern.steps) continue;
+        if (c.pattern.notes.some(x => x.step === step && x.midi === n.midi)) continue;
+        c.pattern.notes.push({ step, midi: n.midi, len: Math.max(1, Math.round((n.end - n.start) / st)), vel: n.vel });
+      }
+    });
+    toast(`Recorded ${notes.length} note${notes.length > 1 ? 's' : ''} into ${t.name}`);
+  };
+  const kb = $('[data-keys]', s.body);
+  kb.addEventListener('pointerdown', e => { const k = e.target.closest('[data-i]'); if (!k) return; e.preventDefault(); k.setPointerCapture?.(e.pointerId); noteOn(midiOf(+k.dataset.i), 0.8, 'p' + e.pointerId); });
+  const up = e => noteOff('p' + e.pointerId); kb.addEventListener('pointerup', up); kb.addEventListener('pointercancel', up);
+  const MAP = 'awsedftgyhujkolp;';
+  const kd = e => { if (e.repeat || e.target.closest('input,textarea,select')) return; const i = MAP.indexOf(e.key.toLowerCase()); if (i < 0) return; e.preventDefault(); e.stopPropagation(); noteOn(midiOf(i), 0.8, 'k' + e.key.toLowerCase()); };
+  const ku = e => { const i = MAP.indexOf(e.key.toLowerCase()); if (i >= 0) noteOff('k' + e.key.toLowerCase()); };
+  window.addEventListener('keydown', kd, true); window.addEventListener('keyup', ku, true);
+  s.body.addEventListener('click', e => {
+    const o = e.target.closest('[data-oct]'); if (o) { octave = Math.max(1, Math.min(7, octave + +o.dataset.oct)); $('[data-octv]', s.body).textContent = `C${octave}`; return; }
+    const r = e.target.closest('[data-krec]'); if (r) { recording = !recording; r.classList.toggle('on', recording); if (!recording) flushRec(); else if (!engine.playing) toast('Press play — notes are recorded while the song plays'); }
+  });
+  $('[data-ktrack]', s.body).onchange = e => { t = track(e.target.value); app.selectedTrack = t.id; };
+  const midiEl = $('[data-midi]', s.body);
+  if (!navigator.requestMIDIAccess) midiEl.textContent = 'MIDI: not supported by this browser/WebView';
+  else navigator.requestMIDIAccess().then(acc => {
+    midiAccess = acc;
+    const bind = () => { const ins = [...acc.inputs.values()]; midiEl.textContent = ins.length ? `MIDI: ${ins.map(i => i.name).join(', ')}` : 'MIDI: no device connected';
+      for (const i of ins) i.onmidimessage = m => { const [st, d1, d2] = m.data, cmd = st & 0xf0; if (cmd === 0x90 && d2 > 0) noteOn(d1, d2 / 127, 'm' + d1); else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) noteOff('m' + d1); }; };
+    bind(); acc.onstatechange = bind;
+  }).catch(() => { midiEl.textContent = 'MIDI: permission denied'; });
 }
 
 function editSignature() {
@@ -515,6 +652,8 @@ async function toggleRecord() {
   await engine.init(); await engine.resume();
   if (!(await openInput())) return;
   if (engine.playing) engine.stop();
+  if (engine.rate !== 1 || engine.pitch) { engine.setRate(1); engine.setPitch(0); toast('Speed and key shift reset for recording'); }
+  if (app.project.loop?.on) { app.project.loop.on = false; toast('Loop turned off for recording'); }
   const t = recordTarget();
   refreshStudio();
   const strip = engine.graph.strip(t.id);

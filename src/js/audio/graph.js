@@ -111,26 +111,28 @@ export class MixGraph {
  * @param {Map<string,AudioBuffer>} buffers  audioId or pattern clip id -> buffer
  * @returns {AudioBufferSourceNode[]}
  */
-export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter } = {}) {
+export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter, rate = 1 } = {}) {
+  // rate = varispeed playback (tape style: pitch follows speed). Timeline seconds map to context seconds / rate.
   const sources = [];
   for (const c of project.clips) {
     if (trackFilter && !trackFilter.has(c.trackId)) continue;
     const s = graph.strip(c.trackId); if (!s) continue;
     const buf = buffers.get(c.kind === 'audio' ? c.audioId : c.id); if (!buf) continue;
     const lat = graph.trackLatency(c.trackId);
-    let start = when + (c.start - fromSec) - lat, offset = c.offset, dur = Math.min(c.duration, buf.duration - c.offset);
-    if (start + dur <= when) continue;
-    if (start < when) { const skip = when - start; offset += skip; dur -= skip; start = when; }
+    let start = when + (c.start - fromSec) / rate - lat, offset = c.offset, dur = Math.min(c.duration, buf.duration - c.offset);
+    if (start + dur / rate <= when) continue;
+    if (start < when) { const skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
     if (dur <= 0.001) continue;
-    const src = ctx.createBufferSource(); src.buffer = buf;
+    const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
+    const len = dur / rate;
     const g = ctx.createGain(); g.gain.value = c.gain ?? 1;
     // 3 ms fades at clip edges avoid clicks at split/trim points
-    const f = Math.min(0.003, dur / 4);
+    const f = Math.min(0.003, len / 4);
     g.gain.setValueAtTime(0, start); g.gain.linearRampToValueAtTime(c.gain ?? 1, start + f);
-    g.gain.setValueAtTime(c.gain ?? 1, start + dur - f); g.gain.linearRampToValueAtTime(0, start + dur);
+    g.gain.setValueAtTime(c.gain ?? 1, start + len - f); g.gain.linearRampToValueAtTime(0, start + len);
     src.connect(g).connect(s.input);
     src.start(start, offset, dur);
-    sources.push(src);
+    src.fadeGain = g; sources.push(src);
   }
   return sources;
 }

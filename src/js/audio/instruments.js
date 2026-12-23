@@ -61,7 +61,7 @@ export const INSTRUMENTS = {
   acid: { name: 'Acid Bass', osc: ['sawtooth', 'square'], detune: 2, cutoff: 500, res: 12, a: 0.003, d: 0.18, s: 0.3, r: 0.08, envAmt: 2400, gain: 0.25, octave: -1 },
 };
 
-export function playNote(ctx, out, inst, midi, t, dur, vel = 0.8) {
+export function playNote(ctx, out, inst, midi, t, dur, vel = 0.8, live = false) {
   const I = INSTRUMENTS[inst] || INSTRUMENTS.lead;
   const f = midiToFreq(midi + 12 * (I.octave || 0));
   const filt = ctx.createBiquadFilter(); filt.type = 'lowpass'; filt.Q.value = I.res;
@@ -77,6 +77,7 @@ export function playNote(ctx, out, inst, midi, t, dur, vel = 0.8) {
   let last = filt;
   if (I.drive) { const ws = ctx.createWaveShaper(); const c = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; c[i] = Math.tanh(2.2 * x); } ws.curve = c; filt.connect(ws); last = ws; }
   last.connect(amp).connect(out);
+  const oscs = [];
   I.osc.forEach((type, i) => {
     const o = ctx.createOscillator(); o.type = type;
     o.frequency.setValueAtTime(I.glide808 ? f * 2 : f, t);
@@ -84,8 +85,20 @@ export function playNote(ctx, out, inst, midi, t, dur, vel = 0.8) {
     o.detune.value = i ? I.detune : -I.detune * 0.5;
     const og = ctx.createGain(); og.gain.value = i ? 0.6 : 1;
     o.connect(og).connect(filt);
-    o.start(t); o.stop(end + I.r * 2 + 0.1);
+    o.start(t); o.stop(end + I.r * 2 + 0.1); oscs.push(o);
   });
+  return { amp, oscs, I, peak };
+}
+
+/** Held note for the virtual keyboard / MIDI: sounds until release() (or 30 s), then runs the instrument's release. */
+export function playNoteLive(ctx, out, inst, midi, vel = 0.8) {
+  const t = ctx.currentTime + 0.005, n = playNote(ctx, out, inst, midi, t, 30, vel);
+  let done = false;
+  return { release() {
+    if (done) return; done = true; const now = ctx.currentTime;
+    n.amp.gain.cancelScheduledValues(now); n.amp.gain.setValueAtTime(n.amp.gain.value, now); n.amp.gain.setTargetAtTime(0, now, Math.max(0.01, n.I.r / 4));
+    for (const o of n.oscs) { try { o.stop(now + n.I.r * 2 + 0.1); } catch { /* */ } }
+  } };
 }
 
 export function scheduleDrums(ctx, out, pattern, bpm, t0, fromSec = 0, toSec = Infinity) {

@@ -12,6 +12,8 @@ export class Engine extends EventTarget {
     this.buffers = new Map(); this.sources = [];
     this.playing = false; this.pos = 0; this.t0 = 0; this.from = 0;
     this.metronome = false; this.metroTimer = null; this.metroNext = 0;
+    // v1.3.0 transport extras (live playback only; export always renders at 1x / original pitch)
+    this.rate = 1; this.pitch = 0; this.pitchNode = null; this.loopTimer = null; this.nextLoop = null;
   }
 
   async init(opts = {}) {
@@ -31,7 +33,7 @@ export class Engine extends EventTarget {
   setProject(p) {
     this.stop();
     this.project = p; this.pos = 0;
-    if (this.graph) { this.graph.dispose(); this.graph = new MixGraph(this.ctx); this.graph.sync(p); }
+    if (this.graph) { this.graph.dispose(); this.pitchNode = null; this.graph = new MixGraph(this.ctx); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); }
   }
 
   sync() { if (this.graph && this.project) this.graph.sync(this.project); }
@@ -60,7 +62,25 @@ export class Engine extends EventTarget {
 
   cacheBuffer(id, buffer) { this.buffers.set(id, buffer); }
 
-  get position() { return this.playing ? this.from + (this.ctx.currentTime - this.t0) : this.pos; }
+  get position() { return this.playing ? this.from + Math.max(0, this.ctx.currentTime - this.t0) * this.rate : this.pos; }
+
+  /** loop region of the project, when enabled and valid */
+  get loop() { const L = this.project?.loop; return L && L.on && L.end - L.start > 0.05 ? L : null; }
+
+  setRate(r) { r = Math.max(0.5, Math.min(1.5, Math.round(r * 100) / 100)); if (r === this.rate) return; const was = this.playing, at = this.position; if (was) this.stop(); this.rate = r; if (was) this.play(at); this.dispatchEvent(new Event('transport')); }
+
+  /** live key shift (semitones) on the master output via the delay-line pitch shifter worklet */
+  setPitch(semis) {
+    this.pitch = Math.max(-12, Math.min(12, Math.round(semis)));
+    if (!this.graph) return;
+    const ratio = Math.pow(2, this.pitch / 12), out = this.graph.master.volume;
+    if (this.pitch === 0) { if (this.pitchNode) { try { out.disconnect(this.pitchNode); this.pitchNode.disconnect(); } catch { /* */ } this.pitchNode = null; out.connect(this.ctx.destination); } return; }
+    if (!this.pitchNode) {
+      this.pitchNode = new AudioWorkletNode(this.ctx, 'lumalab-pitch', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { ratio } });
+      try { out.disconnect(this.ctx.destination); } catch { /* */ }
+      out.connect(this.pitchNode).connect(this.ctx.destination);
+    } else this.pitchNode.port.postMessage({ ratio });
+  }
 
   async play(from = this.pos, { at } = {}) {
     if (!this.ctx || !this.project) return;
@@ -69,9 +89,11 @@ export class Engine extends EventTarget {
     this.graph.sync(this.project);
     await this.prepare();
     const when = at ?? this.ctx.currentTime + 0.06;
-    this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from);
+    const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
+    this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });
     this.t0 = when; this.from = from; this.playing = true;
     if (this.metronome) this._startMetro();
+    this._startLoopWatch();
     this.dispatchEvent(new Event('transport'));
     return when;
   }
@@ -81,7 +103,7 @@ export class Engine extends EventTarget {
   stop() {
     if (this.playing) this.pos = Math.max(0, this.position);
     this.playing = false;
-    this.stopSources(); this._stopMetro();
+    this.stopSources(); this._stopMetro(); this._stopLoopWatch();
     this.dispatchEvent(new Event('transport'));
   }
 
@@ -92,6 +114,28 @@ export class Engine extends EventTarget {
     if (was) this.play(this.pos);
     this.dispatchEvent(new Event('transport'));
   }
+
+  /** seamless looping: shortly before the loop end, the loop start is scheduled to begin exactly at the end time */
+  _startLoopWatch() {
+    this._stopLoopWatch();
+    this.loopTimer = setInterval(() => {
+      const L = this.loop; if (!this.playing || !L) return;
+      const now = this.ctx.currentTime;
+      if (this.nextLoop && now >= this.nextLoop.when) {
+        for (const s of this.sources) { try { s.disconnect(); } catch { /* */ } }
+        this.sources = this.nextLoop.sources; this.t0 = this.nextLoop.when; this.from = L.start; this.nextLoop = null;
+        if (this.metronome) this._startMetro();
+        this.dispatchEvent(new Event('loop'));
+        return;
+      }
+      const endAt = this.t0 + (L.end - this.from) / this.rate;
+      if (!this.nextLoop && this.from < L.end && now > endAt - 0.2) {
+        for (const s of this.sources) { try { s.fadeGain?.gain.cancelScheduledValues(endAt - 0.004); s.fadeGain?.gain.setValueAtTime(s.fadeGain.gain.value, endAt - 0.004); s.fadeGain?.gain.linearRampToValueAtTime(0, endAt); s.stop(endAt + 0.001); } catch { /* */ } }
+        this.nextLoop = { when: endAt, sources: scheduleClips(this.ctx, this.graph, this.project, this.buffers, endAt, L.start, { rate: this.rate }) };
+      }
+    }, 25);
+  }
+  _stopLoopWatch() { clearInterval(this.loopTimer); this.loopTimer = null; if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); } catch { /* */ } } this.nextLoop = null; } }
 
   setMetronome(on) { this.metronome = on; if (on && this.playing) this._startMetro(); else if (!on) this._stopMetro(); }
 
@@ -116,7 +160,7 @@ export class Engine extends EventTarget {
     const tick = () => {
       if (!this.playing) return;
       const p = this.project, now = this.position, to = now + look;
-      for (const t of metronomeTicks(Math.max(scheduledTo, now), to, p.bpm, p.beatsPerBar, p.beatUnit)) this.click(this.t0 + (t.time - this.from), t.accent);
+      for (const t of metronomeTicks(Math.max(scheduledTo, now), to, p.bpm, p.beatsPerBar, p.beatUnit)) { const L = this.loop; if (L && t.time >= L.end - 1e-6) continue; this.click(this.t0 + (t.time - this.from) / this.rate, t.accent); }
       scheduledTo = to;
     };
     tick(); this.metroTimer = setInterval(tick, 30);

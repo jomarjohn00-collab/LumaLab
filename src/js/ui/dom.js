@@ -47,6 +47,13 @@ export const ICONS = {
   search: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/>'),
   usb: P('<path d="M12 2v15"/><path d="M8 6l4-4 4 4"/><path d="M7 10v3l5 3 5-3v-3"/><circle cx="12" cy="20" r="2"/>'),
   chevron: P('<path d="M9 6l6 6-6 6"/>'),
+  loop: P('<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/>'),
+  speed: P('<path d="M12 14l4-6"/><path d="M3.5 18a9 9 0 1 1 17 0"/>'),
+  piano: P('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v10M12 4v10M17 4v10"/><path d="M7 14v6M12 14v6M17 14v6"/>'),
+  cloud: P('<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z"/>'),
+  user: P('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  sparkle: P('<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+  history: P('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/>'),
 };
 export const icon = n => ICONS[n] || '';
 
