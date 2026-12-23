@@ -47,12 +47,12 @@ test('reverb characters differ: hall builds up slowly, plate is brighter than ro
   assert.equal(room.length, generateImpulse(sr, base)[0].length);
 });
 
-test('version metadata is the same everywhere (1.6.3)', () => {
+test('version metadata is the same everywhere (1.6.4)', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
-  assert.equal(pkg.version, '1.6.3');
-  assert.match(readFileSync(new URL('../src/js/theme.js', import.meta.url), 'utf8'), /VERSION = '1\.6\.3'/);
+  assert.equal(pkg.version, '1.6.4');
+  assert.match(readFileSync(new URL('../src/js/theme.js', import.meta.url), 'utf8'), /VERSION = '1\.6\.4'/);
   const g = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(g, /versionName "1\.6\.3"/); assert.match(g, /versionCode 10603/);
+  assert.match(g, /versionName "1\.6\.4"/); assert.match(g, /versionCode 10604/);
 });
 
 import { encodeFlac } from '../src/js/dsp/flac.js';

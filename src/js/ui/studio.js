@@ -843,6 +843,9 @@ async function toggleRecord() {
 async function finishRecording() {
   const L = live; live = null;
   const res = await recorder.stop();
+  // release the microphone as soon as the take ends: while it is open Android stays in "call" mode, which mutes or
+  // reroutes Bluetooth earbuds, so playback after recording would be silent. It reopens on the next record.
+  if (!$('#in-dev')) recorder.close();
   try { L?.wake?.release(); } catch { /* */ }
   L?.el?.remove();
   updateTransport();

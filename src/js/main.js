@@ -122,7 +122,9 @@ async function boot() {
       try { const u = new URL(url), code = u.searchParams.get('code'), join = /#\/join\/([A-Za-z0-9_-]+)/.exec(url)?.[1]; if (join) { sessionStorage.setItem('lumalab.pendingJoin', join); if (!code) return navigate({ view: 'join', route: { view: 'join', token: join } }); } const { auth, cloudConfigured } = await import('./cloud.js'); if (cloudConfigured && code) { await auth.exchangeCode(code); toast('Signed in'); app.emit('signedin'); navigate(sessionStorage.getItem('lumalab.pendingJoin') ? { view: 'join', route: { view: 'join', token: sessionStorage.getItem('lumalab.pendingJoin') } } : 'studio'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
     });
     C.Plugins?.App?.addListener?.('appStateChange', s => { if (!s.isActive) { if (app.project && app.dirty) saveProject({ quiet: true }); } });
-    onNativeInputsChanged(d => { const usb = (d.devices || []).filter(x => x.isUsb); toast(d.event === 'added' ? `Audio input connected${usb.length ? ': ' + usb.map(x => x.name).join(', ') : ''}` : 'Audio input disconnected'); });
+    // only USB / wired inputs get a toast: Bluetooth call-mode (SCO) and telephony devices come and go whenever the
+    // microphone opens or closes, and announcing those made "Audio input connected" pop up over and over
+    onNativeInputsChanged(d => { const real = (d.devices || []).filter(x => x.isUsb || /usb|wired|headset_wired|line/i.test(x.typeName || '')); if (real.length) toast(d.event === 'added' ? `Audio input connected: ${real.map(x => x.name).join(', ')}` : `Audio input disconnected: ${real.map(x => x.name).join(', ')}`); });
   } else if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => { });
   }

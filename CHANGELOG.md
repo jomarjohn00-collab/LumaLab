@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.4 — 2026-12-23
+
+### Fixed
+- **Bluetooth earbuds silent when playing back after a recording.** The microphone stayed open after a take, which kept Android in call mode. The mic is now released the moment recording stops (and reopened on the next record), so playback goes back to the earbuds.
+- "Audio input connected" no longer pops up again and again: Bluetooth call-mode and telephony devices that Android adds/removes when the mic opens or closes are not announced any more (USB and wired inputs still are).
+
 ## 1.6.3 — 2026-12-23
 
 ### Fixed
