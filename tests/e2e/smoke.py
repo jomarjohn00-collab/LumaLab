@@ -119,7 +119,7 @@ async def main():
         # projects persistence
         await step('projects', page.click('[data-nav=projects]'))
         await page.wait_for_selector('.prow')
-        await page.reload(); await page.wait_for_selector('#view')
+        await page.reload(); await page.wait_for_selector('#view'); await page.wait_for_function('window.__lumalab && window.__lumalab.app.project', timeout=20000)  # boot reopens the last project asynchronously
         cnt = await page.evaluate("window.__lumalab.store.listProjects().then(l=>l.length)"); assert cnt >= 1
         restored = await page.evaluate("window.__lumalab.app.project && window.__lumalab.app.project.clips.length"); print('  reopened project clips:', restored); assert restored >= 4
         for v in ['effects', 'settings', 'home']:

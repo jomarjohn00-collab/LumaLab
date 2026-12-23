@@ -4,6 +4,7 @@ import { app, openProject, saveProject } from '../state.js';
 import { store } from '../store/db.js';
 import { EFFECTS } from '../model/effects-def.js';
 import { cloudConfigured, auth, profiles, projects as cloudProjects, shares, aiStatus, askAI } from '../cloud.js';
+import { usernameError, normalizeUsername, ROLE_LABEL } from '../model/social-rules.js';
 
 const go = v => app.emit('navigate', v);
 let recovery = false, authSub = null, providersP = null;
@@ -13,6 +14,8 @@ export async function initAuthListener() {
   try {
     authSub = await auth.onChange(ev => {
       if (ev === 'PASSWORD_RECOVERY') { recovery = true; go('account'); }
+      if (ev === 'SIGNED_IN') app.emit('signedin');
+      if (ev === 'SIGNED_OUT') app.emit('signedout');
       if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(ev) && app.view === 'account') mountAccount($('#view'));
     });
   } catch (e) { console.warn('auth listener', e); }
@@ -92,12 +95,18 @@ async function renderSignedOut(el, body) {
 async function renderSignedIn(el, body, user) {
   let prof = null; try { prof = await profiles.get(user.id); } catch { /* table missing */ }
   const verified = !!user.email_confirmed_at;
-  body.innerHTML = `<section class="card glass profile">
+  const has15 = prof && 'visibility' in prof; // the 1.5 database migration adds bio / visibility / invite settings
+  body.innerHTML = `${prof && !prof.username ? `<section class="card banner-note"><b>Choose a username</b><p class="small muted">People find and invite you by your @username. Your e-mail is never shown to anyone.</p></section>` : ''}<section class="card glass profile">
       <div class="prof-top"><label class="avatar" title="Change profile picture">${prof?.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="">` : icon('user')}<input type="file" accept="image/png,image/jpeg,image/webp" hidden data-avatar></label>
-        <div><b>${esc(prof?.display_name || prof?.username || user.email)}</b><small class="muted">${esc(user.email)} · ${verified ? 'verified' : '<span class="warn">not verified</span>'}</small></div></div>
+        <div><b>${esc(prof?.display_name || prof?.username || user.email)}</b><small class="muted">${prof?.username ? '@' + esc(prof.username) + ' · ' : ''}${esc(user.email)} (only you see this) · ${verified ? 'verified' : '<span class="warn">not verified</span>'}</small></div>
+        ${prof?.username ? `<button class="btn ghost sm" data-viewprofile>View profile</button>` : ''}</div>
       <form class="dlg" data-prof>
-        <div class="two"><label class="ctl"><span>Username</span><input class="field" name="username" value="${esc(prof?.username || '')}" pattern="[A-Za-z0-9_.]{3,24}"></label>
+        <div class="two"><label class="ctl"><span>Username <small data-uhint class="muted">3–20 · a–z 0–9 _ .</small></span><input class="field" name="username" value="${esc(prof?.username || '')}" maxlength="21" autocapitalize="off" autocomplete="username" spellcheck="false" placeholder="yourname"></label>
         <label class="ctl"><span>Display name</span><input class="field" name="display_name" value="${esc(prof?.display_name || '')}" maxlength="60"></label></div>
+        ${has15 ? `<label class="ctl"><span>Bio <small class="muted" data-biocount>${(prof.bio || '').length}/300</small></span><textarea class="field" name="bio" rows="2" maxlength="300">${esc(prof.bio || '')}</textarea></label>
+        <div class="two"><label class="ctl"><span>Who can see my profile</span><select class="field" name="visibility">${[['public', 'Everyone'], ['followers', 'Followers only'], ['private', 'Only me']].map(([v, l]) => `<option value="${v}" ${prof.visibility === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="ctl"><span>Who can invite me</span><select class="field" name="invite_policy">${[['everyone', 'Everyone'], ['following', 'People I follow'], ['nobody', 'Nobody']].map(([v, l]) => `<option value="${v}" ${prof.invite_policy === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`
+        : '<p class="small muted">Bio, profile visibility and invitation settings appear once the LumaLab 1.5 database update has been run on this Supabase project.</p>'}
         <div class="row-end"><button class="btn primary sm">Save profile</button></div></form></section>
     <section class="card glass"><h2>${icon('cloud')} Cloud projects</h2><p class="small muted">Upload a project to open it on other devices or share it. Audio uploads once; later syncs only send changes.</p>
       <div class="row-gap">${app.project ? `<button class="btn primary sm" data-upload>${icon('upload')} Upload “${esc(app.project.name)}”</button>` : ''}<button class="btn ghost sm" data-refresh>Refresh</button></div>
@@ -113,23 +122,44 @@ async function renderSignedIn(el, body, user) {
     const box = $('[data-cloud]', body);
     try {
       const list = await cloudProjects.list();
-      box.innerHTML = list.length ? list.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${r.owner === user.id ? 'Yours' : 'Shared with you'} · ${fmtDate(new Date(r.updated_at).getTime())}</small></div>
+      box.innerHTML = list.length ? list.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${r.owner === user.id ? 'Yours' : `Shared with you · ${esc(ROLE_LABEL[r.role] || 'Collaborator')}`} · ${fmtDate(new Date(r.updated_at).getTime())}</small></div>
         <button class="btn ghost sm" data-dl="${esc(r.id)}">Open</button>${r.owner === user.id ? `<button class="icon-btn sm danger" data-rm="${esc(r.id)}" aria-label="Delete from cloud">${icon('trash')}</button>` : ''}</div>`).join('') : '<p class="muted small">No cloud projects yet.</p>';
     } catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}${/relation|schema/i.test(e.message) ? ' — run supabase/schema.sql on the project.' : ''}</p>`; }
   };
   const loadInv = async () => {
     const box = $('[data-inv]', body);
-    try { const l = await shares.mine(); box.innerHTML = l.length ? l.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${esc(r.role)} invite · ${fmtDate(new Date(r.created_at).getTime())}</small></div><button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}">Accept</button></div>`).join('') : '<p class="muted small">No pending invitations.</p>'; }
+    try {
+      let l; try { const { collab } = await import('../social.js'); l = (await collab.received()).map(r => ({ ...r, name: r.project_name, from: r.inviter_username })); } catch { l = await shares.mine(); } // 1.3 database: e-mail invitations only
+      box.innerHTML = l.length ? l.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${esc(ROLE_LABEL[r.role] || r.role)} invite${r.from ? ` from @${esc(r.from)}` : ''} · ${fmtDate(new Date(r.created_at).getTime())}</small></div><button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}">Accept</button></div>`).join('') : '<p class="muted small">No pending invitations.</p>';
+    }
     catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}</p>`; }
   };
   loadCloud(); loadInv();
   $('[data-avatar]', body).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const url = await profiles.uploadAvatar(user.id, f); await profiles.save(user.id, { ...prof, avatar_url: url }); toast('Profile picture updated'); mountAccount(el); } catch (err) { toast(err.message); } };
-  $('[data-prof]', body).onsubmit = async e => { e.preventDefault(); const f = e.target; try { await profiles.save(user.id, { ...prof, username: f.username.value.trim() || null, display_name: f.display_name.value.trim() }); toast('Profile saved'); mountAccount(el); } catch (err) { toast(/duplicate|unique/i.test(err.message) ? 'That username is taken' : err.message); } };
+  // live username validation + availability (the database checks again on save)
+  const uf = $('[data-prof] [name=username]', body), hint = $('[data-uhint]', body); let ut = 0, utok = 0;
+  const setHint = (t, cls = 'muted') => { hint.textContent = t; hint.className = cls; };
+  uf.oninput = () => {
+    clearTimeout(ut); const v = normalizeUsername(uf.value), my = ++utok;
+    if (!v || v === (prof?.username || '').toLowerCase()) return setHint(v ? 'This is your username' : '3–20 · a–z 0–9 _ .');
+    const bad = usernameError(v); if (bad) return setHint(bad, 'warn');
+    setHint('Checking…');
+    ut = setTimeout(async () => { try { const { people } = await import('../social.js'); const okk = await people.available(v); if (my !== utok) return; if (okk === null || okk === undefined) setHint('Availability is checked when you save'); else setHint(okk ? `@${v} is available` : `@${v} is taken`, okk ? 'ok' : 'warn'); } catch { if (my === utok) setHint('Availability is checked when you save'); } }, 350);
+  };
+  const bio = $('[data-prof] [name=bio]', body); if (bio) bio.oninput = () => { $('[data-biocount]', body).textContent = `${bio.value.length}/300`; };
+  $('[data-viewprofile]', body)?.addEventListener('click', () => app.emit('navigate', { view: 'profile', route: { view: 'profile', username: prof.username } }));
+  $('[data-prof]', body).onsubmit = async e => {
+    e.preventDefault(); const f = e.target, un = normalizeUsername(f.username.value);
+    if (un && un !== (prof?.username || '').toLowerCase()) { const bad = usernameError(un); if (bad) return toast(bad); }
+    const row = { ...prof, username: un || null, display_name: f.display_name.value.trim() };
+    if (has15) Object.assign(row, { bio: f.bio.value.trim() || null, visibility: f.visibility.value, invite_policy: f.invite_policy.value });
+    try { await profiles.save(user.id, row); toast('Profile saved'); mountAccount(el); } catch (err) { toast(/duplicate|unique|taken/i.test(err.message) ? 'That username is taken' : err.message); }
+  };
   $('[data-pw]', body).onsubmit = async e => { e.preventDefault(); try { await auth.setPassword(e.target.p.value); e.target.reset(); toast('Password changed'); } catch (err) { toast(err.message); } };
   body.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     try {
-      if (d.upload !== undefined) { await saveProject({ quiet: true }); await cloudProjects.upload(app.project, step); app.project.cloud = { syncedAt: Date.now() }; toast('Uploaded to the cloud'); loadCloud(); }
+      if (d.upload !== undefined) { await saveProject({ quiet: true }); try { await cloudProjects.upload(app.project, step); } catch (er) { if (er.code !== 'conflict') throw er; prog.hidden = true; return (await import('./social.js')).conflictSheet(app.project); } await store.saveProject(app.project); toast('Uploaded to the cloud'); loadCloud(); }
       if (d.refresh !== undefined) { loadCloud(); loadInv(); }
       if (d.dl) { const local = await store.getProject(d.dl); if (local && !(await confirmDlg('Replace the copy on this device?', `“${local.name}” exists on this device. Opening the cloud version replaces it (the current one is kept in Version history).`, { ok: 'Use cloud version' }))) return; if (local) await store.addVersion(local, 'before cloud download'); const p = await cloudProjects.download(d.dl, step); await openProject(p); go('studio'); }
       if (d.rm) { if (!(await confirmDlg('Delete from cloud?', 'The copy on this device is not affected.', { ok: 'Delete', danger: true }))) return; await cloudProjects.remove(d.rm); toast('Deleted from cloud'); loadCloud(); }
@@ -139,26 +169,8 @@ async function renderSignedIn(el, body, user) {
   };
 }
 
-/** Projects menu → Share & collaborate */
-export async function shareSheet(p) {
-  if (!cloudConfigured) return sheet(localCard, { title: 'Share & collaborate' });
-  const user = await auth.user().catch(() => null);
-  if (!user) { const s = sheet(`<div class="dlg"><p>Sign in to share projects and invite collaborators.</p><div class="row-end"><button class="btn primary" data-go>Sign in</button></div></div>`, { title: 'Share & collaborate' }); $('[data-go]', s.body).onclick = () => { s.close(); go('account'); }; return; }
-  const s = sheet(`<div class="dlg share"><p class="small muted">Invite someone by email. They'll see the invitation on their Account page when they sign in to LumaLab with that address (verified), then the project appears in their cloud list. Editors can sync changes; viewers can open a copy.</p>
-    <form class="two" data-f><input class="field" type="email" name="email" placeholder="friend@example.com" required><select class="field" name="role"><option value="editor">Can edit</option><option value="viewer">Can view</option></select><button class="btn primary">Invite</button></form>
-    <div data-list><p class="muted small">Loading…</p></div><div class="progress" hidden><i></i><span></span></div></div>`, { title: `Share “${p.name}”` });
-  const list = async () => { try { const l = await shares.forProject(p.id); $('[data-list]', s.body).innerHTML = l.length ? l.map(r => `<div class="vrow glass"><div><b>${esc(r.invitee_email)}</b><small class="muted">${esc(r.role)} · ${esc(r.status)}</small></div><button class="icon-btn sm danger" data-rv="${r.id}" aria-label="Remove">${icon('trash')}</button></div>`).join('') : '<p class="muted small">Not shared with anyone yet.</p>'; } catch (e) { $('[data-list]', s.body).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; } };
-  list();
-  $('[data-f]', s.body).onsubmit = async e => {
-    e.preventDefault(); const f = e.target, prog = $('.progress', s.body);
-    try {
-      if (f.email.value.trim().toLowerCase() === user.email.toLowerCase()) return toast('That\'s your own email');
-      prog.hidden = false; await cloudProjects.upload(p, (x, t) => { $('i', prog).style.width = Math.round(x * 100) + '%'; $('span', prog).textContent = t; });
-      await shares.invite(p.id, f.email.value, f.role.value); prog.hidden = true; f.reset(); toast('Invitation created'); list();
-    } catch (err) { prog.hidden = true; toast(/duplicate|unique/i.test(err.message) ? 'Already invited' : err.message); }
-  };
-  s.body.addEventListener('click', async e => { const b = e.target.closest('[data-rv]'); if (!b) return; try { await shares.revoke(b.dataset.rv); list(); } catch (err) { toast(err.message); } });
-}
+/** Projects menu → Invite collaborators (1.5: @username invites, roles, link, members; e-mail invites kept) */
+export async function shareSheet(p) { return (await import('./social.js')).inviteSheet(p); }
 
 /* ---------------- AI assistant ---------------- */
 const TASKS = [['preset', 'Vocal preset'], ['mix', 'Mixing tips'], ['eq', 'EQ advice'], ['record', 'Recording help'], ['master', 'Mastering'], ['explain', 'Explain an effect'], ['organize', 'Organize project']];

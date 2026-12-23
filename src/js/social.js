@@ -1,0 +1,126 @@
+// Social + collaboration data layer (Supabase): usernames, profiles, follows, blocks, reports, invitations,
+// collaborators, invite links, notifications, project chat and presence. Loaded lazily (only when a social screen opens).
+// Everything here is enforced server-side by RLS and security-definer functions in
+// supabase/migrations/20261223120000_v150_social.sql — the UI only mirrors those rules.
+import { client, auth, cloudConfigured } from './cloud.js';
+import { normalizeUsername } from './model/social-rules.js';
+
+const ok = ({ data, error }) => { if (error) { const e = new Error(friendly(error.message || String(error))); e.status = error.status; e.code = error.code; e.raw = error.message; throw e; } return data; };
+/** turn database errors into something a person can act on */
+export function friendly(m) {
+  if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m)) return 'This feature needs the LumaLab 1.5 database update (run supabase/migrations/…_v150_social.sql in Supabase).';
+  if (/duplicate key|already exists|taken/i.test(m)) return /username/i.test(m) ? 'That username is taken' : m.replace(/^duplicate key.*$/i, 'Already done');
+  if (/JWT|not authenticated|Sign in first/i.test(m)) return 'Sign in first';
+  if (/row-level security|permission denied|42501/i.test(m)) return "You don't have permission to do that";
+  return m;
+}
+const me = async () => { const u = await auth.user(); if (!u) { const e = new Error('Sign in first'); e.code = 'signin'; throw e; } return u; };
+export { cloudConfigured };
+
+/* ---------------- usernames & profiles ---------------- */
+export const people = {
+  async mine() { const u = await me(); return { user: u, profile: ok(await (await client()).from('profiles').select('*').eq('id', u.id).maybeSingle()) }; },
+  async available(username) { return ok(await (await client()).rpc('username_available', { p_username: normalizeUsername(username) })); },
+  async byUsername(username) { return ok(await (await client()).rpc('get_profile', { p_username: normalizeUsername(username) })); },
+  async search(q, offset = 0, limit = 20) { await me(); return ok(await (await client()).rpc('search_profiles', { q, lim: limit, off: offset })) || []; },
+  async follows(userId, kind, offset = 0) { return ok(await (await client()).rpc('list_follows', { p_user: userId, p_kind: kind, lim: 50, off: offset })) || []; },
+  async projects(userId) { return ok(await (await client()).rpc('profile_projects', { p_user: userId })) || []; },
+  async follow(userId) { const u = await me(); return ok(await (await client()).from('follows').insert({ follower: u.id, followee: userId })); },
+  async unfollow(userId) { const u = await me(); return ok(await (await client()).from('follows').delete().eq('follower', u.id).eq('followee', userId)); },
+  async removeFollower(userId) { const u = await me(); return ok(await (await client()).from('follows').delete().eq('follower', userId).eq('followee', u.id)); },
+  async block(userId) { const u = await me(); return ok(await (await client()).from('blocks').insert({ blocker: u.id, blocked: userId })); },
+  async unblock(userId) { const u = await me(); return ok(await (await client()).from('blocks').delete().eq('blocker', u.id).eq('blocked', userId)); },
+  async report(r) { const u = await me(); return ok(await (await client()).from('reports').insert({ reporter: u.id, ...r })); },
+};
+
+/* ---------------- projects, members, invitations, links ---------------- */
+export const collab = {
+  async shared() { await me(); return ok(await (await client()).rpc('my_shared_projects')) || []; },
+  async members(projectId) { return ok(await (await client()).rpc('project_members', { p: projectId })) || []; },
+  async role(projectId) { return ok(await (await client()).rpc('project_role', { p: projectId })); },
+  async setRole(projectId, userId, role) { return ok(await (await client()).from('project_collaborators').update({ role }).eq('project_id', projectId).eq('user_id', userId)); },
+  async remove(projectId, userId) { return ok(await (await client()).from('project_collaborators').delete().eq('project_id', projectId).eq('user_id', userId)); },
+  async leave(projectId) { const u = await me(); return ok(await (await client()).from('project_collaborators').delete().eq('project_id', projectId).eq('user_id', u.id)); },
+  async setVisibility(projectId, visibility) { return ok(await (await client()).from('projects').update({ visibility }).eq('id', projectId)); },
+  async visibility(projectId) { return (ok(await (await client()).from('projects').select('visibility').eq('id', projectId).maybeSingle()) || {}).visibility || 'private'; },
+  // invitations
+  async invite(projectId, userId, role, message) { return ok(await (await client()).rpc('invite_user_to_project', { p_project: projectId, p_user: userId, p_role: role, p_message: message || null })); },
+  async sent(projectId) { return ok(await (await client()).rpc('project_invitations', { p: projectId })) || []; },
+  async cancel(shareId) { return ok(await (await client()).from('project_shares').delete().eq('id', shareId)); },
+  async received() { await me(); return ok(await (await client()).rpc('my_invitations')) || []; },
+  async respond(shareId, accept) { return ok(await (await client()).rpc('respond_to_invite', { p_share: shareId, p_accept: !!accept })); },
+  // invite links
+  async link(projectId) { return ok(await (await client()).from('project_invite_links').select('*').eq('project_id', projectId).maybeSingle()); },
+  async saveLink(projectId, patch) { return ok(await (await client()).from('project_invite_links').upsert({ project_id: projectId, updated_at: new Date().toISOString(), ...patch })); },
+  newToken() { const a = new Uint8Array(24); crypto.getRandomValues(a); return btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  async linkInfo(token) { return ok(await (await client()).rpc('invite_link_info', { p_token: token })); },
+  async join(token) { return ok(await (await client()).rpc('join_project_via_link', { p_token: token })); },
+};
+export const inviteUrl = token => {
+  const C = window.LUMALAB_CONFIG || {};
+  const base = window.Capacitor?.isNativePlatform?.() ? (C.PUBLIC_URL || 'https://jomarjohn00-collab.github.io/LumaLab/') : location.origin + location.pathname;
+  return `${base.replace(/#.*$/, '')}#/join/${token}`;
+};
+
+/* ---------------- notifications ---------------- */
+export const notifications = {
+  async list(limit = 60) { const u = await me(); return ok(await (await client()).from('notifications').select('*').eq('user_id', u.id).order('created_at', { ascending: false }).limit(limit)) || []; },
+  async unread() { const u = await me(); const r = await (await client()).from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', u.id).is('read_at', null); if (r.error) throw new Error(friendly(r.error.message)); return r.count || 0; },
+  async markRead(id) { return ok(await (await client()).from('notifications').update({ read_at: new Date().toISOString() }).eq('id', id)); },
+  async markAllRead() { const u = await me(); return ok(await (await client()).from('notifications').update({ read_at: new Date().toISOString() }).eq('user_id', u.id).is('read_at', null)); },
+  async remove(id) { return ok(await (await client()).from('notifications').delete().eq('id', id)); },
+};
+
+/** profiles for a set of user ids, as {id: profile} (only the ones visible to me) */
+export async function profilesById(ids) {
+  const list = [...new Set(ids.filter(Boolean))]; if (!list.length) return {};
+  const rows = ok(await (await client()).from('profiles').select('id,username,display_name,avatar_url').in('id', list)) || [];
+  return Object.fromEntries(rows.map(r => [r.id, r]));
+}
+
+/* ---------------- project chat ---------------- */
+export const chat = {
+  async list(projectId, limit = 100) { const r = ok(await (await client()).from('project_messages').select('*').eq('project_id', projectId).order('created_at', { ascending: false }).limit(limit)) || []; return r.reverse(); },
+  async send(projectId, body) { const u = await me(); return ok(await (await client()).from('project_messages').insert({ project_id: projectId, user_id: u.id, body: String(body).trim().slice(0, 2000) })); },
+  async remove(id) { return ok(await (await client()).from('project_messages').delete().eq('id', id)); },
+};
+const LASTREAD = 'lumalab.chatRead.v1';
+export const chatRead = {
+  get(pid) { try { return JSON.parse(localStorage.getItem(LASTREAD) || '{}')[pid] || 0; } catch { return 0; } },
+  set(pid, t = Date.now()) { let m = {}; try { m = JSON.parse(localStorage.getItem(LASTREAD) || '{}'); } catch { } m[pid] = t; localStorage.setItem(LASTREAD, JSON.stringify(m)); },
+};
+
+/**
+ * Live updates: a Supabase Realtime subscription when the project has it enabled; otherwise polling.
+ * onEvent() is called on every change. Returns { mode: 'live' | 'polling', stop }. `mode` is reported honestly
+ * once the subscription has either connected or failed (it starts as 'connecting').
+ */
+export async function watch({ table, filter, onEvent, onMode, pollMs = 30000 }) {
+  const c = await client(); let ch = null, timer = 0, stopped = false;
+  const state = { mode: 'connecting', stop() { stopped = true; clearInterval(timer); try { ch && c.removeChannel?.(ch); } catch { } } };
+  const poll = () => { if (stopped || state.mode === 'polling') return; state.mode = 'polling'; onMode?.('polling'); timer = setInterval(() => !document.hidden && onEvent({ poll: true }), pollMs); };
+  if (typeof c.channel !== 'function') { poll(); return state; }
+  try {
+    ch = c.channel(`${table}:${filter || 'all'}:${Math.random().toString(36).slice(2, 8)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table, ...(filter ? { filter } : {}) }, p => onEvent(p))
+      .subscribe(status => {
+        if (stopped) return;
+        if (status === 'SUBSCRIBED') { state.mode = 'live'; onMode?.('live'); }
+        else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) poll();
+      });
+    setTimeout(() => { if (state.mode === 'connecting') poll(); }, 8000);
+  } catch { poll(); }
+  return state;
+}
+
+/** who has the project open right now (Supabase Realtime presence). onChange(list of {user_id, username, avatar_url}) */
+export async function presence(projectId, profile, onChange) {
+  const c = await client(); if (typeof c.channel !== 'function') return { stop() { } };
+  const ch = c.channel(`presence:project:${projectId}`, { config: { presence: { key: profile.id } } });
+  ch.on('presence', { event: 'sync' }, () => {
+    const st = ch.presenceState(), seen = new Map();
+    for (const k of Object.keys(st)) for (const m of st[k]) if (m.user_id && !seen.has(m.user_id)) seen.set(m.user_id, m);
+    onChange([...seen.values()]);
+  }).subscribe(async status => { if (status === 'SUBSCRIBED') await ch.track({ user_id: profile.id, username: profile.username || '', avatar_url: profile.avatar_url || '', at: Date.now() }); });
+  return { stop() { try { ch.untrack?.(); c.removeChannel?.(ch); } catch { } } };
+}

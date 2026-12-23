@@ -23,6 +23,11 @@ export function createProject(name = 'Untitled project') {
   };
 }
 
+// 1.5.0: tracks remember who created them (Supabase user id) when someone is signed in, so a "Contributor" on a shared
+// project can be limited to their own tracks. Local-only projects never set it.
+let trackAuthor = null;
+export const setTrackAuthor = id => { trackAuthor = id || null; };
+
 export function createTrack(project, type = 'audio', name) {
   const n = project.tracks.length;
   const t = {
@@ -30,6 +35,7 @@ export function createTrack(project, type = 'audio', name) {
     color: TRACK_COLORS[n % TRACK_COLORS.length], volume: 0.8, pan: 0, mute: false, solo: false, fx: [], fxPreset: '',
     instrument: type === 'bass' ? 'sub' : type === 'synth' ? 'lead' : undefined,
   };
+  if (trackAuthor) t.createdBy = trackAuthor;
   project.tracks.push(t);
   return t;
 }
@@ -120,6 +126,7 @@ export function duplicateTrack(project, trackId) {
   const i = project.tracks.findIndex(t => t.id === trackId); if (i < 0) return null;
   const t = { ...structuredClone(project.tracks[i]), id: uid('trk'), name: project.tracks[i].name + ' copy', solo: false };
   t.fx = t.fx.map(f => ({ ...f, id: uid('fx') }));
+  if (trackAuthor) t.createdBy = trackAuthor; else delete t.createdBy;
   project.tracks.splice(i + 1, 0, t);
   for (const c of project.clips.filter(c => c.trackId === trackId)) project.clips.push({ ...structuredClone(c), id: uid('clp'), trackId: t.id });
   return t;

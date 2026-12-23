@@ -7,7 +7,7 @@ LumaLab's Android app is a [Capacitor 8](https://capacitorjs.com) project in `an
 | applicationId / namespace | `com.lumalab.studio` |
 | App name | LumaLab |
 | minSdk / targetSdk / compileSdk | 26 / 36 / 36 (`android/variables.gradle`) |
-| versionName / versionCode | 1.3.0 / 10300 (`android/app/build.gradle`) |
+| versionName / versionCode | 1.5.0 / 10500 (`android/app/build.gradle`) |
 | JDK | 21 (Capacitor 8 / AGP 8.13) |
 | ABIs | Pure JVM/WebView app — the APK has no native libraries, so it runs on arm64-v8a, armeabi-v7a and x86_64 |
 
@@ -98,3 +98,8 @@ Recording itself happens in the WebView (getUserMedia → AudioWorklet), so Andr
 - Google sign-in returns to the app through `com.lumalab.studio://auth-callback` (intent filter in `AndroidManifest.xml`); add that URL to Supabase → Authentication → Redirect URLs.
 - Cloud config for the APK comes from the same repository variables as the web build (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AI_FUNCTION`, `PUBLIC_URL`), baked into `dist/config.js` at build time. Without them the APK runs in Local mode.
 - Audio interfaces: Android exposes USB interfaces as a normal input (usually its first stereo pair). Per-channel routing of multi-input interfaces and an Oboe/AAudio low-latency path are not available in the WebView.
+
+## 1.5.0 notes
+
+- Video audio import: `MainActivity.kt` installs `MediaPickerChromeClient` (a thin subclass of Capacitor's `BridgeWebChromeClient`). When the page's file input accepts audio **and** video, the system picker is opened for any file with the audio + video MIME types as `EXTRA_MIME_TYPES`, so it offers both *Audio* and *Videos*. No storage permission is needed (the Storage Access Framework grants access to the picked file). The WebView reads the picked file in byte ranges, so large videos are not copied into memory.
+- Invite links (`…/#/join/<token>`) open the web app; the APK handles them when they arrive through the existing auth deep link.

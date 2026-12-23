@@ -3,6 +3,7 @@
 // says so instead of pretending. SECURITY: only the public anon key is ever used here; all access is enforced by Row
 // Level Security and storage policies in supabase/schema.sql.
 import { store, audioRecord } from './store/db.js';
+import { cloudConflict } from './model/social-rules.js';
 
 const C = window.LUMALAB_CONFIG || {};
 const TEST = window.LUMALAB_TEST_CLOUD || null; // e2e seam: a fake client injected before load; production never sets it
@@ -49,7 +50,11 @@ export const auth = {
 /* ---------------- profile ---------------- */
 export const profiles = {
   async get(uid) { return ok(await (await client()).from('profiles').select('*').eq('id', uid).maybeSingle()); },
-  async save(uid, p) { return ok(await (await client()).from('profiles').upsert({ id: uid, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url, updated_at: new Date().toISOString() })); },
+  async save(uid, p) {
+    const row = { id: uid, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url, updated_at: new Date().toISOString() };
+    for (const k of ['bio', 'visibility', 'invite_policy']) if (p[k] !== undefined) row[k] = p[k]; // 1.5 columns (need the 1.5 migration)
+    return ok(await (await client()).from('profiles').upsert(row));
+  },
   async uploadAvatar(uid, file) {
     if (file.size > 2 * 1024 * 1024) throw new Error('Pick an image under 2 MB');
     const c = await client(), path = `${uid}/avatar-${Date.now()}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
@@ -77,10 +82,26 @@ const audioIds = p => [...new Set(p.clips.filter(c => c.kind === 'audio').map(c 
 
 export const projects = {
   /** my cloud projects + ones shared with me (RLS returns only what I may read) */
-  async list() { return ok(await (await client()).from('projects').select('id,owner,name,updated_at,app_version').order('updated_at', { ascending: false })); },
-  async upload(p, onProgress) {
+  async list() {
+    const c = await client(), u = await auth.user(); if (!u) return [];
+    const own = ok(await c.from('projects').select('id,owner,name,updated_at,app_version,visibility').eq('owner', u.id).order('updated_at', { ascending: false })) || [];
+    let shared = [];
+    try { shared = ok(await c.rpc('my_shared_projects')) || []; } catch { /* 1.5 migration not run yet: own projects only */ }
+    return [...own.map(r => ({ ...r, role: 'owner' })), ...shared].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  },
+  /** the cloud copy's last-saved time + owner (null when it isn't in the cloud) */
+  async head(id) { return ok(await (await client()).from('projects').select('owner,updated_at').eq('id', id).maybeSingle()); },
+  /**
+   * Save to the cloud. Refuses (error.code = 'conflict') when the cloud copy was changed by someone/somewhere else since
+   * this device last loaded or saved it — pass { force: true } only after the user chose to overwrite.
+   */
+  async upload(p, onProgress, { force = false } = {}) {
     const c = await client(), u = await auth.user(); if (!u) throw new Error('Sign in to use cloud projects');
-    const cur = ok(await c.from('projects').select('owner').eq('id', p.id).maybeSingle());
+    const cur = ok(await c.from('projects').select('owner,updated_at').eq('id', p.id).maybeSingle());
+    if (cur && !force && cloudConflict(p.cloud?.rev ?? p.cloud?.syncedAt ?? null, cur.updated_at)) {
+      const e = new Error('The cloud copy changed since you last opened it'); e.code = 'conflict'; e.remote = cur.updated_at; throw e;
+    }
+    if (p.cloud?.role === 'viewer') throw new Error('You are a viewer on this project — make a copy to edit it');
     const owner = cur?.owner || u.id, ids = audioIds(p);
     const have = new Set((ok(await c.storage.from('audio').list(`${owner}/${p.id}`, { limit: 1000 })) || []).map(f => f.name));
     for (let i = 0; i < ids.length; i++) {
@@ -90,7 +111,11 @@ export const projects = {
       ok(await c.storage.from('audio').upload(`${owner}/${p.id}/${ids[i]}.bin`, new Blob([packAudio(rec)]), { upsert: true, contentType: 'application/octet-stream' }));
     }
     onProgress?.(ids.length / (ids.length + 1), 'Saving project');
-    ok(await c.from('projects').upsert({ id: p.id, owner, name: p.name, data: p, app_version: window.__lumalabVersion || '', updated_at: new Date(p.updated || Date.now()).toISOString() }));
+    const rev = new Date(Math.max(Date.now(), cur ? Date.parse(cur.updated_at) + 1 || 0 : 0)).toISOString();
+    const role = owner === u.id ? 'owner' : p.cloud?.role || 'editor';
+    const data = { ...p, cloud: undefined };
+    ok(await c.from('projects').upsert({ id: p.id, owner, name: p.name, data, app_version: window.__lumalabVersion || '', updated_at: rev }));
+    p.cloud = { owner, syncedAt: Date.now(), rev, role };
     onProgress?.(1, 'Uploaded');
     return owner;
   },
@@ -103,7 +128,10 @@ export const projects = {
       const blob = ok(await c.storage.from('audio').download(`${row.owner}/${id}/${ids[i]}.bin`));
       const rec = unpackAudio(await blob.arrayBuffer()); await store.putAudio(audioRecord(rec.id, rec.name, rec.sampleRate, rec.channels.map(b => new Float32Array(b))));
     }
-    p.cloud = { owner: row.owner, syncedAt: Date.now() }; await store.saveProject(p);
+    const me = (await auth.user())?.id;
+    let role = row.owner === me ? 'owner' : null;
+    if (!role) { try { role = ok(await c.rpc('project_role', { p: id })); } catch { role = 'editor'; } } // 1.3 schema: shares were editors/viewers
+    p.cloud = { owner: row.owner, syncedAt: Date.now(), rev: row.updated_at, role: role || 'viewer' }; await store.saveProject(p);
     onProgress?.(1, 'Downloaded');
     return p;
   },

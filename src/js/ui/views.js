@@ -8,6 +8,7 @@ import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS }
 import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
 import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset } from './fxpanel.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
+import { MEDIA_ACCEPT } from '../model/media.js';
 import { renderMix, master, encode, suggestMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
 import { Recorder } from '../audio/recorder.js';
@@ -23,7 +24,7 @@ export async function mountHome(el) {
   const recoverable = rec.filter(r => { const p = projects.find(x => x.id === r.id); return !p || r.time > p.updated + 1000; });
   el.innerHTML = `<div class="home">
     <header class="home-top"><span class="home-hello">Studio</span><span class="spacer"></span>
-      <button class="icon-btn" data-goto="account" aria-label="Account">${icon('user')}</button><button class="icon-btn" data-goto="settings" aria-label="Settings">${icon('settings')}</button></header>
+      <button class="icon-btn" data-goto="people" aria-label="Search people">${icon('search')}</button><button class="icon-btn badge-host" data-goto="inbox" aria-label="Notifications">${icon('bell')}<i class="badge" data-badge="inbox" hidden></i></button><button class="icon-btn" data-goto="account" aria-label="Account">${icon('user')}</button><button class="icon-btn" data-goto="settings" aria-label="Settings">${icon('settings')}</button></header>
     <section class="hero glass">
       <img class="hero-logo" src="icons/icon-512.png" width="132" height="132" alt="LumaLab">
       <div class="hero-txt"><h1 class="brand">LumaLab <span>Studio</span></h1>
@@ -34,7 +35,7 @@ export async function mountHome(el) {
     <section class="quick">
       <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>${t('Record vocals')}</b><small>${t('New session, ready to record')}</small></button>
       <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
-      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')}</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden data-q="import"></label>
+      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')} · MP4 too</small><input type="file" accept="${MEDIA_ACCEPT}" hidden data-q="import"></label>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
     <button class="banner glass fx-link" data-goto="effects">${icon('fx')}<div><b>Effects & vocal presets</b><small>AutoPitch, reverbs, EQ, compressor and 20+ presets — preview them on your track</small></div>${icon('chevron')}</button>
@@ -58,14 +59,14 @@ export async function mountHome(el) {
 const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
   <span class="pcard-meta"><b>${esc(p.name)}</b><small>${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'} · ${fmtTime(projectDuration(p), false)} · ${fmtDate(p.updated)}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span>${icon('chevron')}</button>`;
 
-/** the red (+) in the bottom bar: start something new, BandLab-style "New Track" list */
+/** the (+) Create button in the bottom bar: start something new */
 export function openCreateSheet() {
   const s = sheet(`<div class="newtrack create">
     <button class="nt" data-c="audio"><span class="nt-ic" style="--c:#f31b2c">${icon('mic')}</span><b>Voice / Audio</b><small>Record with AutoPitch + effects</small></button>
     <button class="nt" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>Drum Machine</b><small>Make beats in seconds</small></button>
     <button class="nt" data-c="synth"><span class="nt-ic" style="--c:#2bd98f">${icon('keys')}</span><b>Virtual Instruments</b><small>Synths, keys and the on-screen/MIDI keyboard</small></button>
     <button class="nt" data-c="bass"><span class="nt-ic" style="--c:#3d8bff">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
-    <label class="nt"><span class="nt-ic" style="--c:#8b5cff">${icon('upload')}</span><b>Import</b><small>WAV, MP3, M4A, FLAC, OGG</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden multiple></label>
+    <label class="nt"><span class="nt-ic" style="--c:#8b5cff">${icon('upload')}</span><b>Import</b><small>Audio files, or the sound of an MP4/MOV/WebM video</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple></label>
     <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
   </div>${app.project ? `<p class="small muted">Adds to a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+ Track</b> in the Studio.</p>` : ''}`, { title: 'Create' });
   s.body.onclick = async e => {
@@ -78,23 +79,41 @@ export function openCreateSheet() {
   $('input[type=file]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
 }
 
-/* ---------------- Projects ---------------- */
+/* ---------------- Projects (library) ---------------- */
+// Tabs: My Projects · Shared · Invitations · Recent · Archived. Shared/Invitations need an account (loaded lazily).
+const LIB_TABS = [['mine', 'My Projects'], ['shared', 'Shared'], ['invites', 'Invitations'], ['recent', 'Recent'], ['archived', 'Archived']];
 export async function mountProjects(el) {
   const projects = await store.listProjects();
-  const folders = [...new Set(projects.map(p => p.folder || ''))].sort();
+  const tab = el.dataset.tab || 'mine', q = (el.dataset.q || '').toLowerCase(), sort = el.dataset.sort || 'updated';
+  const folders = [...new Set(projects.filter(p => !p.archived).map(p => p.folder || ''))].sort();
   let filter = el.dataset.filter ?? 'all';
-  const list = projects.filter(p => filter === 'all' || (p.folder || '') === filter);
+  const recentIds = (() => { try { return JSON.parse(localStorage.getItem('lumalab.recent') || '[]'); } catch { return []; } })();
+  let list = projects.filter(p => (tab === 'archived' ? !!p.archived : !p.archived));
+  if (tab === 'mine') list = list.filter(p => filter === 'all' || (p.folder || '') === filter);
+  if (tab === 'recent') list = recentIds.map(r => list.find(p => p.id === r.id)).filter(Boolean).slice(0, 12);
+  if (q) list = list.filter(p => p.name.toLowerCase().includes(q) || (p.folder || '').toLowerCase().includes(q));
+  if (tab !== 'recent') list.sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'created' ? (a, b) => (b.created || 0) - (a.created || 0) : (a, b) => (b.updated || 0) - (a.updated || 0));
+  const local = tab === 'mine' || tab === 'recent' || tab === 'archived';
   el.innerHTML = `<div class="projects">
-    <div class="sec-head"><h1>Projects</h1><div class="row-gap">
+    <div class="sec-head"><h1>Library</h1><div class="row-gap">
       <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".lumalab,application/json" hidden data-import></label>
       <button class="btn primary sm" data-new>${icon('plus')}<span>New</span></button></div></div>
-    ${folders.length > 1 || folders[0] ? `<div class="chips">${['all', ...folders].map(f => `<button class="chip ${f === filter ? 'on' : ''}" data-filter="${esc(f)}">${f === 'all' ? 'All' : f || 'No folder'}</button>`).join('')}</div>` : ''}
-    <div class="plist">${list.map(p => `<div class="prow glass ${app.project?.id === p.id ? 'current' : ''}">
-        ${projectCard(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`).join('') || '<p class="muted pad">No projects yet. Create one to start recording.</p>'}</div>
-    <p class="small muted">Projects are stored privately on this device (IndexedDB) and survive restarts. Export a project as a .lumalab file to back it up or move it to another device.</p>
+    <div class="seg-tabs lib-tabs" role="tablist">${LIB_TABS.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tab="${k}" role="tab">${l}${k === 'invites' ? ' <i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('')}</div>
+    ${local ? `<div class="lib-tools"><label class="searchbar sm">${icon('search')}<input class="field" type="search" data-q placeholder="Search projects" value="${esc(el.dataset.q || '')}"></label>
+      ${tab !== 'recent' ? `<select class="field sm" data-sort aria-label="Sort"><option value="updated" ${sort === 'updated' ? 'selected' : ''}>Last edited</option><option value="created" ${sort === 'created' ? 'selected' : ''}>Newest</option><option value="name" ${sort === 'name' ? 'selected' : ''}>Name</option></select>` : ''}</div>` : ''}
+    ${tab === 'mine' && (folders.length > 1 || folders[0]) ? `<div class="chips">${['all', ...folders].map(f => `<button class="chip ${f === filter ? 'on' : ''}" data-filter="${esc(f)}">${f === 'all' ? 'All' : f || 'No folder'}</button>`).join('')}</div>` : ''}
+    <div class="plist" data-list>${local ? list.map(p => `<div class="prow card ${app.project?.id === p.id ? 'current' : ''}">
+        ${projectCard(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`).join('') || `<p class="muted pad">${q ? 'No projects match your search.' : tab === 'archived' ? 'Nothing archived. Archive a project from its ⋮ menu to tuck it away without deleting it.' : tab === 'recent' ? 'Projects you open show up here.' : 'No projects yet. Create one to start recording.'}</p>` : '<p class="muted small">Loading…</p>'}</div>
+    ${local ? '<p class="small muted">Projects are stored privately on this device (IndexedDB) and survive restarts. Export a project as a .lumalab file to back it up or move it to another device.</p>' : ''}
   </div>`;
+  if (!local) import('./social.js').then(m => (tab === 'shared' ? m.renderSharedTab($('[data-list]', el)) : m.renderInvitationsTab($('[data-list]', el)))).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
+  if (window.__lumalabSocial) import('./social.js').then(m => m.updateBadge()).catch(() => { });
+  const qi = $('[data-q]', el);
+  if (qi) { let tm = 0; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { el.dataset.q = qi.value; mountProjects(el).then(() => { const n = $('[data-q]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 250); }; }
+  const so = $('[data-sort]', el); if (so) so.onchange = () => { el.dataset.sort = so.value; mountProjects(el); };
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.tab) { el.dataset.tab = b.dataset.tab; return mountProjects(el); }
     if (b.dataset.new !== undefined) { const n = await prompt('New project', '', { placeholder: 'Project name', ok: 'Create' }); if (n) { await newProject(n); go('studio'); } return; }
     if (b.dataset.filter !== undefined) { el.dataset.filter = b.dataset.filter; return mountProjects(el); }
     if (b.dataset.open) { const p = await store.getProject(b.dataset.open); await openProject(p); go('studio'); return; }
@@ -102,6 +121,7 @@ export async function mountProjects(el) {
   };
   $('[data-import]', el).onchange = async e => { const f = e.target.files[0]; if (f) { await importProjectFile(f); mountProjects(el); } };
 }
+const cloudOn = () => !!(window.LUMALAB_CONFIG?.SUPABASE_URL || window.LUMALAB_TEST_CLOUD);
 
 async function projectMenu(anchor, id, el) {
   const { menu } = await import('./dom.js');
@@ -113,8 +133,10 @@ async function projectMenu(anchor, id, el) {
     { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
     { label: 'Version history', icon: 'history', action: () => versionSheet(id, el) },
-    { label: 'Share & collaborate', icon: 'user', action: async () => { const { shareSheet } = await import('./account.js'); if (isOpen) await saveProject({ quiet: true }); shareSheet(isOpen ? app.project : p); } },
+    { label: 'Invite collaborators', icon: 'userPlus', action: async () => { const { inviteSheet } = await import('./social.js'); if (isOpen) await saveProject({ quiet: true }); inviteSheet(isOpen ? app.project : p); } },
+    ...(p.cloud?.owner ? [{ label: 'Project chat', icon: 'chat', action: async () => (await import('./social.js')).chatSheet(isOpen ? app.project : p) }] : []),
     { label: 'Share / export .lumalab', icon: 'share', action: () => exportProjectFile(isOpen ? app.project : p) },
+    { label: p.archived ? 'Unarchive' : 'Archive', icon: 'archive', action: async () => { const v = !p.archived; if (isOpen) { app.project.archived = v; await saveProject({ quiet: true }); } else { p.archived = v; await store.saveProject(p); } toast(v ? 'Archived — find it in the Archived tab' : 'Moved back to My Projects'); mountProjects(el); } },
     { label: 'Delete', icon: 'trash', danger: true, action: async () => { if (!(await confirmDlg('Delete project?', `“${p.name}” and its recordings will be permanently deleted from this device.`, { ok: 'Delete', danger: true }))) return; if (isOpen) { engine.stop(); app.project = null; } await store.deleteProject(id); await store.clearRecovery(id); await store.garbageCollect(); toast('Project deleted'); mountProjects(el); } },
   ]);
 }
@@ -324,7 +346,6 @@ export async function mountSettings(el) {
       <label class="switch"><input type="checkbox" data-inspector ${st.inspector !== false ? 'checked' : ''}><span></span>Tablet/desktop: show the docked mixer & effects panel beside the timeline</label>
       <label class="ctl"><span>${t('Language')}</span><select class="field" data-lang>${LANGS.map(([v, l]) => `<option value="${v}" ${st.language === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="ctl"><span>${t('Accent color')}</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch ${c === st.accent ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Custom color"><input type="color" value="${st.accent}" data-accent-custom></label></div></div>
-      <label class="ctl"><span>${t('Background')}</span><select class="field" data-bg><option value="black" ${st.background === 'black' ? 'selected' : ''}>Pure black</option><option value="glass" ${st.background === 'glass' ? 'selected' : ''}>Liquid glass glow</option><option value="aurora" ${st.background === 'aurora' ? 'selected' : ''}>Aurora (animated)</option></select></label>
       <label class="ctl"><span>${t('Performance mode')}</span><select class="field" data-lowpower><option value="auto" ${st.lowPower === 'auto' ? 'selected' : ''}>Auto (detect low-end devices)</option><option value="on" ${st.lowPower === 'on' ? 'selected' : ''}>Light — no blur/animations</option><option value="off" ${st.lowPower === 'off' ? 'selected' : ''}>Full effects</option></select></label>
     </section>
     <section class="glass pad-box"><h2>${t('Recording')}</h2>

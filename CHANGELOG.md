@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.5.0 — 2026-12-23
+
+LumaLab Studio 1.5.0 — import the sound of videos (MP4/MOV/M4V/3GP/WebM), LumaLab's own solid black look, fixed centre playhead, sessions that stay signed in, and optional social collaboration (@usernames, profiles, follows, invitations with roles, notifications, project chat). Upgrade, not a rebuild: every 1.3 feature, project and setting is kept.
+
+### Added
+- **Video audio import:** the studio's new **+♪** import button (tempo bar and next to **+ Track**), Create → Import, Home → Import and drag-and-drop accept MP4, MOV, M4V, 3GP and WebM; the audio becomes a clip on a new track at the playhead (waveform, editing, +Fx, AutoPitch, mixer, export as usual). "Importing…" card with progress and Cancel, then name · duration · size; clear errors for videos without audio, unsupported codecs, damaged or too-long files.
+- MP4-family files are read by extracting only the audio track (`src/js/dsp/mp4demux.js`: moov/stbl parser → AAC as ADTS, MP3 frames) with byte-range reads, so 100 MB+ videos never sit in memory; whole-file `decodeAudioData` and a hidden `<video>` → Web Audio capture are the fallbacks. Memory/length limits scale with the device's RAM. Imports run one at a time.
+- Android: the file picker shows both **Audio and Videos** (`MainActivity` asks the system picker for any file and passes the audio + video MIME list).
+- **Fixed centre playhead** during playback/recording: the timeline scrolls under a white playhead in the middle; your own scrolling takes over until you press play/⏮ again.
+- **Session restore:** a saved Supabase session (Google or e-mail) opens the app straight into the Studio; the OAuth redirect is read before the URL hash is rewritten (fixes being asked to sign in again after Google). Native deep links also accept `#/join/<token>`.
+- **@usernames** (3–20, a–z 0–9 _ ., case-insensitive unique, reserved names), live availability check, bio, profile visibility, "who can invite me", join date; **profile pages** at `#/u/username` with followers/following, Follow, Invite to collaborate, Edit profile, public projects and collaborations tabs, block/unblock, report, copy link.
+- **People search** (username + display name) with Follow/Invite, recent searches, loading/empty states and paging.
+- **Invite collaborators** sheet: To: field with live @username search and chips, role per invitee (Editor / Contributor / Viewer), message with 250-character counter, People-you-follow quick pick, invite link (enable / disable / regenerate, states the role it grants), members (change role, remove), pending (resend, cancel), leave project, show on profile; e-mail invitations from 1.3 still work.
+- **Notification center** (invites with Accept/Decline, accepted/declined, follows, project updates, role changes, removals, link joins): unread badge, mark read/all read, delete; Supabase Realtime with honest polling fallback.
+- **Project chat** (members only) with avatars, times, unread count; **presence** avatars in the studio; role badge (Viewer is read-only; Contributors edit only their own tracks).
+- **Library tabs:** My Projects, Shared, Invitations, Recent, Archived — with search, sort and Archive/Unarchive.
+- **Cloud conflict detection:** saving never silently overwrites a cloud copy someone else saved; choose theirs, mine, or keep both.
+- **Supabase migration** `supabase/migrations/20261223120000_v150_social.sql` (also appended to `schema.sql`): profile columns + rules + case-insensitive unique index, `follows`, `blocks`, `reports`, `project_collaborators`, `project_invite_links`, `notifications`, `project_messages`, project visibility, extended `project_shares` invitations; RLS on everything; security-definer RPCs (`invite_user_to_project`, `respond_to_invite`, `join_project_via_link`, `search_profiles`, `get_profile`, …); a trigger that limits Contributors to their own tracks; Realtime publication entries. Additive and re-runnable; 1.3 accepted shares become collaborators.
+- Tests: `tests/v150.test.mjs` (MP4 extraction incl. ffmpeg-made MP4/MOV/M4V/MP3-in-MP4, ADTS, media rules, usernames, permissions, invite/visibility rules, conflicts, session restore, routes, schema checks), `tests/e2e/v150.py` (real MP4/MOV/WebM imports via the picker and drag-and-drop, fallback, no-audio error, centre playhead, library, roles, identity), social UI checks in `tests/e2e/cloud.py`, and `tests/sql/` (schema + migration twice + RLS behaviour on a throwaway Postgres) — all in CI.
+
+### Changed
+- New solid identity: #000 background, #090909 secondary, #111 cards, #252525 borders, white/grey text, user accent; glass blur, translucent panels and gradient backgrounds removed (the old "Background: glass/aurora" setting is gone; the AMOLED/Dark/Light themes and accent colour stay).
+- Wording: LumaLab's own names throughout (no references to other apps). Project menu "Share & collaborate" is now "Invite collaborators".
+- Tracks created while signed in remember their creator (`createdBy`) so Contributor limits can be enforced.
+
+### Not included
+- No video editor (no video preview, video tracks or video export) and no live co-editing (save + conflict detection instead). See README → "Not in 1.5.0".
+
 ## 1.3.0 — 2026-12-23
 
 LumaLab Studio 1.3.0 — new logo, responsive phone/tablet/desktop studio, more real-time vocal effects and presets, loop/speed/key, keyboard + MIDI, version history, FLAC export, optional accounts/cloud/AI.
