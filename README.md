@@ -2,12 +2,26 @@
 
 **RECORD. MIX. MASTER.** — *Your voice deserves a studio.*
 
-LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, tune them with AutoPitch, stack real-time vocal effects and presets, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, sharing, AI assistant).
+LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack real-time vocal effects and presets, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.3.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.5.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.5.0
+
+- **Import the audio of a video.** The studio's **+♪** button (next to Zoom, and beside **+ Track**), Create → Import, Home → Import audio and drag-and-drop all accept **MP4, MOV, M4V, 3GP and WebM** as well as audio files; the Android picker shows both *Audio* and *Videos*. The sound lands on a **new track at the playhead** as a normal audio clip (waveform, trim, split, +Fx, AutoPitch, mixer, export). An *Importing…* card shows progress, then the file name, length and size; a video with no audio track gets a clear message. Large phone videos (100 MB+) are fine on low-memory phones: LumaLab reads only the MP4's index and audio samples (AAC/MP3) instead of loading the whole video, falling back to whole-file decoding or a hidden `<video>` element for other formats. **No video is shown or edited** — LumaLab is an audio studio.
+- **Own look:** solid pure-black UI (#000 / #090909 / #111 cards / #252525 borders), white and grey text, your accent colour; no glass, blur or gradients.
+- **Fixed centre playhead:** while playing or recording, the white playhead stays in the middle and the timeline scrolls underneath (scroll yourself to look around; ⏮ or Play re-centres).
+- **Signed-in stays signed in:** a saved Google/e-mail session is restored on launch and the app opens straight into the Studio; the Google redirect is read before the app touches the URL, so it no longer asks you to sign in again.
+- **Accounts & social (optional, needs the 1.5 database update):** unique **@usernames** (3–20 characters, a–z 0–9 _ ., case-insensitive, live availability check), display name, bio, profile picture, join date, profile pages at `#/u/username`, follow/unfollow, followers/following lists, **profile visibility** (everyone / followers / only me) and **who can invite me** (everyone / people I follow / nobody), block and report. E-mail addresses are never shown to other people.
+- **People search** by username or name with Follow / Invite buttons, recent searches, paging.
+- **Collaboration:** a project's ⋮ → **Invite collaborators** sheet — "To:" field with @username search and chips, a role per person (**Editor**, **Contributor**, **Viewer**; the creator is the Owner), an optional message (250 characters), *People you follow* quick-pick, an **invite link** you can enable, disable or regenerate (it says which role it grants), members with role changes and Remove, pending invitations with Resend and Cancel, Leave project, and "Show on my profile". Invitees get a notification and **Accept or Decline — access is granted only on accept, by the database**.
+- **Notifications** (invitations, accepted/declined, new followers, changes to shared projects, role changes) with unread badge, mark read / all read, delete; live through Supabase Realtime, otherwise checked on a timer (the inbox says which).
+- **Project chat** for members only, with avatars, times and an unread count; **who's here** avatars (Realtime presence) in the studio.
+- **Library tabs:** My Projects · Shared · Invitations · Recent · Archived, with search and sorting; Archive/Unarchive.
+- **Safe cloud saving:** saving to the cloud checks whether someone else saved since you opened the project and asks what to do (get theirs, overwrite, keep both) instead of overwriting. Viewers are read-only (badge in the studio); Contributors can add tracks and edit only their own tracks (also enforced by the database).
 
 ## What's new in 1.3.0
 
@@ -35,9 +49,9 @@ Version **1.3.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · ta
 | **Mixer** | Volume, pan, mute, solo, stereo peak meters with clip indicators (tap to reset), master volume + master FX, plugin latency compensation for AutoTune/pitch tracks |
 | **Mastering** (offline, free) | Presets Universal, Warm, Balanced, Vocal, Hip-Hop, Pop, R&B, Electronic, Acoustic; intensity; EQ → glue compressor → M/S width → ITU-R BS.1770 LUFS normalisation (EBU R128 gating) → look-ahead true-peak limiter; before/after LUFS + true-peak readout; synced A/B preview; export mastered WAV/MP3 |
 | **Beat making** | Drum machine: 8-voice synthesized kit, 16-step grid, 1/2/4 bars, accents, swing. Synth & bass piano roll: Glass Lead, Soft Pad, Pluck, Electric Keys, Sub Bass, 808 Bass, Acid Bass; scale highlighting; note lengths 1/16–1 bar |
-| **Projects** | IndexedDB storage: new, save, autosave, open, rename, duplicate, delete, folders, audio import (WAV/MP3/M4A/OGG/FLAC — whatever the platform decodes), crash recovery snapshots, export/import `.lumalab` project files (backup / move between devices) |
+| **Projects** | IndexedDB storage: new, save, autosave, open, rename, duplicate, archive, delete, folders, library tabs + search/sort, audio import (WAV/MP3/M4A/OGG/FLAC — whatever the platform decodes) and **the audio of MP4/MOV/M4V/3GP/WebM videos**, crash recovery snapshots, export/import `.lumalab` project files (backup / move between devices) |
 | **Export** | WAV 16-bit (TPDF dither) / 24-bit / 32-bit float, MP3 128–320 kbps (lamejs vendored locally), 44.1 or 48 kHz, full mix with or without mastering, stems (every track), single track from the track menu; Android share sheet / Web Share / download |
-| **UI** | Pure-black liquid-glass design, customizable accent color and background, Home · Studio · Projects · Effects · Mastering · Settings, mobile + desktop layouts, light mode for low-end phones (no blur/animations, 30 fps meters), animations paused while recording |
+| **UI** | Solid pure-black design (no glass/blur), customizable accent color, Home · Studio · Projects · Effects · Mastering · Settings, mobile + desktop layouts, light mode for low-end phones (no blur/animations, 30 fps meters), animations paused while recording |
 | **Android** | Capacitor 8 shell + native Kotlin plugin `LumaAudio`: lists inputs via `AudioManager.getDevices()` (USB flagged, sample rates/channels), connect/disconnect events, RECORD_AUDIO permission with explanation and settings shortcut, native audio info (sample rate, buffer, low-latency/pro-audio flags), hardware back button, save on background |
 
 ## Browser vs Android limitations
@@ -53,26 +67,30 @@ Version **1.3.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · ta
 | Storage | App-private storage (removed on uninstall) | Browser storage; LumaLab requests persistent storage, but clearing site data deletes projects — export `.lumalab` backups |
 | Sample rate | Device default, or 44.1/48 kHz from Settings | Same; Firefox requires the device rate when recording |
 
-**Not in 1.3.0** (honest list): track automation lanes, MIDI *file* import/export, loop recording/comping, sample browser, AAC export, a native (Oboe/AAudio) low-latency path and multi-channel audio-interface routing (the WebView/browser records the interface's stereo/mono input only), real-time co-editing (collaboration is invite + sync, not live), and background recording when the app is suspended. Previously: cloud sync/collaboration. These are documented in [CHANGELOG.md](CHANGELOG.md) under *Planned*.
+**Not in 1.5.0** (honest list): **no video editor** — no video preview, video tracks or video export (video files are imported for their sound only); **no live co-editing** — collaborators work on their own copy and save to the cloud; LumaLab warns when the cloud copy changed and lets you choose, but does not merge edits automatically; "who's here" shows presence only. Also not included: push notifications when the app is closed (the inbox updates while LumaLab is open), track automation lanes, MIDI *file* import/export, loop recording/comping, sample browser, AAC export, a native (Oboe/AAudio) low-latency path and multi-channel audio-interface routing (the WebView/browser records the interface's stereo/mono input only), and background recording when the app is suspended. Contributor limits are enforced by the database for project settings, other people's tracks and their clips; everything else a Contributor can do equals an Editor. These are documented in [CHANGELOG.md](CHANGELOG.md) under *Planned*.
 
 ## Project layout
 
 ```
 src/                     web app (served as-is: native ES modules, no bundler)
   index.html, css/, icons/, manifest.webmanifest, sw.js
-  js/dsp/                pure DSP (unit-tested in Node): YIN, PSOLA, AutoTune core, delay-line shifter,
+  js/dsp/                pure DSP (unit-tested in Node): YIN, PSOLA, AutoTune core, delay-line shifter, MP4 audio extractor,
                          gate + limiter, LUFS/true-peak, WAV, MP3 wrapper, IR/curve generators, music timing
-  js/model/              project model + edit ops + undo history, effect & mastering catalogues
+  js/model/              project model + edit ops + undo history, effect & mastering catalogues, media-import rules,
+                         social rules (usernames, roles, invite/visibility checks — mirrored in the SQL)
   js/audio/              Web Audio engine, effects, mixer graph, instruments, recorder, AudioWorklets,
                          offline render/mastering, workers, Capacitor bridge
   js/ui/                 Studio (timeline, transport, mixer, recording), FX editor, drum machine,
-                         piano roll, export sheet, Home/Projects/Effects/Mastering/Settings
+                         piano roll, export sheet, Home/Library/Effects/Mastering/Settings, account.js + social.js
+                         (People, profiles, inbox, invite sheet, chat — lazy-loaded)
+  js/cloud.js, js/social.js  Supabase data layer (lazy-loaded)
   vendor/lame.min.js     lamejs 1.2.1 (LGPL-3.0) for MP3 encoding
 android/                 Capacitor Android project (Android Studio compatible)
   app/src/main/java/com/lumalab/studio/  MainActivity.kt, LumaAudioPlugin.kt, AudioTypes.kt
-tests/                   node --test unit tests (DSP, model, v1.3 effects/FLAC) and tests/e2e/*.py (headless Chromium:
-                         smoke, v130 features, cloud UI with a fake Supabase client, responsive screenshots)
-supabase/                schema.sql (RLS) + functions/ai-assistant (Edge Function)
+tests/                   node --test unit tests (DSP, model, v1.3 effects/FLAC, v1.5 MP4 extraction/usernames/roles), tests/e2e/*.py
+                         (headless Chromium: smoke, v130, v150 video import + playhead + library, cloud/social UI with a fake
+                         Supabase client, responsive screenshots) and tests/sql (the SQL + RLS on a throwaway Postgres)
+supabase/                schema.sql (complete, RLS), migrations/ (1.5 social migration), functions/ai-assistant (Edge Function)
 scripts/build-web.mjs    copies src → dist, verifies every import, stamps version/service worker
 .github/workflows/       android.yml, web.yml, release.yml
 ```
@@ -99,9 +117,10 @@ npm run serve       # build and open http://localhost:8080
 
 LumaLab runs fully in **Local mode** without any configuration. To turn on accounts, cloud projects, sharing and the AI assistant:
 
-1. Create a Supabase project, open the SQL editor and run [`supabase/schema.sql`](supabase/schema.sql) (tables, RLS, storage buckets `audio` + `avatars`, invite function).
-2. Authentication → URL configuration: add your Pages URL (e.g. `https://jomarjohn00-collab.github.io/LumaLab/`) and `com.lumalab.studio://auth-callback` as redirect URLs. Enable the Google provider if you want Google sign-in.
-3. GitHub → Settings → Secrets and variables → Actions → **Variables** (public values only):
+1. Create a Supabase project, open the SQL editor and run [`supabase/schema.sql`](supabase/schema.sql) (tables, RLS, storage buckets `audio` + `avatars`, invitations, 1.5 social tables and functions). **Upgrading from 1.3?** Run just [`supabase/migrations/20261223120000_v150_social.sql`](supabase/migrations/20261223120000_v150_social.sql) — it is additive and safe to re-run; it keeps every account, project and accepted share (accepted shares become collaborators). Until it is run, 1.5 keeps working with the 1.3 features and the new screens say that the database update is needed.
+2. Authentication → URL configuration: set the **Site URL** to your Pages URL and add redirect URLs: the Pages URL (e.g. `https://jomarjohn00-collab.github.io/LumaLab/`, also with `**` at the end so `#/join/…` invite links work) and `com.lumalab.studio://auth-callback`. Authentication → Providers: enable **Google** (Client ID + secret from Google Cloud, with `https://<project>.supabase.co/auth/v1/callback` as the authorised redirect URI) if you want Google sign-in.
+3. Database → Publications (or Realtime): make sure `supabase_realtime` includes **notifications** and **project_messages** (the migration adds them when the publication exists). Without it, the inbox and chat poll every 15–60 s and say so.
+4. GitHub → Settings → Secrets and variables → Actions → **Variables** (public values only):
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -110,14 +129,16 @@ LumaLab runs fully in **Local mode** without any configuration. To turn on accou
 | `AI_FUNCTION` | no | Edge Function name, default `ai-assistant` |
 | `PUBLIC_URL` | no | web URL used for email links from the Android app |
 
-4. Optional AI assistant: `supabase functions deploy ai-assistant` and set **function secrets** `AI_PROVIDER_URL` (any OpenAI-compatible chat-completions endpoint), `AI_API_KEY`, `AI_MODEL`. The app shows the real status (not configured / sign in / function missing / connected).
+5. Optional AI assistant: `supabase functions deploy ai-assistant` and set **function secrets** `AI_PROVIDER_URL` (any OpenAI-compatible chat-completions endpoint), `AI_API_KEY`, `AI_MODEL`. The app shows the real status (not configured / sign in / function missing / connected).
+
+Reports (Block & Report) are written to the `reports` table, which no app user can read — review them in the Supabase dashboard (Table editor) with your own admin access.
 
 For a local build: `SUPABASE_URL=… SUPABASE_ANON_KEY=… npm run build` (writes `dist/config.js`). Never commit keys; the service_role key is never needed.
 
 ## Privacy
 
-Recordings never leave your device unless you export/share them or upload a project to your own cloud account. No analytics. Only the AI assistant sends text (your question and a summary of track names/effects — never audio) to the AI service its owner configured. The microphone permission is requested only when you first record.
+Recordings and imported videos never leave your device unless you export/share them or upload a project to your own cloud account (only the extracted audio is ever stored, never the video). No analytics. Only the AI assistant sends text (your question and a summary of track names/effects — never audio) to the AI service its owner configured. The microphone permission is requested only when you first record.
 
 ## Credits
 
-Original LumaLab design, code and icon. MP3 encoding: [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0, `src/vendor/lamejs-LICENSE.txt`). Android shell: [Capacitor](https://capacitorjs.com) (MIT). Inspired by mobile DAWs such as BandLab and GarageBand; not affiliated with them.
+Original LumaLab design, code and icon. MP3 encoding: [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0, `src/vendor/lamejs-LICENSE.txt`). Android shell: [Capacitor](https://capacitorjs.com) (MIT). LumaLab is an independent project with its own design; it is not affiliated with any other music app.

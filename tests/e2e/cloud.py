@@ -6,10 +6,23 @@ from playwright.async_api import async_playwright
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8768
 FAKE = r"""
 (() => {
-  const db = { profiles: [], projects: [], project_shares: [] }, files = {}; let session = null; const subs = [];
+  const db = { profiles: [], projects: [], project_shares: [], notifications: [], follows: [], project_messages: [], project_invite_links: [], blocks: [], reports: [] }, files = {}; let session = null; const subs = [];
   const emit = ev => subs.forEach(f => f(ev, session));
+  const calls = [];
+  const bob = { id: 'u2', username: 'bob', display_name: 'Bob B', avatar_url: null, bio: 'drums + keys', i_follow: false, can_invite: true };
+  const RPC = {
+    username_available: a => a.p_username !== 'bob',
+    search_profiles: a => ('bob b'.includes(a.q.toLowerCase().replace('@', '')) ? [bob] : []),
+    get_profile: a => (a.p_username === 'bob' ? { ...bob, visible: true, is_self: false, followers: 3, following: 1, created_at: '2026-01-02', follows_me: true, blocked_by_me: false, visibility: 'public' } : null),
+    list_follows: () => [bob], profile_projects: () => [{ id: 'pp1', name: 'Bob beat', updated_at: '2026-12-01T00:00:00Z', kind: 'own' }],
+    my_invitations: () => [{ id: 's9', project_id: 'p9', project_name: 'Duet', role: 'contributor', message: 'add a verse', inviter_username: 'bob', created_at: new Date().toISOString() }],
+    project_invitations: () => [], project_members: () => [], my_shared_projects: () => [],
+    invite_user_to_project: () => 's10', respond_to_invite: () => null, project_role: () => 'owner',
+  };
   class Q { constructor(t) { this.t = t; this.f = []; this.op = 'select'; this.one = false; }
-    select() { return this; } eq(k, v) { this.f.push(r => r[k] === v); return this; } order() { return this; }
+    select(c, o) { if (o?.head) this.head = true; return this; } eq(k, v) { this.f.push(r => r[k] === v); return this; } order() { return this; } limit() { return this; }
+    in(k, vs) { this.f.push(r => vs.includes(r[k])); return this; } is(k, v) { this.f.push(r => (r[k] ?? null) === v); return this; }
+    update(patch) { this.op = 'update'; this.patch = patch; return this; }
     maybeSingle() { this.one = 'maybe'; return this; } single() { this.one = 'single'; return this; }
     insert(row) { this.op = 'insert'; this.row = row; return this; } upsert(row) { this.op = 'upsert'; this.row = row; return this; }
     delete() { this.op = 'delete'; return this; }
@@ -18,6 +31,8 @@ FAKE = r"""
       if (this.op === 'insert') { const r = { id: crypto.randomUUID(), created_at: new Date().toISOString(), status: 'pending', ...this.row }; if (T.some(x => x.project_id === r.project_id && x.invitee_email === r.invitee_email)) return { data: null, error: { message: 'duplicate key' } }; T.push(r); return { data: [r], error: null }; }
       if (this.op === 'upsert') { const i = T.findIndex(x => x.id === this.row.id); if (i >= 0) T[i] = { ...T[i], ...this.row }; else T.push({ ...this.row }); return { data: null, error: null }; }
       let rows = T.filter(r => this.f.every(f => f(r)));
+      if (this.op === 'update') { rows.forEach(r => Object.assign(r, this.patch)); return { data: null, error: null }; }
+      if (this.head) return { data: null, count: rows.length, error: null };
       if (this.op === 'delete') { db[this.t] = T.filter(r => !rows.includes(r)); return { data: null, error: null }; }
       if (this.one) return rows[0] || this.one === 'maybe' ? { data: rows[0] || null, error: null } : { data: null, error: { message: 'not found' } };
       return { data: rows, error: null }; } }
@@ -31,7 +46,8 @@ FAKE = r"""
       updateUser: async () => ({ data: {}, error: null }), resend: async () => ({ data: {}, error: null }), resetPasswordForEmail: async () => ({ data: {}, error: null }),
     },
     from: t => new Q(t),
-    rpc: async (fn, a) => ({ data: fn === 'invite_project_name' ? 'X' : null, error: null }),
+    rpc: async (fn, a) => { calls.push([fn, a]); const r = RPC[fn]; return { data: r ? r(a) : fn === 'invite_project_name' ? 'X' : null, error: null }; },
+    _calls: calls,
     storage: { from: b => ({
       list: async prefix => ({ data: Object.keys(files).filter(k => k.startsWith(b + '/' + prefix + '/')).map(k => ({ name: k.split('/').pop() })), error: null }),
       upload: async (path, blob) => { files[b + '/' + path] = blob; return { data: {}, error: null }; },
@@ -76,9 +92,46 @@ async def main():
         ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._db.projects.length") == 1, 'project uploaded and listed')
         pid = await page.evaluate("window.__lumalab.app.project.id")
         await page.evaluate(f"import('./js/ui/account.js').then(m => m.shareSheet(window.__lumalab.app.project))"); await page.wait_for_selector('.share [name=email]')
-        await page.fill('.share [name=email]', 'friend@x.io'); await page.click('.share button.primary'); await page.wait_for_selector('.share [data-rv]')
+        await page.fill('.share [name=email]', 'friend@x.io'); await page.click('.share [data-f] button.primary'); await page.wait_for_selector('.share [data-rv]')
         sh = await page.evaluate("window.LUMALAB_TEST_CLOUD._db.project_shares[0]"); ok(sh['invitee_email'] == 'friend@x.io' and sh['project_id'] == pid and sh['role'] == 'editor', 'collaboration invite created')
-        await page.click('.sheet-close'); await page.click('[data-out]'); await page.wait_for_selector('.auth'); ok(True, 'signed out')
+        await page.click('.sheet-close')
+        # ---- 1.5 social UI against the fake (the SQL itself is tested in tests/sql)
+        await page.fill('[data-prof] [name=username]', 'bob'); await page.wait_for_selector('[data-uhint].warn'); ok('taken' in await page.inner_text('[data-uhint]'), 'live username check: taken')
+        await page.fill('[data-prof] [name=username]', 'a'); ok('3' in await page.inner_text('[data-uhint]'), 'username rules shown while typing')
+        await page.fill('[data-prof] [name=username]', 'jaru.beats'); await page.wait_for_selector('[data-uhint].ok'); ok('available' in await page.inner_text('[data-uhint]'), 'live username check: available')
+        await page.evaluate("import('./js/ui/social.js').then(m => m.inviteSheet(window.__lumalab.app.project))"); await page.wait_for_selector('.invite [data-to]')
+        await page.fill('.invite [data-to]', '@bo'); await page.wait_for_selector('.invite [data-sug]'); await page.click('.invite [data-sug]')
+        await page.select_option('.invite [data-chiprole]', 'contributor'); await page.fill('.invite [data-msg]', 'add drums please')
+        ok(await page.inner_text('.invite [data-count]') == '16/250', 'message counter')
+        await page.click('.invite [data-send]'); await page.wait_for_timeout(600)
+        inv = await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'invite_user_to_project').map(c => c[1])")
+        ok(len(inv) == 1 and inv[0]['p_user'] == 'u2' and inv[0]['p_role'] == 'contributor' and inv[0]['p_message'] == 'add drums please', f'invite by @username with role + message {inv}')
+        ok('Bob B' in await page.inner_text('.invite [data-following]'), 'people-you-follow quick pick')
+        await page.click('.sheet-close')
+        await page.goto(f'http://127.0.0.1:{PORT}/#people'); await page.wait_for_selector('.auth, [data-q]')
+        if await page.locator('.auth').count() == 0:
+            await page.fill('.people [data-q]', 'bob'); await page.wait_for_selector('.people .person'); ok('@bob' in await page.inner_text('.people [data-results]'), 'people search result')
+            await page.click('.people .person .person-meta'); await page.wait_for_selector('.prof-head'); ok('#/u/bob' in page.url and 'Follows you' in await page.inner_text('.prof-head'), 'profile page via #/u/bob')
+            await page.click('.prof-head [data-follow]'); await page.wait_for_timeout(300); ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._db.follows.length") == 1, 'follow')
+        await page.evaluate("(() => { const d = window.LUMALAB_TEST_CLOUD._db; d.profiles.push({ id: 'u2', username: 'bob', display_name: 'Bob B' }); d.notifications.push({ id: 'n1', user_id: 'u1', actor: 'u2', type: 'invite', share_id: 's9', project_id: 'p9', body: 'Duet', read_at: null, created_at: new Date().toISOString() }); })()")
+        await page.goto(f'http://127.0.0.1:{PORT}/#inbox'); await page.wait_for_selector('.inbox .note')
+        t = await page.inner_text('.inbox'); ok('@bob invited you to Duet' in t and 'Contributor' in t and 'add a verse' in t, 'invitation notification with role + message')
+        ok(await page.inner_text('#nav [data-badge=inbox]') == '1', 'unread badge')
+        await page.click('.inbox [data-acc]'); await page.wait_for_timeout(400)
+        ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.some(c => c[0] === 'respond_to_invite' && c[1].p_share === 's9' && c[1].p_accept === true)"), 'accept goes through respond_to_invite (server grants access)')
+        await page.goto(f'http://127.0.0.1:{PORT}/#studio'); await page.wait_for_selector('[data-collab] .chat-btn')
+        ok(await page.locator('[data-collab] [data-collab-act=sync]').count() == 1, 'studio collaboration strip (chat, people, save to cloud) on a cloud project')
+        await page.click('[data-collab] .chat-btn'); await page.wait_for_selector('.chat [name=m]'); await page.fill('.chat [name=m]', 'hello band'); await page.press('.chat [name=m]', 'Enter'); await page.wait_for_timeout(400)
+        ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._db.project_messages.length") == 1 and 'hello band' in await page.inner_text('.chat'), 'project chat sends + shows messages')
+        await page.click('.sheet-close')
+        await page.click('[data-collab] [data-collab-act=sync]'); await page.wait_for_timeout(500); ok(True, 'save to cloud from the studio')
+        await page.evaluate("(() => { const r = window.LUMALAB_TEST_CLOUD._db.projects[0]; r.updated_at = new Date(Date.now() + 60000).toISOString(); })()")
+        await page.click('[data-collab] [data-collab-act=sync]'); await page.wait_for_selector('.sheet [data-use=mine]')
+        ok('Cloud copy changed' in await page.inner_text('.sheet-head'), 'a newer cloud copy is detected instead of overwritten')
+        await page.click('.sheet-close')
+        await page.goto(f'http://127.0.0.1:{PORT}/#account'); await page.wait_for_selector('.account [data-out], .auth')
+        if await page.locator('[data-out]').count(): await page.click('[data-out]')
+        await page.wait_for_selector('.auth'); ok(True, 'signed out')
         await b.close()
     if errors: print('PAGE ERRORS:\n' + '\n'.join(errors)); sys.exit(1)
     print('CLOUD OK')

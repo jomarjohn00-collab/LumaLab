@@ -9,22 +9,31 @@ import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, 
 import { isNative, onNativeInputsChanged } from './audio/native.js';
 import { openCreateSheet } from './ui/views.js';
 import { t } from './i18n.js';
+import { parseRoute, storedSessionUsable } from './model/social-rules.js';
 
 // phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
 const NAV = [
   ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
-  ['effects', 'Effects', 'fx'], ['mastering', 'Mastering', 'master'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
+  ['effects', 'Effects', 'fx'], ['mastering', 'Mastering', 'master'], ['people', 'Search', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
 ];
-const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings, account: el => import('./ui/account.js').then(m => m.mountAccount(el)) }; // account/cloud code loads only when used
+const social = () => import('./ui/social.js'); // social/cloud screens load only when opened
+const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings, account: el => import('./ui/account.js').then(m => m.mountAccount(el)), // account/cloud code loads only when used
+  people: el => social().then(m => m.mountPeople(el)), inbox: el => social().then(m => m.mountInbox(el)),
+  profile: el => social().then(m => m.mountProfile(el, app.route?.username || '')), join: el => social().then(m => m.mountJoin(el, app.route?.token || '')),
+};
+const hashFor = (view, r) => (view === 'profile' ? `#/u/${r?.username || ''}` : view === 'join' ? `#/join/${r?.token || ''}` : `#${view}`);
 
 function buildNav() {
   $('#nav').innerHTML = `<div class="nav-brand"><span class="logo-mark"></span><b>LumaLab <i>Studio</i></b></div>` +
-    NAV.map(([id, label, ic]) => `<button data-nav="${id}" class="nav-${id}" aria-label="${label}">${id === 'create' ? `<i class="plus-btn">${icon(ic)}</i>` : icon(ic)}<span>${t(label)}</span></button>`).join('');
+    NAV.map(([id, label, ic]) => `<button data-nav="${id}" class="nav-${id}" aria-label="${label}">${id === 'create' ? `<i class="plus-btn">${icon(ic)}</i>` : icon(ic)}<span>${t(label)}</span>${id === 'inbox' ? '<i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('');
   $('#nav').onclick = e => { const b = e.target.closest('[data-nav]'); if (!b) return; if (b.dataset.nav === 'create') return openCreateSheet(); navigate(b.dataset.nav); };
 }
 
-export function navigate(view, { push = true } = {}) {
-  if (app.view === 'studio' && view !== 'studio') unmountStudio();
+export function navigate(view, { push = true, route = null } = {}) {
+  if (view && typeof view === 'object') { route = view.route || view; view = view.view; }
+  if (!mounts[view]) view = 'home';
+  app.route = route || { view };
+  if (app.view === 'studio' && view !== 'studio') { unmountStudio(); if (window.__lumalabSocial) social().then(m => m.unmountStudioCollab()); }
   if (app.view === 'mastering' && view !== 'mastering') stopMasteringPreview();
   app.view = view;
   $$('#nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
@@ -33,15 +42,39 @@ export function navigate(view, { push = true } = {}) {
   el.onclick = el.oninput = el.onchange = null;
   mounts[view](el);
   document.body.dataset.view = view;
-  if (push) history.pushState({ view }, '', `#${view}`);
+  if (push) history.pushState({ view, route: app.route }, '', hashFor(view, app.route));
+  if (view === 'studio' && app.project?.cloud?.owner && cloudOn) social().then(m => { window.__lumalabSocial = true; m.mountStudioCollab(el); });
+  app.emit('navigated', view);
+}
+const cloudOn = !!(window.LUMALAB_CONFIG?.SUPABASE_URL || window.LUMALAB_TEST_CLOUD);
+
+/** Supabase keeps the session in localStorage (sb-<project>-auth-token); a usable one means "signed in" without a network trip */
+function hasStoredSession() {
+  try {
+    const ref = /^https:\/\/([^.]+)\./.exec(window.LUMALAB_CONFIG?.SUPABASE_URL || '')?.[1];
+    const key = ref ? `sb-${ref}-auth-token` : Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+    return !!key && storedSessionUsable(localStorage.getItem(key));
+  } catch { return false; }
 }
 
 async function boot() {
   applyTheme();
   buildNav();
   $('#version').textContent = VERSION; window.__lumalabVersion = VERSION;
-  if (window.LUMALAB_CONFIG?.SUPABASE_URL || window.LUMALAB_TEST_CLOUD) import('./ui/account.js').then(m => m.initAuthListener());
+  // Sign-in returning in the URL (Google/e-mail link, implicit flow: #access_token=…; PKCE: ?code=…) must be read by
+  // supabase-js BEFORE the app rewrites the hash, otherwise the session is lost and the user is asked to sign in again.
+  const authInUrl = /access_token=|refresh_token=|error_description=/.test(location.hash) || /[?&]code=/.test(location.search);
+  let restored = false;
+  if (cloudOn) {
+    if (authInUrl) { try { const { auth } = await import('./cloud.js'); restored = !!(await auth.session()); } catch (e) { console.warn('sign-in from URL failed', e); } }
+    else restored = hasStoredSession();
+    import('./ui/account.js').then(m => m.initAuthListener());
+    if (restored) social().then(m => m.startBadge()).catch(() => { });
+  }
   app.addEventListener('navigate', e => navigate(e.detail));
+  app.addEventListener('readonly', () => toast('You are a Viewer on this project — duplicate it from the Library to edit a copy'));
+  app.addEventListener('signedin', () => social().then(m => m.startBadge()));
+  app.addEventListener('signedout', () => social().then(m => m.stopBadge()));
   app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('saved', e => { if (!e.detail?.quiet) toast('Saved'); if (app.view === 'studio') refreshStudio(); });
@@ -59,10 +92,13 @@ async function boot() {
     if (p) await openProject(p);
   } catch (e) { console.warn('could not open last project', e); }
 
-  const start = (location.hash || '#home').slice(1);
-  navigate(mounts[start] ? start : 'home', { push: false });
-  history.replaceState({ view: app.view }, '', `#${app.view}`);
-  window.addEventListener('popstate', e => { if (closeTopSheet()) { history.pushState({ view: app.view }, '', `#${app.view}`); return; } navigate(e.state?.view || 'home', { push: false }); });
+  // a valid saved session (or one that just arrived from Google) opens straight into the studio — no sign-in prompt
+  const route = authInUrl ? { view: restored ? 'studio' : 'account' } : parseRoute(location.hash || (restored ? '#studio' : '#home'));
+  const pendingJoin = restored && sessionStorage.getItem('lumalab.pendingJoin');
+  navigate(pendingJoin ? { view: 'join', route: { view: 'join', token: pendingJoin } } : { view: route.view, route }, { push: false });
+  history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route));
+  if (authInUrl && restored) toast('Signed in');
+  window.addEventListener('popstate', e => { if (closeTopSheet()) { history.pushState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); return; } const r = e.state?.route || parseRoute(location.hash); navigate({ view: e.state?.view || r.view || 'home', route: r }, { push: false }); });
 
   document.addEventListener('keydown', e => { if (app.view === 'studio') studioKey(e); if (e.key === 'Escape') closeTopSheet(); });
   // unlock audio on first gesture (autoplay policies)
@@ -83,7 +119,7 @@ async function boot() {
     });
     // Google sign-in returns from the system browser through com.lumalab.studio://auth-callback?code=… (PKCE)
     C.Plugins?.App?.addListener?.('appUrlOpen', async ({ url }) => {
-      try { const u = new URL(url), code = u.searchParams.get('code'); const { auth, cloudConfigured } = await import('./cloud.js'); if (cloudConfigured && code) { await auth.exchangeCode(code); toast('Signed in'); navigate('account'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
+      try { const u = new URL(url), code = u.searchParams.get('code'), join = /#\/join\/([A-Za-z0-9_-]+)/.exec(url)?.[1]; if (join) { sessionStorage.setItem('lumalab.pendingJoin', join); if (!code) return navigate({ view: 'join', route: { view: 'join', token: join } }); } const { auth, cloudConfigured } = await import('./cloud.js'); if (cloudConfigured && code) { await auth.exchangeCode(code); toast('Signed in'); app.emit('signedin'); navigate(sessionStorage.getItem('lumalab.pendingJoin') ? { view: 'join', route: { view: 'join', token: sessionStorage.getItem('lumalab.pendingJoin') } } : 'studio'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
     });
     C.Plugins?.App?.addListener?.('appStateChange', s => { if (!s.isActive) { if (app.project && app.dirty) saveProject({ quiet: true }); } });
     onNativeInputsChanged(d => { const usb = (d.devices || []).filter(x => x.isUsb); toast(d.event === 'added' ? `Audio input connected${usb.length ? ': ' + usb.map(x => x.name).join(', ') : ''}` : 'Audio input disconnected'); });

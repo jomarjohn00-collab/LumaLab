@@ -19,6 +19,7 @@ export const app = new (class extends EventTarget {
     super();
     this.project = null; this.history = new History(120); this.dirty = false;
     this.selectedTrack = null; this.selectedClip = null; this.view = 'home';
+    this.readOnly = false; this.canEditTrack = () => true; this.canEditProject = true; this.route = { view: 'home' };
     this.settings = { ...DEFAULT_SETTINGS, ...safeParse(localStorage.getItem(SETTINGS_KEY)) };
     // 1.3.0: the brand accent moved from purple to the logo's red; keep any colour the user picked themselves
     if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
@@ -35,6 +36,7 @@ export const track = id => app.project?.tracks.find(t => t.id === id);
 /** mutate the project with undo support */
 export function commit(label, fn, { render = true } = {}) {
   if (!app.project) return;
+  if (app.readOnly) { app.emit('readonly', label); return; } // Viewer on a shared project (1.5)
   app.history.push(app.project, label);
   const r = fn(app.project);
   changed({ render });
@@ -93,6 +95,8 @@ export async function openProject(p) {
   if (app.project && app.dirty) await saveProject({ quiet: true });
   await engine.init(engineOpts());
   app.project = p; app.history.reset(); app.dirty = false;
+  app.readOnly = false; app.canEditTrack = () => true; app.canEditProject = true; // set again by the collaboration strip for shared projects
+  try { const r = JSON.parse(localStorage.getItem('lumalab.recent') || '[]').filter(x => x.id !== p.id); r.unshift({ id: p.id, at: Date.now() }); localStorage.setItem('lumalab.recent', JSON.stringify(r.slice(0, 20))); } catch { }
   app.selectedTrack = p.tracks[0]?.id || null; app.selectedClip = null;
   engine.setProject(p);
   localStorage.setItem('lumalab.last', p.id);

@@ -15,12 +15,16 @@ import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
+import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
 const rowH = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
-let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true;
+let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, autoScrolling = false;
 const headW = () => (innerWidth < 640 ? 152 : 220);
 const pps = () => app.settings.zoom;
 
+const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx']);
+const TRACK_EDIT_ACTS = new Set(['mute', 'solo', 'fx', 'arm', 'trackmenu']);
+const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx']);
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
@@ -39,6 +43,7 @@ export function mountStudio(container) {
         <button data-mode="tracks" role="tab" aria-label="Tracks">${icon('studio')}</button>
         <button data-mode="mixer" role="tab" aria-label="Mixer">${icon('mixer')}</button>
       </div>
+      <div class="collab" data-collab hidden></div>
       <button class="icon-btn" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}</button>
       <button class="icon-btn" data-act="export" title="Export / share" aria-label="Export">${icon('share')}</button>
     </header>
@@ -51,6 +56,7 @@ export function mountStudio(container) {
       <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}</button>
       <button class="chip toggle" data-act="loop" title="Loop playback (set the region in Transport)">${icon('loop')}</button>
       <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
+      <button class="chip import-btn" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
       <span class="spacer"></span>
       <button class="icon-btn sm" data-act="zoomout" aria-label="Zoom out">${icon('zoomOut')}</button>
       <button class="icon-btn sm" data-act="zoomin" aria-label="Zoom in">${icon('zoomIn')}</button>
@@ -127,12 +133,12 @@ function renderMain() {
   if (mode === 'mixer') return renderMixer(main);
   const p = app.project, HW = headW();
   const dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
-  const W = Math.ceil(dur * pps());
+  const W = Math.ceil(dur * pps() + Math.max(0, ($('#st-main', root)?.clientWidth || innerWidth) - HW) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner" style="width:${HW + W}px;--hw:${HW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
     ${p.tracks.map(t => rowHtml(t, W)).join('')}
-    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
+    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
     <div class="tl-playhead" id="playhead"></div>
   </div></div>`;
   const tl = $('#tl', main);
@@ -200,10 +206,13 @@ function placePlayhead() {
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
   ph.style.transform = `translateX(${headW() + t * pps()}px)`;
   const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
-  if (engine.playing && followScroll) {
+  if ((engine.playing || recorder.state === 'recording') && followScroll) {
+    // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
+    // scrolls underneath it (before that, near the start, it moves from the left edge as usual)
     const tl = $('#tl', root); if (!tl) return;
     const x = t * pps(), view = tl.clientWidth - headW();
-    if (x - tl.scrollLeft > view * 0.85 || x < tl.scrollLeft) tl.scrollLeft = Math.max(0, x - view * 0.2);
+    const target = Math.max(0, x - view / 2);
+    if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; tl.scrollLeft = target; }
   }
 }
 
@@ -218,7 +227,10 @@ function bindTimeline(tl) {
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
-  tl.addEventListener('scroll', () => { followScroll = !engine.playing ? true : followScroll; }, { passive: true });
+  tl.addEventListener('scroll', () => { if (autoScrolling) { autoScrolling = false; return; } if (!engine.playing) followScroll = true; }, { passive: true });
+  // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
+  const userScroll = () => { if (engine.playing) followScroll = false; };
+  tl.addEventListener('wheel', userScroll, { passive: true }); tl.addEventListener('touchmove', userScroll, { passive: true });
   tl.addEventListener('dblclick', e => {
     const lane = e.target.closest('.tl-lane'), row = e.target.closest('.tl-row[data-track]');
     if (!lane || !row || e.target.closest('.clip')) return;
@@ -242,6 +254,7 @@ function onClipPointer(e) {
   if (!wasSelected) { app.selectedClip = c.id; selectTrack(c.trackId, false); $$('.clip.sel', root).forEach(n => n.classList.remove('sel')); clipNode.classList.add('sel'); updateClipbar(); }
   // touch: first tap selects, drag only once selected (so the timeline can still be scrolled); mouse drags right away
   if (!wasSelected && e.pointerType !== 'mouse') return;
+  if (app.readOnly || !app.canEditTrack(track(c.trackId))) return; // shared project: Viewer / another person's track
   const edge = e.target.classList.contains('edge') ? (e.target.classList.contains('l') ? 'left' : 'right') : null;
   const startX = e.clientX, orig = { start: c.start, duration: c.duration, offset: c.offset, trackId: c.trackId };
   let moved = false;
@@ -299,10 +312,14 @@ async function onClick(e) {
   if (b.dataset.mode) { mode = b.dataset.mode; renderHeader(); renderMain(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
   if (b.dataset.mtrk) return; // mixer handled separately
+  // shared projects (1.5): viewers are read-only; contributors may only change tracks they created
+  if (app.readOnly && EDIT_ACTS.has(act)) return toast('You are a Viewer on this project — duplicate it from the Library to edit a copy');
+  if (t && !app.canEditTrack(t) && TRACK_EDIT_ACTS.has(act)) return toast('As a Contributor you can only edit tracks you added');
+  if (!app.canEditProject && PROJECT_EDIT_ACTS.has(act)) return toast('Only the owner or an Editor can change project settings');
   switch (act) {
     case 'play': return togglePlay();
     case 'rec': return toggleRecord();
-    case 'start': engine.seek(0); placePlayhead(); $('#tl', root) && ($('#tl', root).scrollLeft = 0); return;
+    case 'start': followScroll = true; engine.seek(0); placePlayhead(); $('#tl', root) && ($('#tl', root).scrollLeft = 0); return;
     case 'undo': { const l = undo(); if (l) toast(`Undo: ${l}`); return; }
     case 'redo': { const l = redo(); if (l) toast(`Redo: ${l}`); return; }
     case 'metro': engine.setMetronome(!engine.metronome); renderHeader(); toast(engine.metronome ? 'Metronome on' : 'Metronome off', 1200); return;
@@ -327,6 +344,7 @@ async function onClick(e) {
     case 'zoomin': app.saveSettings({ zoom: Math.min(400, Math.round(pps() * 1.4)) }); renderMain(); return;
     case 'zoomout': app.saveSettings({ zoom: Math.max(8, Math.round(pps() / 1.4)) }); renderMain(); return;
     case 'addtrack': return openNewTrackSheet();
+    case 'import': return pickMedia();
     case 'mute': return commit(t.mute ? 'Unmute' : 'Mute', () => (t.mute = !t.mute));
     case 'solo': return commit(t.solo ? 'Unsolo' : 'Solo', () => (t.solo = !t.solo));
     case 'fx': selectTrack(t.id, false); return openFxPanel(t.id);
@@ -338,6 +356,8 @@ async function onClick(e) {
 
 function clipAction(a) {
   const p = app.project, c = p.clips.find(x => x.id === app.selectedClip); if (!c) return;
+  if (app.readOnly) return toast('You are a Viewer on this project');
+  if (!app.canEditTrack(track(c.trackId))) return toast('As a Contributor you can only edit clips on tracks you added');
   if (a === 'split') {
     const at = engine.position;
     if (at <= c.start || at >= c.start + c.duration) return toast('Move the playhead inside the clip to split it');
@@ -533,7 +553,7 @@ export function openNewTrackSheet() {
     <button class="nt" data-type="drums"><span class="nt-ic">${icon('drums')}</span><b>Drum Machine</b><small>Step-sequence beats with the LumaLab kit</small></button>
     <button class="nt" data-type="synth"><span class="nt-ic">${icon('keys')}</span><b>Synth</b><small>Leads, pads, plucks & keys in a piano roll</small></button>
     <button class="nt" data-type="bass"><span class="nt-ic">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
-    <label class="nt"><span class="nt-ic">${icon('upload')}</span><b>Import audio</b><small>WAV, MP3, M4A, FLAC, OGG/Opus (as your browser supports)</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden multiple></label>
+    <label class="nt"><span class="nt-ic">${icon('importAudio')}</span><b>Import audio or video</b><small>WAV, MP3, M4A, FLAC, OGG — or the sound of an MP4, MOV, M4V or WebM video</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple></label>
   </div>`, { title: 'New track' });
   s.body.onclick = e => {
     const b = e.target.closest('[data-type]'); if (!b) return;
@@ -545,23 +565,64 @@ export function openNewTrackSheet() {
   $('input[type=file]', s.body).onchange = async e => { s.close(); for (const f of e.target.files) await importAudioFile(f); };
 }
 
-export async function importAudioFile(file, { newTrack = false } = {}) {
+/* ---------- media import (audio files and the audio of MP4/MOV/M4V/WebM videos) ---------- */
+let importQueue = Promise.resolve();
+/** import one file; queued so several files never decode at the same time on a low-memory phone */
+export function importAudioFile(file, opts = {}) { return (importQueue = importQueue.then(() => importOne(file, opts), () => importOne(file, opts))); }
+export async function importMediaFiles(files, opts = {}) { for (const f of files) await importAudioFile(f, opts); }
+
+function importCard(file) {
+  document.querySelector('.import-card')?.remove();
+  const el = h(`<div class="import-card" role="status" aria-live="polite"><div class="ic-row"><span class="ic-ic">${icon('importAudio')}</span><div class="ic-txt"><b>${esc(file.name)}</b><small data-stage>Importing…</small></div><button class="btn ghost sm" data-cancel>Cancel</button></div><div class="ic-bar"><i></i></div></div>`);
+  document.body.appendChild(el);
+  return {
+    el,
+    progress(f, stage) { $('i', el).style.width = Math.round(Math.max(0.03, f) * 100) + '%'; $('[data-stage]', el).textContent = `${stage}… ${Math.round(f * 100)}%`; },
+    finish(text, ok = true) { el.classList.add(ok ? 'done' : 'failed'); $('[data-stage]', el).textContent = text; $('[data-cancel]', el).textContent = 'OK'; $('i', el).style.width = ok ? '100%' : '0'; const t = setTimeout(() => el.remove(), ok ? 5000 : 9000); $('[data-cancel]', el).onclick = () => { clearTimeout(t); el.remove(); }; },
+  };
+}
+
+async function importOne(file, { newTrack = false } = {}) {
+  const v = validateMedia(file);
+  if (!v.ok) { toast(v.error, 4000); return null; }
+  const card = importCard(file), ac = new AbortController();
+  $('[data-cancel]', card.el).onclick = () => ac.abort();
   try {
     await engine.init(); await engine.resume();
-    toast(`Importing ${file.name}…`);
-    const buf = await engine.ctx.decodeAudioData(await file.arrayBuffer());
-    const id = uid('aud');
+    const { decodeMediaFile } = await import('../audio/media-import.js');
+    const r = await decodeMediaFile(file, engine.ctx, { signal: ac.signal, onProgress: (f, stage) => card.progress(f, stage) });
+    if (ac.signal.aborted) throw Object.assign(new Error('Import cancelled'), { code: 'aborted' });
+    card.progress(0.95, 'Saving');
+    const buf = r.buffer, id = uid('aud'), name = baseName(file.name);
     const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, i) => buf.getChannelData(i).slice());
     await store.putAudio(audioRecord(id, file.name, buf.sampleRate, chans));
     engine.cacheBuffer(id, buf);
-    let t = !newTrack && track(app.selectedTrack);
-    commit('Import audio', p => {
-      if (!t || t.type !== 'audio') { t = createTrack(p, 'audio', file.name.replace(/\.[^.]+$/, '').slice(0, 28)); }
-      addAudioClip(p, t.id, id, engine.position, buf.duration, file.name.replace(/\.[^.]+$/, '').slice(0, 28));
+    // a video always gets its own new track; audio goes to the selected voice track unless asked otherwise
+    let t = !newTrack && v.kind !== 'video' && track(app.selectedTrack);
+    const at = engine.position;
+    commit(v.kind === 'video' ? 'Import video audio' : 'Import audio', p => {
+      if (!t || t.type !== 'audio') t = createTrack(p, 'audio', name.slice(0, 28));
+      const c = addAudioClip(p, t.id, id, at, buf.duration, name.slice(0, 28));
+      if (c && v.kind === 'video') c.source = { kind: 'video', name: file.name, size: file.size };
     });
     app.selectedTrack = t.id; refreshStudio();
-    toast(`Imported ${file.name} (${buf.duration.toFixed(1)} s)`);
-  } catch (err) { console.error(err); toast(`Couldn't import ${file.name}: this format isn't supported by this browser/WebView, or the file is damaged`); }
+    const msg = `${v.kind === 'video' ? 'Audio imported from video' : 'Imported'} · ${formatDuration(buf.duration)} · ${formatBytes(file.size)}`;
+    card.finish(msg);
+    return { trackId: t.id, audioId: id, duration: buf.duration, size: file.size, kind: v.kind, method: r.method };
+  } catch (err) {
+    console.error(err);
+    card.finish(importErrorText(file.name, err, v.kind), false);
+    return null;
+  }
+}
+
+/** the studio's "+♪" button: pick audio or video files and drop their audio on new tracks at the playhead */
+function pickMedia() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = MEDIA_ACCEPT; inp.multiple = true; inp.hidden = true;
+  document.body.appendChild(inp);
+  inp.onchange = () => { const fs = [...inp.files]; inp.remove(); if (fs.length) importMediaFiles(fs, { newTrack: true }); };
+  inp.click();
+  setTimeout(() => inp.isConnected && !inp.files?.length && inp.remove(), 120000);
 }
 
 function trackMenu(anchor, t) {
@@ -895,7 +956,7 @@ export function studioKey(e) {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject().then(() => toast('Project saved')); }
 }
 
-/* ---------- AutoPitch quick toggle (BandLab-style chip) ---------- */
+/* ---------- AutoPitch quick toggle (tool-row chip) ---------- */
 function toggleAutoPitch() {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
   const f = t.fx.find(x => x.type === 'autotune');
@@ -912,11 +973,11 @@ function bindDrop() {
   main.addEventListener('dragleave', () => main.classList.remove('drop'));
   main.addEventListener('drop', async e => {
     e.preventDefault(); main.classList.remove('drop');
-    const files = [...(e.dataTransfer?.files || [])].filter(f => /^audio\//.test(f.type) || /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|webm)$/i.test(f.name)); if (!files.length) return toast('Drop audio files (WAV, MP3, M4A, FLAC, OGG)');
+    const files = [...(e.dataTransfer?.files || [])].filter(f => classifyMedia(f).kind); if (!files.length) return toast('Drop audio or video files (WAV, MP3, M4A, FLAC, OGG, MP4, MOV, WebM)');
     const ticks = $('.tl-ticks', root), row = e.target.closest?.('.tl-row[data-track]');
     if (ticks) { let t = (e.clientX - ticks.getBoundingClientRect().left) / pps(); if (app.settings.snap) t = snapTime(Math.max(0, t), app.project.bpm, 1); engine.seek(Math.max(0, t)); }
     if (row) app.selectedTrack = row.dataset.track;
-    for (const f of files) await importAudioFile(f, { newTrack: !row || track(row.dataset.track)?.type !== 'audio' });
+    for (const f of files) await importAudioFile(f, { newTrack: !row || track(row.dataset.track)?.type !== 'audio' || classifyMedia(f).kind === 'video' });
   });
 }
 
