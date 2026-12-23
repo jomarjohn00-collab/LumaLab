@@ -41,7 +41,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" artifacts/* --clobber
           else
-            gh release create "$TAG" artifacts/* --title "LumaLab $TAG" --notes "$NOTES
+            gh release create "$TAG" artifacts/* --title "LumaLab Studio $TAG" --notes "$NOTES
 
           **Downloads:** \`LumaLab-*-debug.apk\` installs directly on Android 8.0+. Release APK/AAB are signed only when the repository signing secrets are configured (otherwise their names end in \`-unsigned\`)."
           fi
