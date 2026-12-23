@@ -25,7 +25,14 @@ export class Engine extends EventTarget {
     this.graph = new MixGraph(this.ctx);
     this.metroBus = this.ctx.createGain(); this.metroBus.gain.value = 0.6; this.metroBus.connect(this.ctx.destination);
     this.ctx.onstatechange = () => this.dispatchEvent(new Event('statechange'));
+    if (opts.outputDeviceId) this.setOutput(opts.outputDeviceId);
     return this.ctx;
+  }
+
+  /** route playback to an output device (AudioContext.setSinkId, Chromium 110+); returns false when unsupported/failed */
+  async setOutput(deviceId) {
+    if (!this.ctx || typeof this.ctx.setSinkId !== 'function') return false;
+    try { await this.ctx.setSinkId(deviceId || ''); return true; } catch (e) { console.warn('setSinkId', e); return false; }
   }
 
   async resume() { if (this.ctx && this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch { /* user gesture needed */ } } }

@@ -14,7 +14,7 @@ import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 
-const ROW_H = 76;
+const rowH = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true;
 const headW = () => (innerWidth < 640 ? 152 : 220);
 const pps = () => app.settings.zoom;
@@ -142,7 +142,7 @@ function rowHtml(t, W) {
   const fxCount = t.fx.filter(f => f.enabled).length;
   const fxLabel = t.fxPreset ? `Fx ${esc(t.fxPreset)}` : fxCount ? `Fx ${fxCount} effect${fxCount > 1 ? 's' : ''}` : '+ Fx';
   const sel = app.selectedTrack === t.id;
-  return `<div class="tl-row ${sel ? 'sel' : ''}" data-track="${t.id}" style="--c:${t.color};height:${ROW_H}px">
+  return `<div class="tl-row ${sel ? 'sel' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH()}px">
     <div class="tl-head">
       <button class="trk-icon" data-act="arm" title="${t.type === 'audio' ? 'Input & record settings' : 'Edit pattern'}" aria-label="Track input">${icon(typeIcon(t.type))}</button>
       <div class="trk-meta">

@@ -1,6 +1,6 @@
 // LumaLab bootstrap: navigation, global events, Android back button, crash safety.
 import { $, $$, icon, toast, closeTopSheet } from './ui/dom.js';
-import { app, openProject, saveProject } from './state.js';
+import { app, openProject, saveProject, engineOpts } from './state.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
 import { applyTheme, VERSION } from './theme.js';
@@ -10,6 +10,7 @@ import { isNative, onNativeInputsChanged } from './audio/native.js';
 import { mountAccount, initAuthListener } from './ui/account.js';
 import { auth, cloudConfigured } from './cloud.js';
 import { openCreateSheet } from './ui/views.js';
+import { t } from './i18n.js';
 
 // phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
 const NAV = [
@@ -20,7 +21,7 @@ const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, 
 
 function buildNav() {
   $('#nav').innerHTML = `<div class="nav-brand"><span class="logo-mark"></span><b>LumaLab <i>Studio</i></b></div>` +
-    NAV.map(([id, label, ic]) => `<button data-nav="${id}" class="nav-${id}" aria-label="${label}">${id === 'create' ? `<i class="plus-btn">${icon(ic)}</i>` : icon(ic)}<span>${label}</span></button>`).join('');
+    NAV.map(([id, label, ic]) => `<button data-nav="${id}" class="nav-${id}" aria-label="${label}">${id === 'create' ? `<i class="plus-btn">${icon(ic)}</i>` : icon(ic)}<span>${t(label)}</span></button>`).join('');
   $('#nav').onclick = e => { const b = e.target.closest('[data-nav]'); if (!b) return; if (b.dataset.nav === 'create') return openCreateSheet(); navigate(b.dataset.nav); };
 }
 
@@ -43,7 +44,7 @@ async function boot() {
   $('#version').textContent = VERSION; window.__lumalabVersion = VERSION;
   initAuthListener();
   app.addEventListener('navigate', e => navigate(e.detail));
-  app.addEventListener('settings', () => applyTheme());
+  app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('saved', e => { if (!e.detail?.quiet) toast('Saved'); if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('project', () => { if (app.view === 'studio') navigate('studio', { push: false }); });
@@ -67,7 +68,7 @@ async function boot() {
 
   document.addEventListener('keydown', e => { if (app.view === 'studio') studioKey(e); if (e.key === 'Escape') closeTopSheet(); });
   // unlock audio on first gesture (autoplay policies)
-  const unlock = () => { engine.init().then(() => engine.resume()); window.removeEventListener('pointerdown', unlock, true); };
+  const unlock = () => { engine.init(engineOpts()).then(() => engine.resume()); window.removeEventListener('pointerdown', unlock, true); };
   window.addEventListener('pointerdown', unlock, true);
 
   // save when the app goes to the background (Android may kill it afterwards)

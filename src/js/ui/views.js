@@ -12,6 +12,7 @@ import { renderMix, master, encode } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
 import { Recorder } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
+import { t, LANGS } from '../i18n.js';
 
 const go = v => app.emit('navigate', v);
 
@@ -27,17 +28,17 @@ export async function mountHome(el) {
       <img class="hero-logo" src="icons/icon-512.png" width="132" height="132" alt="LumaLab">
       <div class="hero-txt"><h1 class="brand">LumaLab <span>Studio</span></h1>
       <p class="tagline">RECORD. MIX. MASTER.</p>
-      <p class="muted">Your voice deserves a studio.</p></div>
+      <p class="muted">${t('Your voice deserves a studio.')}</p></div>
     </section>
     ${recoverable.map(r => `<div class="banner glass warn"><div><b>Unsaved changes found</b><small>“${esc(r.project.name)}” · ${fmtDate(r.time)} — LumaLab closed before saving.</small></div><button class="btn primary sm" data-recover="${r.id}">Recover</button><button class="btn ghost sm" data-discard="${r.id}">Discard</button></div>`).join('')}
     <section class="quick">
-      <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>Record vocals</b><small>New session, ready to record</small></button>
-      <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>Make a beat</b><small>Drum machine + bass</small></button>
-      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>Import audio</b><small>Start from a file</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden data-q="import"></label>
-      <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>Master a song</b><small>Import & master a track</small></button>
+      <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>${t('Record vocals')}</b><small>${t('New session, ready to record')}</small></button>
+      <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
+      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')}</small><input type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus,.webm" hidden data-q="import"></label>
+      <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
-    <section><div class="sec-head"><h2>Recent projects</h2><button class="link" data-goto="projects">See all</button></div>
-      <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || '<p class="muted">Nothing yet — your sessions will appear here.</p>'}</div></section>
+    <section><div class="sec-head"><h2>${t('Recent projects')}</h2><button class="link" data-goto="projects">${t('See all')}</button></div>
+      <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || `<p class="muted">${t('Nothing yet — your sessions will appear here.')}</p>`}</div></section>
   </div>`;
   el.onclick = async e => {
     const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard]'); if (!b || b.tagName === 'INPUT') return;
@@ -304,14 +305,22 @@ export async function mountSettings(el) {
   const perm = await micPermission();
   el.innerHTML = `<div class="settings">
     <div class="sec-head"><h1>Settings</h1></div>
-    <section class="glass pad-box"><h2>Appearance</h2>
-      <div class="ctl"><span>Accent color</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch ${c === st.accent ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Custom color"><input type="color" value="${st.accent}" data-accent-custom></label></div></div>
-      <label class="ctl"><span>Background</span><select class="field" data-bg><option value="black" ${st.background === 'black' ? 'selected' : ''}>Pure black</option><option value="glass" ${st.background === 'glass' ? 'selected' : ''}>Liquid glass glow</option><option value="aurora" ${st.background === 'aurora' ? 'selected' : ''}>Aurora (animated)</option></select></label>
-      <label class="ctl"><span>Performance mode</span><select class="field" data-lowpower><option value="auto" ${st.lowPower === 'auto' ? 'selected' : ''}>Auto (detect low-end devices)</option><option value="on" ${st.lowPower === 'on' ? 'selected' : ''}>Light — no blur/animations</option><option value="off" ${st.lowPower === 'off' ? 'selected' : ''}>Full effects</option></select></label>
+    <section class="glass pad-box"><h2>${t('Appearance')}</h2>
+      <div class="two"><label class="ctl"><span>${t('Theme')}</span><select class="field" data-theme>${[['amoled', 'AMOLED black'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) => `<option value="${v}" ${st.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="ctl"><span>${t('Font size')}</span><select class="field" data-fontsize>${[['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Extra large']].map(([v, l]) => `<option value="${v}" ${st.fontSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="two"><label class="ctl"><span>${t('Studio layout')}</span><select class="field" data-layout>${[['compact', 'Compact (more tracks on screen)'], ['standard', 'Standard'], ['large', 'Large (big touch targets)']].map(([v, l]) => `<option value="${v}" ${st.layout === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="ctl"><span>${t('Reduced motion')}</span><select class="field" data-rmotion>${[['auto', 'Follow system'], ['on', 'On'], ['off', 'Off']].map(([v, l]) => `<option value="${v}" ${st.reducedMotion === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <label class="switch"><input type="checkbox" data-inspector ${st.inspector !== false ? 'checked' : ''}><span></span>Tablet/desktop: show the docked mixer & effects panel beside the timeline</label>
+      <label class="ctl"><span>${t('Language')}</span><select class="field" data-lang>${LANGS.map(([v, l]) => `<option value="${v}" ${st.language === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="ctl"><span>${t('Accent color')}</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch ${c === st.accent ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Custom color"><input type="color" value="${st.accent}" data-accent-custom></label></div></div>
+      <label class="ctl"><span>${t('Background')}</span><select class="field" data-bg><option value="black" ${st.background === 'black' ? 'selected' : ''}>Pure black</option><option value="glass" ${st.background === 'glass' ? 'selected' : ''}>Liquid glass glow</option><option value="aurora" ${st.background === 'aurora' ? 'selected' : ''}>Aurora (animated)</option></select></label>
+      <label class="ctl"><span>${t('Performance mode')}</span><select class="field" data-lowpower><option value="auto" ${st.lowPower === 'auto' ? 'selected' : ''}>Auto (detect low-end devices)</option><option value="on" ${st.lowPower === 'on' ? 'selected' : ''}>Light — no blur/animations</option><option value="off" ${st.lowPower === 'off' ? 'selected' : ''}>Full effects</option></select></label>
     </section>
-    <section class="glass pad-box"><h2>Recording</h2>
+    <section class="glass pad-box"><h2>${t('Recording')}</h2>
       <div class="row-between"><span>Microphone permission: <b>${esc(perm)}</b></span>${perm !== 'granted' ? `<button class="btn sm" data-perm>${perm === 'denied' && isNative() ? 'Open app settings' : 'Allow'}</button>` : ''}</div>
       <label class="ctl"><span>Default input</span><select class="field" data-input><option value="">System default</option></select></label>
+      <label class="ctl"><span>Audio output</span><select class="field" data-output ${'setSinkId' in AudioContext.prototype ? '' : 'disabled'}><option value="">System default</option></select></label>
+      ${'setSinkId' in AudioContext.prototype ? '' : '<p class="small muted">Choosing the output device isn\'t supported by this browser/WebView — LumaLab plays through the system output (change it in your device\'s sound settings).</p>'}
       <div class="small muted" id="set-native"></div>
       <div class="two"><label class="ctl"><span>Channels</span><select class="field" data-ch><option value="1" ${st.recordChannels === 1 ? 'selected' : ''}>Mono</option><option value="2" ${st.recordChannels === 2 ? 'selected' : ''}>Stereo</option></select></label>
       <label class="ctl"><span>Count-in</span><select class="field" data-countin>${[0, 1, 2].map(v => `<option value="${v}" ${st.countIn === v ? 'selected' : ''}>${v ? v + ' bar' + (v > 1 ? 's' : '') : 'Off'}</option>`).join('')}</select></label></div>
@@ -320,19 +329,19 @@ export async function mountSettings(el) {
       <p class="small muted">Recorded takes are shifted earlier by this amount so they line up with the beat. If your vocals sound late against the track, increase it.</p>
       <label class="switch"><input type="checkbox" data-mon ${st.monitoring ? 'checked' : ''}><span></span>Monitor input while recording (headphones recommended)</label>
     </section>
-    <section class="glass pad-box"><h2>Audio engine</h2>
+    <section class="glass pad-box"><h2>${t('Audio engine')}</h2>
       <div class="two"><label class="ctl"><span>Sample rate</span><select class="field" data-sr>${['auto', 44100, 48000].map(v => `<option value="${v}" ${String(st.sampleRate) === String(v) ? 'selected' : ''}>${v === 'auto' ? 'Device default' : v / 1000 + ' kHz'}</option>`).join('')}</select></label>
       <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
       <p class="small muted" id="eng-info"></p>
     </section>
-    <section class="glass pad-box"><h2>Projects & export</h2>
+    <section class="glass pad-box"><h2>${t('Projects & export')}</h2>
       <label class="switch"><input type="checkbox" data-autosave ${st.autosave ? 'checked' : ''}><span></span>Autosave projects (crash-recovery snapshots are always kept)</label>
       <p class="small muted">Storage used: ${est ? `${(est.usage / 1048576).toFixed(1)} MB of ${(est.quota / 1073741824).toFixed(1)} GB available` : 'unknown'}.</p>
       <button class="btn ghost sm" data-gc>Clean up unused recordings</button>
     </section>
     <section class="glass pad-box"><h2>About LumaLab ${VERSION}</h2>
-      <p>LUMALAB — RECORD. MIX. MASTER. Your voice deserves a studio.</p>
-      <p class="small muted">Free and private: recording, effects, mastering and export all run on your device. No account, no uploads, no paid APIs. MP3 encoding by lamejs (LGPL).</p>
+      <p>LumaLab Studio — record, mix, master. Your voice deserves a studio.</p>
+      <p class="small muted">Free and private: recording, effects, mastering and export all run on your device. An account is optional and only needed for cloud projects, sharing and the AI assistant. MP3 encoding by lamejs (LGPL); FLAC encoder built in.</p>
       <details><summary>Browser vs Android app</summary><ul class="small muted limits">
         <li><b>USB microphones:</b> Android app lists every input via AudioManager (USB flagged) and reacts to plug/unplug. Browsers only show what MediaDevices exposes; labels appear after mic permission.</li>
         <li><b>Latency:</b> both use the Web Audio engine; round-trip latency depends on the device. Use latency compensation above.</li>
@@ -343,6 +352,7 @@ export async function mountSettings(el) {
     </section>
   </div>`;
   const sel = $('[data-input]', el);
+  if ('setSinkId' in AudioContext.prototype) navigator.mediaDevices?.enumerateDevices().then(ds => { $('[data-output]', el).insertAdjacentHTML('beforeend', ds.filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default').map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === st.outputDeviceId ? 'selected' : ''}>${esc(d.label || 'Output ' + (i + 1))}</option>`).join('')); }).catch(() => { });
   Recorder.listInputs().then(list => { sel.insertAdjacentHTML('beforeend', list.filter(d => d.deviceId && d.deviceId !== 'default').map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === st.inputDeviceId ? 'selected' : ''}>${d.usb ? 'USB · ' : ''}${esc(d.label)}</option>`).join('')); });
   nativeInputs().then(n => { if (n.length) $('#set-native', el).innerHTML = `Android inputs: ${n.map(d => `${esc(d.name)} <span class="tag">${esc(d.typeName)}${d.sampleRates?.length ? ' · ' + d.sampleRates.map(r => r / 1000 + 'k').join('/') : ''}</span>`).join(', ')}`; });
   const info = $('#eng-info', el);
@@ -359,6 +369,13 @@ export async function mountSettings(el) {
   el.onchange = e => {
     const d = e.target.dataset, v = e.target.value;
     if (d.bg !== undefined) { app.saveSettings({ background: v }); applyTheme(); }
+    if (d.theme !== undefined) app.saveSettings({ theme: v });
+    if (d.fontsize !== undefined) app.saveSettings({ fontSize: v });
+    if (d.layout !== undefined) app.saveSettings({ layout: v });
+    if (d.rmotion !== undefined) app.saveSettings({ reducedMotion: v });
+    if (d.inspector !== undefined) app.saveSettings({ inspector: e.target.checked });
+    if (d.lang !== undefined) app.saveSettings({ language: v });
+    if (d.output !== undefined) { app.saveSettings({ outputDeviceId: v }); engine.setOutput(v).then(ok => toast(ok ? 'Output device changed' : 'Could not switch output device')); }
     if (d.lowpower !== undefined) { app.saveSettings({ lowPower: v }); applyTheme(); }
     if (d.input !== undefined) app.saveSettings({ inputDeviceId: v, inputLabel: e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '' });
     if (d.ch !== undefined) app.saveSettings({ recordChannels: +v });

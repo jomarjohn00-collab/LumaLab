@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
   userPresets: [], recentFx: [], styleIntensity: 0.7,
+  theme: 'amoled', fontSize: 'm', reducedMotion: 'auto', layout: 'standard', inspector: true, language: 'en', outputDeviceId: '', exportChannels: 'stereo',
 };
 
 export const app = new (class extends EventTarget {
@@ -108,7 +109,7 @@ export async function newProject(name) {
 
 export function engineOpts() {
   const s = app.settings;
-  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : Number(s.sampleRate) };
+  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : Number(s.sampleRate), outputDeviceId: s.outputDeviceId };
 }
 
 export { uid };
