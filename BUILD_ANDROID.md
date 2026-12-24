@@ -7,7 +7,7 @@ LumaLab's Android app is a [Capacitor 8](https://capacitorjs.com) project in `an
 | applicationId / namespace | `com.lumalab.studio` |
 | App name | LumaLab |
 | minSdk / targetSdk / compileSdk | 26 / 36 / 36 (`android/variables.gradle`) |
-| versionName / versionCode | 1.5.0 / 10500 (`android/app/build.gradle`) |
+| versionName / versionCode | 1.6.5 / 10605 (`android/app/build.gradle`) |
 | JDK | 21 (Capacitor 8 / AGP 8.13) |
 | ABIs | Pure JVM/WebView app — the APK has no native libraries, so it runs on arm64-v8a, armeabi-v7a and x86_64 |
 

@@ -17,13 +17,37 @@ export function friendly(m) {
 const me = async () => { const u = await auth.user(); if (!u) { const e = new Error('Sign in first'); e.code = 'signin'; throw e; } return u; };
 export { cloudConfigured };
 
+/* ---------------- 1.6.5 verified badge ---------------- */
+// verified is public information looked up with the verified_users() RPC (supabase/migrations/…_v165_verified.sql), so
+// every list (search, profiles, follows, members, chat, notifications) can show the blue check. Without the 1.6.5
+// database update the lookup fails quietly and no badges are shown.
+const vcache = new Map(); let vMissing = false;
+export async function withVerified(rows, idKey = 'id') {
+  const list = (Array.isArray(rows) ? rows : [rows]).filter(Boolean); if (!list.length || vMissing) return rows;
+  const need = [...new Set(list.map(r => r[idKey]).filter(id => id && !vcache.has(id)))];
+  if (need.length) {
+    try {
+      const r = await (await client()).rpc('verified_users', { p_ids: need });
+      if (r.error) { if (/verified_users|does not exist|schema cache|could not find/i.test(r.error.message || '')) vMissing = true; return rows; }
+      const yes = new Set((r.data || []).map(x => x.id)); for (const id of need) vcache.set(id, yes.has(id));
+    } catch { return rows; }
+  }
+  for (const r of list) if (vcache.get(r[idKey])) r.verified = true;
+  return rows;
+}
+export const forgetVerified = id => vcache.delete(id);
+export const admin = {
+  async isAdmin() { try { const r = await (await client()).rpc('am_i_app_admin'); return !r.error && r.data === true; } catch { return false; } },
+  async setVerified(userId, on) { const r = ok(await (await client()).rpc('set_profile_verified', { p_user: userId, p_verified: !!on })); vcache.delete(userId); return r; },
+};
+
 /* ---------------- usernames & profiles ---------------- */
 export const people = {
   async mine() { const u = await me(); return { user: u, profile: ok(await (await client()).from('profiles').select('*').eq('id', u.id).maybeSingle()) }; },
   async available(username) { return ok(await (await client()).rpc('username_available', { p_username: normalizeUsername(username) })); },
-  async byUsername(username) { return ok(await (await client()).rpc('get_profile', { p_username: normalizeUsername(username) })); },
-  async search(q, offset = 0, limit = 20) { await me(); return ok(await (await client()).rpc('search_profiles', { q, lim: limit, off: offset })) || []; },
-  async follows(userId, kind, offset = 0) { return ok(await (await client()).rpc('list_follows', { p_user: userId, p_kind: kind, lim: 50, off: offset })) || []; },
+  async byUsername(username) { const p = ok(await (await client()).rpc('get_profile', { p_username: normalizeUsername(username) })); if (p) await withVerified(p); return p; },
+  async search(q, offset = 0, limit = 20) { await me(); return withVerified(ok(await (await client()).rpc('search_profiles', { q, lim: limit, off: offset })) || []); },
+  async follows(userId, kind, offset = 0) { return withVerified(ok(await (await client()).rpc('list_follows', { p_user: userId, p_kind: kind, lim: 50, off: offset })) || []); },
   async projects(userId) { return ok(await (await client()).rpc('profile_projects', { p_user: userId })) || []; },
   async follow(userId) { const u = await me(); return ok(await (await client()).from('follows').insert({ follower: u.id, followee: userId })); },
   async unfollow(userId) { const u = await me(); return ok(await (await client()).from('follows').delete().eq('follower', u.id).eq('followee', userId)); },
@@ -35,8 +59,8 @@ export const people = {
 
 /* ---------------- projects, members, invitations, links ---------------- */
 export const collab = {
-  async shared() { await me(); return ok(await (await client()).rpc('my_shared_projects')) || []; },
-  async members(projectId) { return ok(await (await client()).rpc('project_members', { p: projectId })) || []; },
+  async shared() { await me(); return withVerified(ok(await (await client()).rpc('my_shared_projects')) || [], 'owner'); },
+  async members(projectId) { return withVerified(ok(await (await client()).rpc('project_members', { p: projectId })) || [], 'user_id'); },
   async role(projectId) { return ok(await (await client()).rpc('project_role', { p: projectId })); },
   async setRole(projectId, userId, role) { return ok(await (await client()).from('project_collaborators').update({ role }).eq('project_id', projectId).eq('user_id', userId)); },
   async remove(projectId, userId) { return ok(await (await client()).from('project_collaborators').delete().eq('project_id', projectId).eq('user_id', userId)); },
@@ -45,9 +69,9 @@ export const collab = {
   async visibility(projectId) { return (ok(await (await client()).from('projects').select('visibility').eq('id', projectId).maybeSingle()) || {}).visibility || 'private'; },
   // invitations
   async invite(projectId, userId, role, message) { return ok(await (await client()).rpc('invite_user_to_project', { p_project: projectId, p_user: userId, p_role: role, p_message: message || null })); },
-  async sent(projectId) { return ok(await (await client()).rpc('project_invitations', { p: projectId })) || []; },
+  async sent(projectId) { return withVerified(ok(await (await client()).rpc('project_invitations', { p: projectId })) || [], 'invitee'); },
   async cancel(shareId) { return ok(await (await client()).from('project_shares').delete().eq('id', shareId)); },
-  async received() { await me(); return ok(await (await client()).rpc('my_invitations')) || []; },
+  async received() { await me(); return withVerified(ok(await (await client()).rpc('my_invitations')) || [], 'inviter'); },
   async respond(shareId, accept) { return ok(await (await client()).rpc('respond_to_invite', { p_share: shareId, p_accept: !!accept })); },
   // invite links
   async link(projectId) { return ok(await (await client()).from('project_invite_links').select('*').eq('project_id', projectId).maybeSingle()); },
@@ -75,6 +99,7 @@ export const notifications = {
 export async function profilesById(ids) {
   const list = [...new Set(ids.filter(Boolean))]; if (!list.length) return {};
   const rows = ok(await (await client()).from('profiles').select('id,username,display_name,avatar_url').in('id', list)) || [];
+  await withVerified(rows);
   return Object.fromEntries(rows.map(r => [r.id, r]));
 }
 

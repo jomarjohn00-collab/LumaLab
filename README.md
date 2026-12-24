@@ -2,12 +2,33 @@
 
 **RECORD. MIX. MASTER.** — *Your voice deserves a studio.*
 
-LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack real-time vocal effects and presets, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
+LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.5.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.6.5** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.6.5
+
+Everything in LumaLab is **free** — no paywalls, premium tiers, locked effects, export limits or watermarks, and no cap on saved presets or custom effects.
+
+- **71 studio-clean effects** in seven racks — Vocal · Reverb · Delay · EQ & Filters · Dynamics · Modulation · Creative — each with presets, Reset and Mix. New since 1.6.4 include Vocal Doubler, Vocal Compressor, Vocal Clarity, Breath Control, Formant Shifter, Spring / Shimmer / Reverse / Convolution reverb, Ping-Pong, Dual, Analog, Digital, Slapback, Reverse and Multi-Tap delays, Parametric / 5-band / 8-band / Dynamic EQ, Multiband Compressor, Expander, Transient Shaper, Sidechain Compressor, Maximizer, Tremolo, Vibrato, Rotary, Auto Pan, Lo-Fi, Radio, Telephone, Robot / Alien / Deep / Bright Voice, Glitch, Stutter, Vinyl, Tape Stop, Bitcrusher, Overdrive and Fuzz, plus genre chain presets (K-pop, R&B, Hip-hop, Rap, Acoustic, Rock, Lo-Fi, Cinematic, Podcast, Studio Vocal).
+- **Clean by design:** parameter changes ramp (no zipper noise); switching an effect on/off, adding, removing or reordering crossfades (no clicks) and lets reverb and delay tails ring out; reverb impulses end in a fade; every waveshaper is 4x oversampled with a DC blocker and an **Auto gain** level match (drive changes colour, not loudness); the Bitcrusher is band-limited unless you turn up its **Aliasing** knob; custom DSP flushes denormals in silence.
+- **Custom FX builder:** build your own effect from any of the 71 — stack and reorder up to 16 slots, tweak every parameter, **serial or parallel** routing, a level per slot (and an amount per parallel branch), overall Mix/Output and up to 8 **macro knobs** that each move several parameters. Name it, pick a category and colour, save it to *My custom FX*, use it on any track or the master bus like any other effect, share it as a `.lumalab-fx.json` file. Open it from the Effects page, a track's effects (*Build custom FX*) or *Add effect*.
+- **LUMA FX AI** (the **FX AI** button in the studio's tool row): describe a sound and get an editable, explained effect chain — preview, apply, regenerate, save as preset. Runs on your device; *Analyze my track* adapts it to real measurements of your recording.
+- **Splitter:** separate any song or video into **Vocals** and **Instrumental** — *AI split* (Spleeter 2-stems on the device) or instant *Quick split* — with stem faders, mute/solo, speed, pitch, loop, detected **BPM and key**, WAV/MP3 export and *Send to Studio*.
+- **Recording without crackles** (one input stream at a time, matched sample rates, recycled capture buffers, settled audio route before a take, automatic take backup and recovery) and an **Audio diagnostics** panel with measured clipping, dropouts and clicks and plain-language fixes.
+- **Verified profiles:** a blue check next to verified people, managed only by LumaLab admins. Database update: run `supabase/migrations/20261224120000_v165_verified.sql` in the Supabase SQL editor, and add admins with `insert into public.app_admins (user_id) values ('<auth user id>');`.
+
+### Third-party models and libraries (1.6.5)
+
+| Component | Licence | Where |
+|---|---|---|
+| Spleeter 2-stems vocal/accompaniment model (Deezer) | MIT | downloaded on first AI split (ONNX fp16 conversion by the sherpa-onnx project, Apache-2.0); not bundled |
+| onnxruntime-web 1.22.0 (Microsoft) | MIT | vendored in `src/vendor/ort/` (licence: `src/vendor/ort/LICENSE.txt`); its `.wasm` is fetched on first use and checked against its SHA-256 |
+| lamejs 1.2.1 | LGPL-3.0 | `src/vendor/lame.min.js` |
+| Test song excerpt "The CC BY Song" (loveshadow) | CC BY 3.0 | `tests/fixtures/` (tests only) |
 
 ## What's new in 1.5.0
 
@@ -85,12 +106,13 @@ src/                     web app (served as-is: native ES modules, no bundler)
                          (People, profiles, inbox, invite sheet, chat — lazy-loaded)
   js/cloud.js, js/social.js  Supabase data layer (lazy-loaded)
   vendor/lame.min.js     lamejs 1.2.1 (LGPL-3.0) for MP3 encoding
+  vendor/ort/            onnxruntime-web 1.22.0 (MIT) for the Splitter's AI split
 android/                 Capacitor Android project (Android Studio compatible)
   app/src/main/java/com/lumalab/studio/  MainActivity.kt, LumaAudioPlugin.kt, AudioTypes.kt
 tests/                   node --test unit tests (DSP, model, v1.3 effects/FLAC, v1.5 MP4 extraction/usernames/roles), tests/e2e/*.py
                          (headless Chromium: smoke, v130, v150 video import + playhead + library, cloud/social UI with a fake
                          Supabase client, responsive screenshots) and tests/sql (the SQL + RLS on a throwaway Postgres)
-supabase/                schema.sql (complete, RLS), migrations/ (1.5 social migration), functions/ai-assistant (Edge Function)
+supabase/                schema.sql (complete, RLS), migrations/ (1.5 social, 1.6.5 verified profiles), functions/ai-assistant (Edge Function)
 scripts/build-web.mjs    copies src → dist, verifies every import, stamps version/service worker
 .github/workflows/       android.yml, web.yml, release.yml
 ```
@@ -141,4 +163,4 @@ Recordings and imported videos never leave your device unless you export/share t
 
 ## Credits
 
-Original LumaLab design, code and icon. MP3 encoding: [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0, `src/vendor/lamejs-LICENSE.txt`). Android shell: [Capacitor](https://capacitorjs.com) (MIT). LumaLab is an independent project with its own design; it is not affiliated with any other music app.
+Original LumaLab design, code and icon. MP3 encoding: [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0, `src/vendor/lamejs-LICENSE.txt`). AI split: [Spleeter](https://github.com/deezer/spleeter) 2-stems model by Deezer (MIT) as converted to ONNX by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0), run with [onnxruntime-web](https://github.com/microsoft/onnxruntime) (MIT, `src/vendor/ort/LICENSE.txt`). Android shell: [Capacitor](https://capacitorjs.com) (MIT). LumaLab is an independent project with its own design; it is not affiliated with any other music app.

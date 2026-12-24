@@ -134,7 +134,7 @@ export const EFFECTS = {
   },
   echo: {
     name: 'Tape Echo', category: 'space', tag: 'Echo', desc: 'Warm analog-style echo: each repeat gets darker and grittier, with tape wow and flutter.',
-    params: { time: P('Time', 0.05, 1.2, 0.42, 0.005, 's'), feedback: P('Repeats', 0, 0.9, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 800, 8000, 2800, 50, 'Hz', { log: true }), drive: P('Tape drive', 0, 1, 0.35, 0.01, '%', { pct: true }), wow: P('Wow', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.22, 0.01, '%', { pct: true }) },
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), time: P('Time', 0.05, 1.2, 0.42, 0.005, 's'), feedback: P('Repeats', 0, 0.9, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 800, 8000, 2800, 50, 'Hz', { log: true }), drive: P('Tape drive', 0, 1, 0.35, 0.01, '%', { pct: true }), wow: P('Wow', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.22, 0.01, '%', { pct: true }) },
   },
   chorus: {
     name: 'Chorus', category: 'modulation', tag: 'Modulation', desc: 'Thickens a sound with detuned, modulated copies.',
@@ -153,14 +153,202 @@ export const EFFECTS = {
     params: { width: P('Width', 0, 2, 1.4, 0.01, '%', { pct: true }), haas: P('Haas', 0, 30, 0, 0.5, 'ms') },
   },
   distortion: {
-    name: 'Distortion', category: 'drive', tag: 'Drive', desc: 'Waveshaping distortion with tone control.',
-    params: { drive: P('Drive', 0, 1, 0.5, 0.01, '%', { pct: true }), type: CHOICE('Type', [['hard', 'Hard clip'], ['fuzz', 'Fuzz'], ['tube', 'Tube']], 'hard'), tone: P('Tone', 500, 16000, 6000, 50, 'Hz', { log: true }), mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }), output: P('Output', -24, 12, -6, 0.5, 'dB') },
+    name: 'Distortion', category: 'drive', tag: 'Drive', desc: 'Waveshaping distortion with tone control (4x oversampled; Auto gain keeps the level steady as you turn up the drive).',
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.5, 0.01, '%', { pct: true }), type: CHOICE('Type', [['hard', 'Hard clip'], ['fuzz', 'Fuzz'], ['tube', 'Tube']], 'hard'), tone: P('Tone', 500, 16000, 6000, 50, 'Hz', { log: true }), mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }), output: P('Output', -24, 12, 0, 0.5, 'dB') },
   },
   saturation: {
     name: 'Saturation', category: 'drive', tag: 'Drive', desc: 'Gentle tape/tube-style harmonic warmth.',
-    params: { drive: P('Drive', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.6, 0.01, '%', { pct: true }), output: P('Output', -12, 12, 0, 0.5, 'dB') },
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.6, 0.01, '%', { pct: true }), output: P('Output', -12, 12, 0, 0.5, 'dB') },
   },
 };
+
+/* ======================= 1.6.5 effects library ======================= */
+// Categories follow the studio's racks: Vocal · Reverb · Delay · EQ · Dynamics · Modulation · Creative.
+FX_CATEGORIES.splice(0, FX_CATEGORIES.length,
+  { id: 'vocal', name: 'Vocal', desc: 'Tune, shift, double and polish a voice.' },
+  { id: 'reverb', name: 'Reverb', desc: 'Rooms, halls, plates, springs and special spaces.' },
+  { id: 'delay', name: 'Delay', desc: 'Echoes: stereo, ping-pong, tape, analog, digital, slapback, reverse, multi-tap.' },
+  { id: 'eq', name: 'EQ & Filters', desc: 'Shape the frequency balance.' },
+  { id: 'dynamics', name: 'Dynamics', desc: 'Control level, punch and loudness.' },
+  { id: 'modulation', name: 'Modulation', desc: 'Movement and width.' },
+  { id: 'creative', name: 'Creative', desc: 'Character voices, lo-fi, glitch and drive.' });
+const RECAT = { autotune: 'vocal', pitchcorrect: 'vocal', pitch: 'vocal', harmony: 'vocal', gate: 'vocal', deesser: 'vocal', enhancer: 'vocal', saturation: 'vocal',
+  highpass: 'eq', lowpass: 'eq', eq3: 'eq', geq: 'eq', reverb: 'reverb', studioReverb: 'reverb', hallReverb: 'reverb', plateReverb: 'reverb', delay: 'delay', echo: 'delay', distortion: 'creative' };
+for (const [k, c] of Object.entries(RECAT)) EFFECTS[k].category = c;
+EFFECTS.reverb.name = 'Room Reverb'; EFFECTS.delay.name = 'Stereo Delay'; EFFECTS.geq.name = '8-Band Graphic EQ'; EFFECTS.compressor.name = 'Compressor';
+
+const MIXP = (d = 1) => P('Mix', 0, 1, d, 0.01, '%', { pct: true });
+const REV = (mix, decay, pre, damp, size) => ({ mix: MIXP(mix), decay: P('Decay', 0.2, 10, decay, 0.1, 's'), preDelay: P('Pre-delay', 0, 0.25, pre, 0.001, 's'), damping: P('Damping', 0, 1, damp, 0.01, '%', { pct: true }), size: P('Size', 0, 1, size, 0.01, '%', { pct: true }) });
+const BPM = P('Tempo', 40, 240, 120, 1, 'BPM');
+Object.assign(EFFECTS, {
+  // ---- Vocal
+  formant: { name: 'Formant Shifter', category: 'vocal', tag: 'Formant', worklet: true, desc: 'Moves the vocal "size" (formants) without changing the note: down = bigger/darker, up = smaller/brighter.',
+    params: { formant: P('Formant', -8, 8, 2, 0.1, 'st'), mix: MIXP(1) } },
+  doubler: { name: 'Vocal Doubler', category: 'vocal', tag: 'Doubler', desc: 'Simulated double-tracking: two slightly late, gently detuned copies panned left and right.',
+    params: { amount: P('Amount', 0, 1, 0.5, 0.01, '%', { pct: true }), spread: P('Spread', 0, 1, 0.8, 0.01, '%', { pct: true }), detune: P('Detune', 0, 1, 0.4, 0.01, '%', { pct: true }), delay: P('Delay', 8, 45, 22, 0.5, 'ms') } },
+  vocalcomp: { name: 'Vocal Compressor', category: 'vocal', tag: 'Compressor', desc: 'Vocal-tuned leveler: low-cut detector, smooth knee, automatic make-up gain.',
+    params: { amount: P('Amount', 0, 1, 0.5, 0.01, '%', { pct: true }), speed: CHOICE('Speed', [['fast', 'Fast'], ['medium', 'Medium'], ['slow', 'Slow']], 'medium'), output: P('Output', -12, 12, 0, 0.5, 'dB') } },
+  clarity: { name: 'Vocal Clarity', category: 'vocal', tag: 'EQ', desc: 'Cuts boxy "mud" (200–500 Hz), lifts presence (2–5 kHz) and air for an intelligible voice.',
+    params: { amount: P('Amount', 0, 1, 0.5, 0.01, '%', { pct: true }), mudFreq: P('Mud freq', 150, 800, 320, 5, 'Hz', { log: true }), presence: P('Presence', 0, 1, 0.5, 0.01, '%', { pct: true }), air: P('Air', 0, 1, 0.35, 0.01, '%', { pct: true }) } },
+  breath: { name: 'Breath Control', category: 'vocal', tag: 'Breaths', worklet: true, desc: 'Turns down breaths between phrases: quiet, hissy sounds are lowered, sung notes pass untouched.',
+    params: { threshold: P('Threshold', -60, -10, -30, 1, 'dB'), sensitivity: P('Sensitivity', 0.1, 0.9, 0.5, 0.01, '%', { pct: true }), reduction: P('Reduction', -40, 0, -18, 1, 'dB') } },
+  // ---- Reverb
+  springReverb: { name: 'Spring Reverb', category: 'reverb', tag: 'Reverb', desc: 'Guitar-amp spring tank: bright, boingy, dispersive echoes.', params: REV(0.25, 2, 0.005, 0.3, 0.5) },
+  shimmer: { name: 'Shimmer Reverb', category: 'reverb', tag: 'Reverb', desc: 'Huge reverb whose tail is pitched up an octave and fed back — an angelic, rising wash.',
+    params: { mix: MIXP(0.35), decay: P('Decay', 1, 10, 4.5, 0.1, 's'), shimmer: P('Shimmer', 0, 0.8, 0.4, 0.01, '%', { pct: true }), interval: CHOICE('Interval', [[12, 'Octave'], [7, 'Fifth'], [24, '2 octaves']], 12), damping: P('Damping', 0, 1, 0.4, 0.01, '%', { pct: true }) } },
+  reverseReverb: { name: 'Reverse Reverb', category: 'reverb', tag: 'Reverb', desc: 'A reversed reverb tail that swells up after every sound.', params: REV(0.35, 2.2, 0.02, 0.4, 0.7) },
+  convolution: { name: 'Convolution Reverb', category: 'reverb', tag: 'Reverb', desc: 'Convolution with a choice of built-in impulse responses (generated by LumaLab, not recordings of real rooms).',
+    params: { ir: CHOICE('Impulse', [['room', 'Room'], ['studio', 'Studio'], ['chamber', 'Chamber'], ['hall', 'Hall'], ['church', 'Church'], ['plate', 'Plate'], ['spring', 'Spring']], 'chamber'), ...REV(0.25, 2.4, 0.015, 0.5, 0.6) } },
+  earlyRef: { name: 'Early Reflections', category: 'reverb', tag: 'Reflections', desc: 'Only the first reflections of a room: places a sound in a space without a long tail.',
+    params: { size: P('Room size', 0, 1, 0.4, 0.01, '%', { pct: true }), damping: P('Damping', 0, 1, 0.4, 0.01, '%', { pct: true }), width: P('Width', 0, 1, 0.8, 0.01, '%', { pct: true }), mix: MIXP(0.3) } },
+  // ---- Delay
+  pingpong: { name: 'Ping-Pong Delay', category: 'delay', tag: 'Delay', desc: 'Echoes bounce between left and right.', params: { time: P('Time', 0.02, 1.5, 0.3, 0.005, 's'), feedback: P('Feedback', 0, 0.95, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 500, 16000, 6000, 50, 'Hz', { log: true }), mix: MIXP(0.25) } },
+  dualDelay: { name: 'Dual Stereo Delay', category: 'delay', tag: 'Delay', desc: 'Independent left and right delay times (e.g. 1/8 left, dotted 1/8 right).',
+    params: { timeL: P('Left time', 0.02, 1.5, 0.25, 0.005, 's'), timeR: P('Right time', 0.02, 1.5, 0.375, 0.005, 's'), feedback: P('Feedback', 0, 0.9, 0.35, 0.01, '%', { pct: true }), tone: P('Tone', 500, 16000, 7000, 50, 'Hz', { log: true }), mix: MIXP(0.25) } },
+  analogDelay: { name: 'Analog Delay', category: 'delay', tag: 'Delay', desc: 'Bucket-brigade style: warm, dark repeats that soften as they fade, with gentle modulation.',
+    params: { time: P('Time', 0.03, 0.8, 0.35, 0.005, 's'), feedback: P('Repeats', 0, 0.9, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 600, 5000, 2200, 50, 'Hz', { log: true }), mod: P('Modulation', 0, 1, 0.25, 0.01, '%', { pct: true }), mix: MIXP(0.25) } },
+  digitalDelay: { name: 'Digital Delay', category: 'delay', tag: 'Delay', desc: 'Clean, full-bandwidth repeats that stay exactly like the original.',
+    params: { time: P('Time', 0.01, 2, 0.4, 0.005, 's'), feedback: P('Feedback', 0, 0.95, 0.35, 0.01, '%', { pct: true }), mix: MIXP(0.25) } },
+  slapback: { name: 'Slapback', category: 'delay', tag: 'Delay', desc: 'One short echo (60–180 ms) — the classic rockabilly / rap ad-lib slap.',
+    params: { time: P('Time', 0.04, 0.2, 0.11, 0.001, 's'), tone: P('Tone', 1000, 12000, 4500, 50, 'Hz', { log: true }), mix: MIXP(0.3) } },
+  reverseDelay: { name: 'Reverse Delay', category: 'delay', tag: 'Delay', worklet: true, desc: 'Echoes play backwards: every segment of the input is repeated reversed.',
+    params: { time: P('Segment', 0.1, 1, 0.5, 0.01, 's'), feedback: P('Feedback', 0, 0.8, 0.3, 0.01, '%', { pct: true }), mix: MIXP(0.35) } },
+  multitap: { name: 'Multi-Tap Delay', category: 'delay', tag: 'Delay', desc: 'Four echoes at their own times and levels, spread across the stereo field.',
+    params: { tap1: P('Tap 1', 0.02, 1.5, 0.125, 0.005, 's'), tap2: P('Tap 2', 0.02, 1.5, 0.25, 0.005, 's'), tap3: P('Tap 3', 0.02, 1.5, 0.375, 0.005, 's'), tap4: P('Tap 4', 0.02, 1.5, 0.5, 0.005, 's'), decay: P('Decay', 0, 1, 0.6, 0.01, '%', { pct: true }), tone: P('Tone', 500, 16000, 6000, 50, 'Hz', { log: true }), mix: MIXP(0.3) } },
+  // ---- EQ
+  parametric: { name: 'Parametric EQ', category: 'eq', tag: 'Equalizer', desc: 'Four fully adjustable bands (frequency, gain, Q) plus low and high cut.',
+    params: { lowCut: P('Low cut', 20, 500, 20, 1, 'Hz', { log: true }), f1: P('Band 1 freq', 30, 500, 100, 1, 'Hz', { log: true }), g1: P('Band 1 gain', -18, 18, 0, 0.5, 'dB'), q1: P('Band 1 Q', 0.2, 10, 0.8, 0.01),
+      f2: P('Band 2 freq', 100, 3000, 500, 5, 'Hz', { log: true }), g2: P('Band 2 gain', -18, 18, 0, 0.5, 'dB'), q2: P('Band 2 Q', 0.2, 10, 1, 0.01),
+      f3: P('Band 3 freq', 500, 8000, 2500, 10, 'Hz', { log: true }), g3: P('Band 3 gain', -18, 18, 0, 0.5, 'dB'), q3: P('Band 3 Q', 0.2, 10, 1, 0.01),
+      f4: P('Band 4 freq', 2000, 18000, 9000, 50, 'Hz', { log: true }), g4: P('Band 4 gain', -18, 18, 0, 0.5, 'dB'), q4: P('Band 4 Q', 0.2, 10, 0.8, 0.01), highCut: P('High cut', 2000, 20000, 20000, 50, 'Hz', { log: true }) } },
+  eq5: { name: '5-Band EQ', category: 'eq', tag: 'Equalizer', desc: 'Low shelf, three sweepable mids and a high shelf.',
+    params: { low: P('Low', -15, 15, 0, 0.5, 'dB'), lowFreq: P('Low freq', 40, 400, 100, 1, 'Hz', { log: true }), lm: P('Low-mid', -15, 15, 0, 0.5, 'dB'), lmFreq: P('Low-mid freq', 150, 1200, 400, 5, 'Hz', { log: true }),
+      mid: P('Mid', -15, 15, 0, 0.5, 'dB'), midFreq: P('Mid freq', 500, 4000, 1200, 10, 'Hz', { log: true }), hm: P('High-mid', -15, 15, 0, 0.5, 'dB'), hmFreq: P('High-mid freq', 1500, 9000, 3500, 50, 'Hz', { log: true }),
+      high: P('High', -15, 15, 0, 0.5, 'dB'), highFreq: P('High freq', 4000, 16000, 9000, 50, 'Hz', { log: true }) } },
+  eq8: { name: '8-Band EQ', category: 'eq', tag: 'Equalizer', desc: 'Eight sweepable bands: low shelf, six bells and a high shelf, one gain knob each.',
+    params: Object.fromEntries([[60, 'Low shelf'], [150, 'Band 2'], [350, 'Band 3'], [800, 'Band 4'], [1800, 'Band 5'], [3500, 'Band 6'], [7000, 'Band 7'], [12000, 'High shelf']].flatMap(([f, l], i) => [[`g${i + 1}`, P(`${l} gain`, -15, 15, 0, 0.5, 'dB')], [`f${i + 1}`, P(`${l} freq`, f / 2, Math.min(20000, f * 2), f, f < 1000 ? 1 : 10, 'Hz', { log: true })]])) },
+  dynamicEq: { name: 'Dynamic EQ', category: 'eq', tag: 'Equalizer', worklet: true, desc: 'An EQ band that only cuts when that band gets too loud — tames harshness or boominess only when it happens.',
+    params: { frequency: P('Frequency', 60, 12000, 3000, 10, 'Hz', { log: true }), q: P('Q', 0.3, 8, 1.5, 0.01), threshold: P('Threshold', -60, 0, -30, 1, 'dB'), ratio: P('Ratio', 1, 10, 3, 0.1, ':1'), range: P('Max cut', -24, 0, -9, 0.5, 'dB'), attack: P('Attack', 0.5, 50, 5, 0.5, 'ms'), release: P('Release', 20, 800, 120, 5, 'ms') } },
+  bandpass: { name: 'Band-Pass Filter', category: 'eq', tag: 'Filter', desc: 'Keeps only a band around the centre frequency.', params: { frequency: P('Centre', 60, 12000, 1000, 10, 'Hz', { log: true }), q: P('Width (Q)', 0.2, 20, 1, 0.01) } },
+  notch: { name: 'Notch Filter', category: 'eq', tag: 'Filter', desc: 'Removes a narrow band — hum (50/60 Hz) or a ringing resonance.', params: { frequency: P('Frequency', 30, 16000, 60, 1, 'Hz', { log: true }), q: P('Narrowness (Q)', 0.5, 40, 10, 0.1) } },
+  // ---- Dynamics
+  multiband: { name: 'Multiband Compressor', category: 'dynamics', tag: 'Compressor', desc: 'Three bands (low / mid / high) compressed separately, then summed.',
+    params: { lowX: P('Low/mid split', 60, 600, 200, 5, 'Hz', { log: true }), highX: P('Mid/high split', 1500, 10000, 4000, 50, 'Hz', { log: true }), lowThr: P('Low threshold', -50, 0, -24, 1, 'dB'), midThr: P('Mid threshold', -50, 0, -22, 1, 'dB'), highThr: P('High threshold', -50, 0, -26, 1, 'dB'), ratio: P('Ratio', 1, 10, 3, 0.1, ':1'), makeup: P('Makeup', 0, 18, 3, 0.5, 'dB') } },
+  expander: { name: 'Expander', category: 'dynamics', tag: 'Expander', worklet: true, desc: 'Downward expander: makes quiet parts quieter (gentler than a gate).',
+    params: { threshold: P('Threshold', -80, 0, -40, 1, 'dB'), ratio: P('Ratio', 1, 8, 2, 0.1, ':1'), attack: P('Attack', 0.1, 50, 3, 0.1, 'ms'), release: P('Release', 10, 1000, 120, 5, 'ms'), range: P('Range', -80, 0, -30, 1, 'dB') } },
+  transient: { name: 'Transient Shaper', category: 'dynamics', tag: 'Transients', worklet: true, desc: 'More or less attack and sustain, independent of level — punchier drums, softer plucks.',
+    params: { attack: P('Attack', -1, 1, 0.4, 0.01), sustain: P('Sustain', -1, 1, 0, 0.01), speed: P('Speed', 0, 1, 0.5, 0.01, '%', { pct: true }) } },
+  sidechain: { name: 'Sidechain Compressor', category: 'dynamics', tag: 'Sidechain', worklet: true, desc: 'Ducks this track whenever another track (the key, e.g. the kick or the vocal) plays.',
+    params: { source: { label: 'Key track', type: 'track', def: '' }, threshold: P('Threshold', -60, 0, -24, 1, 'dB'), ratio: P('Ratio', 1, 20, 6, 0.1, ':1'), attack: P('Attack', 0.5, 50, 5, 0.5, 'ms'), release: P('Release', 20, 1000, 160, 5, 'ms') } },
+  maximizer: { name: 'Maximizer', category: 'dynamics', tag: 'Limiter', desc: 'Loudness maximizer: lowers the threshold to push level up into a transparent brick-wall ceiling.',
+    params: { threshold: P('Threshold', -18, 0, -4, 0.1, 'dB'), ceiling: P('Ceiling', -3, 0, -0.3, 0.1, 'dB'), release: P('Release', 10, 500, 60, 1, 'ms'), character: P('Warmth', 0, 1, 0.2, 0.01, '%', { pct: true }) } },
+  // ---- Modulation
+  tremolo: { name: 'Tremolo', category: 'modulation', tag: 'Modulation', desc: 'Rhythmic volume pulsing.', params: { rate: P('Rate', 0.1, 20, 5, 0.1, 'Hz'), depth: P('Depth', 0, 1, 0.6, 0.01, '%', { pct: true }), shape: CHOICE('Shape', [['sine', 'Sine'], ['triangle', 'Triangle'], ['square', 'Square']], 'sine') } },
+  vibrato: { name: 'Vibrato', category: 'modulation', tag: 'Modulation', desc: 'Pitch wobble from a modulated delay (fully wet).', params: { rate: P('Rate', 0.1, 12, 5.5, 0.1, 'Hz'), depth: P('Depth', 0, 1, 0.35, 0.01, '%', { pct: true }) } },
+  rotary: { name: 'Rotary Speaker', category: 'modulation', tag: 'Modulation', desc: 'Spinning horn + drum speaker cabinet: doppler pitch, amplitude swirl and stereo motion.',
+    params: { speed: CHOICE('Speed', [['slow', 'Chorale (slow)'], ['fast', 'Tremolo (fast)']], 'slow'), depth: P('Depth', 0, 1, 0.6, 0.01, '%', { pct: true }), mix: MIXP(0.8) } },
+  autopan: { name: 'Auto Pan', category: 'modulation', tag: 'Stereo', desc: 'Moves the sound left and right.', params: { rate: P('Rate', 0.05, 10, 0.5, 0.05, 'Hz'), depth: P('Depth', 0, 1, 0.8, 0.01, '%', { pct: true }) } },
+  // ---- Creative
+  lofi: { name: 'Lo-Fi', category: 'creative', tag: 'Lo-fi', worklet: true, desc: 'Dusty, narrow, slightly crushed sound with tape wobble.',
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), amount: P('Amount', 0, 1, 0.5, 0.01, '%', { pct: true }), bits: P('Bits', 4, 16, 10, 1, 'bit'), tone: P('Tone', 1500, 9000, 4000, 50, 'Hz', { log: true }), wobble: P('Wobble', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  radio: { name: 'Radio', category: 'creative', tag: 'Character', desc: 'Old AM/transistor radio: narrow band, crunchy and a little noisy.', params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.4, 0.01, '%', { pct: true }), noise: P('Noise', 0, 1, 0.2, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  telephone: { name: 'Telephone', category: 'creative', tag: 'Character', desc: 'Phone-line voice: 300 Hz – 3.4 kHz band with a little grit.', params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Grit', 0, 1, 0.25, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  robot: { name: 'Robot Voice', category: 'creative', tag: 'Character', desc: 'Metallic robot: ring modulation plus a short comb resonance.', params: { freq: P('Ring freq', 20, 400, 60, 1, 'Hz', { log: true }), metal: P('Metal', 0, 0.95, 0.5, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  alien: { name: 'Alien Voice', category: 'creative', tag: 'Character', worklet: true, desc: 'Pitched and formant-shifted voice with ring-mod shimmer.', params: { pitch: P('Pitch', -12, 12, 5, 1, 'st'), formant: P('Formant', -6, 6, -3, 0.1, 'st'), ring: P('Ring mod', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  deepVoice: { name: 'Deep Voice', category: 'creative', tag: 'Character', worklet: true, desc: 'Lower, bigger voice: pitch and formants down plus low-end weight.', params: { pitch: P('Pitch', -12, 0, -4, 1, 'st'), formant: P('Formant', -6, 0, -2, 0.1, 'st'), weight: P('Weight', 0, 1, 0.5, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  brightVoice: { name: 'Bright Voice', category: 'creative', tag: 'Character', desc: 'Lighter, airier voice: low cut, presence and air boost with a harmonic exciter.', params: { amount: P('Amount', 0, 1, 0.6, 0.01, '%', { pct: true }), air: P('Air', 0, 1, 0.6, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  glitch: { name: 'Glitch', category: 'creative', tag: 'Glitch', worklet: true, tempoSync: true, desc: 'Random beat-synced repeats, reverses and half-speed drops.',
+    params: { bpm: BPM, division: CHOICE('Grid', [[1, '1 beat'], [0.5, '1/8'], [0.25, '1/16'], [2, '2 beats']], 0.5), chance: P('Chance', 0, 1, 0.4, 0.01, '%', { pct: true }), seed: P('Variation', 1, 99, 7, 1), mix: MIXP(1) } },
+  stutter: { name: 'Stutter', category: 'creative', tag: 'Glitch', worklet: true, tempoSync: true, desc: 'Beat-synced repeats: the start of each window is repeated to fill it (set the Tempo to your song).',
+    params: { bpm: BPM, division: CHOICE('Window', [[1, '1 beat'], [2, '2 beats'], [4, '1 bar'], [0.5, '1/8']], 1), slice: CHOICE('Slice', [[0.25, '1/16'], [0.125, '1/32'], [0.5, '1/8']], 0.25), chance: P('Chance', 0, 1, 0.5, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  vinyl: { name: 'Vinyl', category: 'creative', tag: 'Lo-fi', worklet: true, desc: 'Record-player sound: crackle, hiss, rumble, wow and a softened top end.',
+    params: { crackle: P('Crackle', 0, 1, 0.4, 0.01, '%', { pct: true }), hiss: P('Hiss', 0, 1, 0.2, 0.01, '%', { pct: true }), wow: P('Wow', 0, 1, 0.25, 0.01, '%', { pct: true }), tone: P('Tone', 2000, 16000, 7000, 50, 'Hz', { log: true }), mix: MIXP(1) } },
+  tapestop: { name: 'Tape Stop', category: 'creative', tag: 'Glitch', worklet: true, tempoSync: true, desc: 'Every few bars the music slows to a halt like a tape machine losing power, then snaps back on the next bar (set the Tempo to your song).',
+    params: { bpm: BPM, every: CHOICE('Every', [[1, '1 bar'], [2, '2 bars'], [4, '4 bars'], [8, '8 bars']], 4), length: CHOICE('Stop length', [[0.5, '1/8'], [1, '1 beat'], [2, '2 beats'], [4, '1 bar']], 1), curve: P('Curve', 0, 1, 0.5, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  bitcrusher: { name: 'Bitcrusher', category: 'creative', tag: 'Lo-fi', worklet: true, desc: 'Reduces bit depth and sample rate for digital grit.', params: { bits: P('Bits', 1, 16, 6, 1, 'bit'), downsample: P('Downsample', 1, 40, 6, 1, 'x'), aliasing: P('Aliasing', 0, 1, 0, 0.01, '%', { pct: true }), mix: MIXP(1) } },
+  overdrive: { name: 'Overdrive', category: 'creative', tag: 'Drive', desc: 'Warm amp-style overdrive with a mid push before the clipper.', params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.45, 0.01, '%', { pct: true }), tone: P('Tone', 800, 12000, 4000, 50, 'Hz', { log: true }), output: P('Output', -24, 12, 0, 0.5, 'dB'), mix: MIXP(1) } },
+  fuzz: { name: 'Fuzz', category: 'creative', tag: 'Drive', desc: 'Square-ish, buzzing fuzz.', params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), fuzz: P('Fuzz', 0, 1, 0.7, 0.01, '%', { pct: true }), tone: P('Tone', 500, 10000, 3000, 50, 'Hz', { log: true }), output: P('Output', -24, 6, 0, 0.5, 'dB'), mix: MIXP(1) } },
+});
+
+// Every effect gets a wet/dry Mix. Effects that have no mix of their own get one that the engine applies around them
+// (dry path delayed by the effect's latency) — `autoMix`.
+for (const d of Object.values(EFFECTS)) if (!d.params.mix) { d.params.mix = MIXP(1); d.autoMix = true; }
+
+/** per-effect presets (the Reset button returns to the defaults) */
+const PRE = {
+  autotune: AUTOTUNE_PRESETS_REF(), pitchcorrect: { Gentle: { strength: 0.4, speed: 150 }, Natural: { strength: 0.6, speed: 90 }, Tight: { strength: 0.85, speed: 40 } },
+  pitch: { 'Octave up': { semitones: 12 }, 'Octave down': { semitones: -12 }, 'Chipmunk': { semitones: 7, formant: 3 }, 'Monster': { semitones: -7, formant: -3 } },
+  formant: { Bigger: { formant: -3 }, Smaller: { formant: 3 }, Child: { formant: 5 }, Giant: { formant: -6 } },
+  harmony: { 'Third above': { thirdUp: 0.6, lead: 1 }, 'Octaves': { octaveUp: 0.4, octaveDown: 0.5 }, 'Choir': { thirdUp: 0.4, fifthUp: 0.35, octaveDown: 0.3, width: 1 } },
+  doubler: { Subtle: { amount: 0.3, detune: 0.25 }, Wide: { amount: 0.6, spread: 1 }, Thick: { amount: 0.8, detune: 0.7, delay: 30 } },
+  vocalcomp: { Gentle: { amount: 0.3, speed: 'slow' }, Pop: { amount: 0.6, speed: 'medium' }, 'Rap upfront': { amount: 0.85, speed: 'fast' } },
+  deesser: { Soft: { threshold: -24, amount: 4 }, Standard: { threshold: -28, amount: 8 }, Strong: { threshold: -36, amount: 14 } },
+  gate: { 'Quiet room': { threshold: -55 }, 'Noisy room': { threshold: -38, range: -40 }, 'Tight drums': { threshold: -30, release: 60 } },
+  enhancer: { Subtle: { amount: 0.3 }, Polish: { amount: 0.55 }, Radio: { amount: 0.85, presence: 0.8, air: 0.7 } },
+  clarity: { Light: { amount: 0.3 }, Clear: { amount: 0.6 }, 'Boxy room fix': { amount: 0.8, mudFreq: 400 } },
+  breath: { Light: { reduction: -8 }, Medium: { reduction: -18 }, Remove: { reduction: -40, sensitivity: 0.4 } },
+  saturation: { Warm: { drive: 0.3, mix: 0.5 }, Tape: { drive: 0.5, mix: 0.7 }, Hot: { drive: 0.85, mix: 0.8 } },
+  reverb: { 'Small room': { decay: 0.8, size: 0.3, mix: 0.18 }, 'Big room': { decay: 2.2, size: 0.8, mix: 0.25 } },
+  studioReverb: { Booth: { decay: 0.5, size: 0.2 }, 'Live room': { decay: 1.2, size: 0.5 } },
+  hallReverb: { 'Concert hall': { decay: 3.2 }, Cathedral: { decay: 6, preDelay: 0.06, size: 1 } },
+  plateReverb: { 'Vocal plate': { decay: 1.6, mix: 0.2 }, 'Bright plate': { decay: 2.4, damping: 0.1 } },
+  springReverb: { 'Surf': { decay: 2.6, mix: 0.4 }, 'Amp spring': { decay: 1.6, mix: 0.25 } },
+  shimmer: { Heaven: { decay: 6, shimmer: 0.5, mix: 0.45 }, Subtle: { decay: 3, shimmer: 0.25, mix: 0.25 } },
+  reverseReverb: { Swell: { decay: 2.5, mix: 0.4 }, 'Ghost': { decay: 4, mix: 0.5 } },
+  convolution: { Chamber: { ir: 'chamber' }, Church: { ir: 'church', decay: 5 }, Studio: { ir: 'studio', decay: 0.9 } },
+  earlyRef: { Booth: { size: 0.15 }, Room: { size: 0.45 }, Hall: { size: 0.9, mix: 0.35 } },
+  delay: { '1/8 @ 120': { time: 0.25 }, '1/4 @ 120': { time: 0.5 }, Long: { time: 0.75, feedback: 0.5 } },
+  pingpong: { '1/8 @ 120': { time: 0.25 }, Wide: { time: 0.375, feedback: 0.55 } },
+  dualDelay: { 'Eighth + dotted': { timeL: 0.25, timeR: 0.375 }, Haas: { timeL: 0.02, timeR: 0.035, feedback: 0, mix: 0.4 } },
+  echo: { 'Space echo': { time: 0.42, feedback: 0.55, wow: 0.4 }, Dub: { time: 0.375, feedback: 0.75, tone: 1800 } },
+  analogDelay: { Warm: { feedback: 0.4 }, Dub: { feedback: 0.75, tone: 1500 } },
+  digitalDelay: { Clean: { time: 0.4 }, Rhythmic: { time: 0.3, feedback: 0.5 } },
+  slapback: { Rockabilly: { time: 0.12 }, Tight: { time: 0.07, mix: 0.25 } },
+  reverseDelay: { Dreamy: { time: 0.6, mix: 0.4 }, Short: { time: 0.25 } },
+  multitap: { 'Straight 1/8 @ 120': { tap1: 0.25, tap2: 0.5, tap3: 0.75, tap4: 1 }, Scatter: { tap1: 0.09, tap2: 0.21, tap3: 0.33, tap4: 0.57 } },
+  eq3: { 'Vocal clarity': { low: -2, mid: 1.5, midFreq: 3000, high: 2 }, Warm: { low: 2, high: -2 } },
+  geq: { Smile: { g100: 4, g200: 2, g400: -1, g800: -2, g1600: -1, g3200: 1, g6400: 3, g12800: 4 }, Telephone: { g100: -12, g200: -10, g800: 4, g1600: 5, g6400: -10, g12800: -12 } },
+  parametric: { 'Vocal': { lowCut: 90, f2: 350, g2: -3, f3: 3000, g3: 3, f4: 10000, g4: 2 }, 'Kick punch': { f1: 60, g1: 4, f2: 400, g2: -4, f3: 3500, g3: 3 } },
+  eq5: { 'Vocal': { low: -2, lm: -2, mid: 1, hm: 2.5, high: 2 }, Bass: { low: 3, lm: -2, hm: 1 } },
+  eq8: { Bright: { g6: 2, g7: 3, g8: 4 }, Warm: { g1: 3, g2: 2, g7: -2, g8: -3 } },
+  dynamicEq: { 'De-harsh 3 kHz': { frequency: 3000 }, 'Tame boom 150 Hz': { frequency: 150, q: 1, range: -8 }, 'Soft de-ess': { frequency: 7000, q: 2, range: -10 } },
+  highpass: { 'Rumble cut': { frequency: 60 }, 'Vocal': { frequency: 100 }, 'Thin': { frequency: 300 } },
+  lowpass: { 'Soft top': { frequency: 12000 }, 'Dark': { frequency: 4000 }, 'Muffled': { frequency: 1200 } },
+  bandpass: { Telephone: { frequency: 1500, q: 1.2 }, Narrow: { frequency: 1000, q: 6 } },
+  notch: { 'Hum 50 Hz': { frequency: 50, q: 12 }, 'Hum 60 Hz': { frequency: 60, q: 12 } },
+  compressor: { Gentle: { threshold: -18, ratio: 2, attack: 20 }, Vocal: { threshold: -20, ratio: 4, attack: 8 }, Squash: { threshold: -30, ratio: 10, attack: 2, makeup: 10 } },
+  multiband: { Glue: { ratio: 2 }, Vocal: { lowThr: -20, midThr: -24, highThr: -30, ratio: 3 }, Master: { ratio: 2.5, makeup: 2 } },
+  limiter: { Safe: { gain: 0, ceiling: -1 }, Loud: { gain: 6, ceiling: -0.5 } },
+  expander: { Gentle: { ratio: 1.5, range: -15 }, Tight: { ratio: 4, threshold: -35, range: -50 } },
+  transient: { Punch: { attack: 0.6, sustain: -0.2 }, Soften: { attack: -0.6 }, 'More room': { sustain: 0.6 } },
+  sidechain: { Pump: { threshold: -30, ratio: 10, release: 200 }, 'Duck under vocal': { threshold: -35, ratio: 3, release: 300 } },
+  maximizer: { Streaming: { threshold: -3, ceiling: -1 }, Loud: { threshold: -7, ceiling: -0.3 } },
+  chorus: { Subtle: { mix: 0.25 }, Lush: { depth: 0.8, mix: 0.5 } },
+  flanger: { Jet: { feedback: 0.8 }, Subtle: { depth: 0.3, mix: 0.3 } },
+  phaser: { Slow: { rate: 0.2 }, Funky: { rate: 1.5, feedback: 0.6 } },
+  tremolo: { Slow: { rate: 2 }, Chop: { rate: 8, shape: 'square', depth: 1 } },
+  vibrato: { Subtle: { depth: 0.2 }, Wobbly: { rate: 7, depth: 0.6 } },
+  rotary: { Chorale: { speed: 'slow' }, Tremolo: { speed: 'fast' } },
+  autopan: { Slow: { rate: 0.25 }, Fast: { rate: 4 } },
+  widener: { Wide: { width: 1.6 }, 'Mono to wide': { width: 1.4, haas: 12 } },
+  lofi: { Dusty: { amount: 0.4 }, 'Cassette': { amount: 0.6, wobble: 0.6, bits: 12 }, Crushed: { amount: 0.9, bits: 6 } },
+  radio: { AM: { drive: 0.5, noise: 0.3 }, Clean: { drive: 0.2, noise: 0 } },
+  telephone: { Landline: { drive: 0.2 }, 'Bad line': { drive: 0.6 } },
+  robot: { Classic: { freq: 60, metal: 0.5 }, Dalek: { freq: 30, metal: 0.7 } },
+  alien: { Martian: { pitch: 5, formant: -3 }, Gremlin: { pitch: 9, formant: 4, ring: 0.5 } },
+  deepVoice: { Deep: { pitch: -4 }, Giant: { pitch: -8, formant: -4, weight: 0.8 } },
+  brightVoice: { Airy: { air: 0.8 }, 'Pop sheen': { amount: 0.8 } },
+  glitch: { Light: { chance: 0.25 }, Chaos: { chance: 0.8, division: 0.25 } },
+  stutter: { 'Beat repeat': { division: 1, slice: 0.25 }, Roll: { division: 2, slice: 0.125, chance: 1 } },
+  vinyl: { 'Old record': { crackle: 0.6, hiss: 0.3, wow: 0.3 }, Clean: { crackle: 0.15, hiss: 0.1, wow: 0.1 } },
+  tapestop: { 'End of phrase': { every: 4, length: 1 }, 'Slow drop': { every: 8, length: 4, curve: 0.2 } },
+  bitcrusher: { '8-bit': { bits: 8, downsample: 4 }, Crushed: { bits: 4, downsample: 12 }, 'Retro (aliased)': { bits: 6, downsample: 10, aliasing: 1 } },
+  distortion: { Crunch: { drive: 0.35, type: 'tube' }, Heavy: { drive: 0.8, type: 'hard' } },
+  overdrive: { Light: { drive: 0.25 }, Crunch: { drive: 0.6 } },
+  fuzz: { Vintage: { fuzz: 0.6, tone: 2500 }, Buzz: { fuzz: 0.95, tone: 5000 } },
+};
+function AUTOTUNE_PRESETS_REF() { return null; } // filled after AUTOTUNE_PRESETS is defined (below)
+export const FX_PRESETS = PRE;
 
 export function defaultParams(type) {
   const d = {}; for (const [k, p] of Object.entries(EFFECTS[type].params)) d[k] = p.def; return d;
@@ -206,6 +394,51 @@ export const AUTOTUNE_PRESETS = {
   Chipmunk: { strength: 0.6, speed: 20, formant: 4, shift: 7 },
   'Deep Voice': { strength: 0.6, speed: 30, formant: -3, shift: -5 },
 };
+
+FX_PRESETS.autotune = AUTOTUNE_PRESETS;
+
+// 1.6.5 chain presets (use the new effects) + the preset library categories
+Object.assign(CHAIN_PRESETS, {
+  'K-pop Bright': [['highpass', { frequency: 110 }], ['autotune', { strength: 0.9, speed: 15 }], ['deesser', {}], ['vocalcomp', { amount: 0.6 }], ['clarity', { amount: 0.5 }], ['enhancer', { amount: 0.55, air: 0.8 }], ['doubler', { amount: 0.3, detune: 0.25 }], ['pingpong', { time: 0.25, feedback: 0.3, mix: 0.12 }], ['plateReverb', { mix: 0.2 }]],
+  'K-pop Ballad': [['highpass', { frequency: 90 }], ['pitchcorrect', { strength: 0.65, speed: 70 }], ['vocalcomp', { amount: 0.45, speed: 'slow' }], ['clarity', { amount: 0.45 }], ['delay', { time: 0.4, feedback: 0.25, mix: 0.1 }], ['hallReverb', { mix: 0.25, decay: 2.8 }]],
+  'R&B Silk': [['highpass', { frequency: 85 }], ['autotune', { strength: 0.7, speed: 40 }], ['vocalcomp', { amount: 0.5 }], ['eq5', { low: 1, lm: -2, hm: 1.5, high: 2 }], ['doubler', { amount: 0.3 }], ['chorus', { mix: 0.12, depth: 0.3 }], ['hallReverb', { mix: 0.22, decay: 2.4 }]],
+  'Hip-hop Vocal': [['highpass', { frequency: 100 }], ['gate', { threshold: -48 }], ['vocalcomp', { amount: 0.7, speed: 'fast' }], ['clarity', { amount: 0.4 }], ['saturation', { drive: 0.25, mix: 0.35 }], ['slapback', { time: 0.1, mix: 0.18 }], ['studioReverb', { mix: 0.08 }]],
+  'Trap Hook': [['highpass', { frequency: 110 }], ['autotune', { strength: 1, speed: 3 }], ['vocalcomp', { amount: 0.7, speed: 'fast' }], ['doubler', { amount: 0.45 }], ['pingpong', { time: 0.25, feedback: 0.35, mix: 0.15 }], ['plateReverb', { mix: 0.18 }]],
+  'Rap Upfront': [['highpass', { frequency: 100 }], ['gate', {}], ['vocalcomp', { amount: 0.85, speed: 'fast' }], ['eq3', { mid: 2, midFreq: 3000, high: 2 }], ['saturation', { drive: 0.3, mix: 0.4 }], ['limiter', { gain: 2, ceiling: -1 }]],
+  'Acoustic Natural': [['highpass', { frequency: 70 }], ['pitchcorrect', { strength: 0.4, speed: 140 }], ['vocalcomp', { amount: 0.35, speed: 'slow' }], ['eq3', { low: -1, mid: 0.5, midFreq: 2500, high: 1.5 }], ['studioReverb', { mix: 0.15, decay: 1 }]],
+  'Acoustic Guitar': [['highpass', { frequency: 70 }], ['compressor', { threshold: -18, ratio: 2, attack: 20, makeup: 2 }], ['eq5', { low: -1, lm: -2, hm: 1.5, high: 2 }], ['earlyRef', { size: 0.4, mix: 0.25 }], ['plateReverb', { mix: 0.14 }]],
+  'Rock Vocal': [['highpass', { frequency: 100 }], ['vocalcomp', { amount: 0.7 }], ['overdrive', { drive: 0.2, mix: 0.3, output: -3 }], ['slapback', { time: 0.12, mix: 0.2 }], ['plateReverb', { mix: 0.18 }]],
+  'Lo-Fi Bedroom': [['highpass', { frequency: 150 }], ['vocalcomp', { amount: 0.5 }], ['lofi', { amount: 0.45 }], ['vinyl', { crackle: 0.3, hiss: 0.15, wow: 0.2 }], ['chorus', { mix: 0.2 }], ['reverb', { mix: 0.14, decay: 1 }]],
+  'Cinematic Space': [['highpass', { frequency: 90 }], ['vocalcomp', { amount: 0.4, speed: 'slow' }], ['earlyRef', { size: 0.8, mix: 0.25 }], ['delay', { time: 0.5, feedback: 0.35, mix: 0.12 }], ['shimmer', { mix: 0.3, decay: 5 }]],
+  'Cinematic Whisper': [['highpass', { frequency: 120 }], ['breath', { reduction: -10 }], ['clarity', { amount: 0.5 }], ['reverseReverb', { mix: 0.3 }], ['hallReverb', { mix: 0.25, decay: 3.5 }]],
+  'Podcast Voice': [['highpass', { frequency: 80 }], ['expander', { ratio: 1.8, threshold: -45, range: -18 }], ['deesser', {}], ['vocalcomp', { amount: 0.6 }], ['clarity', { amount: 0.6 }], ['limiter', { gain: 3, ceiling: -1 }]],
+  'Podcast Warm': [['highpass', { frequency: 70 }], ['expander', { ratio: 1.5, threshold: -48, range: -15 }], ['eq3', { low: 2, lowFreq: 140, mid: -1, midFreq: 400, high: 1 }], ['vocalcomp', { amount: 0.5, speed: 'slow' }], ['limiter', { gain: 2, ceiling: -1 }]],
+  'Studio Vocal Pro': [['highpass', { frequency: 90 }], ['pitchcorrect', { strength: 0.6, speed: 80 }], ['breath', { reduction: -12 }], ['deesser', {}], ['vocalcomp', { amount: 0.55 }], ['clarity', { amount: 0.45 }], ['dynamicEq', { frequency: 3000, range: -6 }], ['plateReverb', { mix: 0.15 }], ['limiter', { gain: 0, ceiling: -1 }]],
+});
+export const CHAIN_CATEGORIES = {
+  'K-pop': ['K-pop Bright', 'K-pop Ballad'], 'R&B': ['R&B', 'R&B Silk'], 'Hip-hop': ['Hip-hop Vocal', 'Trap Hook', 'Club Echo', 'Full Drip'],
+  Rap: ['Rap', 'Rap Vocal', 'Rap Upfront'], Pop: ['Pop', 'Modern Pop', 'Bright Voice', 'Wide Vocal', 'Hard Tune'], Acoustic: ['Acoustic Natural', 'Acoustic Guitar', 'Soft Voice'],
+  Rock: ['Rock Vocal', 'Guitar Crunch', 'Vintage'], 'Lo-Fi': ['Lo-Fi', 'Lo-Fi Bedroom', 'Telephone'], Cinematic: ['Cinematic Space', 'Cinematic Whisper', 'Big Room'],
+  Podcast: ['Podcast Voice', 'Podcast Warm'], 'Studio Vocal': ['Studio', 'Studio Vocal Pro', 'Clean', 'Clean Vocal', 'Natural', 'Deep Voice'],
+};
+/** user presets: export/import as a portable JSON file ("lumalab-presets") */
+export function exportPresets(list) { return { format: 'lumalab-presets', version: 1, presets: list.map(u => ({ name: u.name, desc: u.desc || '', color: u.color || '', category: u.category || '', chain: u.chain })) }; }
+export function importPresets(json, existing = []) {
+  const d = typeof json === 'string' ? JSON.parse(json) : json;
+  const arr = Array.isArray(d) ? d : d?.format === 'lumalab-presets' ? d.presets : d?.chain ? [d] : null;
+  if (!arr) throw new Error('Not a LumaLab preset file');
+  const names = new Set(existing.map(u => u.name)), out = [];
+  for (const p of arr) {
+    if (!p || !Array.isArray(p.chain)) continue;
+    // 1.6.5: custom effects travel inside presets as [ 'custom', params, enabled, definition ] (sanitised when applied)
+    const chain = p.chain.filter(c => Array.isArray(c) && (EFFECTS[c[0]] || (c[0] === 'custom' && c[3] && typeof c[3] === 'object'))).map(([t, params, en, c]) => (t === 'custom' ? [t, params && typeof params === 'object' ? params : {}, en !== false, c] : [t, { ...defaultParams(t), ...(params && typeof params === 'object' ? params : {}) }, en !== false]));
+    if (!chain.length) continue;
+    let name = String(p.name || 'Imported preset').slice(0, 40), i = 2; while (names.has(name)) name = `${String(p.name || 'Imported preset').slice(0, 34)} (${i++})`;
+    names.add(name); out.push({ name, desc: String(p.desc || '').slice(0, 80), color: p.color || '', category: p.category || '', chain, created: Date.now(), imported: true });
+  }
+  return out;
+}
+export const duplicateName = (name, existing) => { let i = 2, n = `${name} copy`; while (existing.some(u => u.name === n)) n = `${name} copy ${i++}`; return n.slice(0, 40); };
 
 export const chainFromPreset = name => (CHAIN_PRESETS[name] || []).map(([t, p]) => newFx(t, p));
 

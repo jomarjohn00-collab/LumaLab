@@ -3,6 +3,8 @@ import { $, $$, h, esc, icon, toast, sheet, menu, prompt, confirmDlg, fmtTime } 
 import { app, commit, changed, track, undo, redo, saveProject, snapshotForUndo, newProject } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { recorder, Recorder } from '../audio/recorder.js';
+import { HowlDetector, headroomAdvice } from '../dsp/recdiag.js';
+import { openDiagnostics } from './diagnostics.js';
 import { store, audioRecord } from '../store/db.js';
 import { playNoteLive } from '../audio/instruments.js';
 import { createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
@@ -25,7 +27,7 @@ const headW = () => (innerWidth < 640 ? 152 : 220);
 const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
 const pps = () => app.settings.zoom;
 
-const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx']);
+const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'fxai', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx']);
 const TRACK_EDIT_ACTS = new Set(['mute', 'solo', 'fx', 'arm', 'trackmenu']);
 const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx']);
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
@@ -80,6 +82,7 @@ export function mountStudio(container) {
       <button class="tool" data-act="selfx" title="Effects on the selected track">${icon('fx')}<span>+Fx</span></button>
       <button class="tool pill" data-act="autopitch" title="AutoPitch on the selected track">${icon('wand')}<span>AutoPitch</span></button>
       <button class="tool" data-act="styles" title="Vocal styles">${icon('sparkle')}<span>Styles</span></button>
+      <button class="tool" data-act="fxai" title="LUMA FX AI — describe a sound, get an effect chain">${icon('wand')}<span>FX AI</span></button>
       <button class="tool" data-act="monitor" title="Hear yourself while recording (use headphones)">${icon('headphones')}<span>Monitor</span></button>
     </div>
     <footer class="transport glass">
@@ -122,7 +125,7 @@ function renderHeader() {
   const st = track(app.selectedTrack), ap = st?.fx.find(f => f.type === 'autotune');
   $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !st || st.type !== 'audio';
   $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
-  $('[data-act=selfx]', root).disabled = $('[data-act=styles]', root).disabled = !st;
+  $('[data-act=selfx]', root).disabled = $('[data-act=styles]', root).disabled = $('[data-act=fxai]', root).disabled = !st;
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
   $('[data-act=redo]', root).disabled = !app.history.canRedo;
 }
@@ -404,6 +407,7 @@ async function onClick(e) {
     case 'rename': { const n = await prompt('Rename project', app.project.name); if (n) commit('Rename project', p => (p.name = n)); return; }
     case 'export': return openExportSheet();
     case 'ai': return import('./account.js').then(m => m.openAssistant());
+    case 'fxai': return import('./fxai.js').then(m => m.openFxAI(app.selectedTrack));
     case 'bpm': return editTempo();
     case 'sig': return editSignature();
     case 'key': return editKey();
@@ -414,7 +418,7 @@ async function onClick(e) {
     case 'selfx': return app.selectedTrack && openFxPanel(app.selectedTrack);
     case 'styles': return app.selectedTrack && openFxPanel(app.selectedTrack);
     case 'autopitch': return toggleAutoPitch();
-    case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack)); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
+    case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack), monOpts()); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
     case 'vzoom': { const steps = [0.6, 1, 1.6, 2.6, 4], cur = app.settings.trackScale || 1, i = steps.findIndex(x => x > cur + 0.01); app.saveSettings({ trackScale: steps[i < 0 ? 0 : i] }); renderMain(); toast(`Track height ${Math.round((app.settings.trackScale) * 100)}%`); return; }
@@ -767,6 +771,15 @@ function startLoop() {
 }
 
 /* ---------- recording ---------- */
+/** open options from the saved input settings (1.6.5: processing toggles + optional peak protection) */
+export const recOpts = (o = {}) => { const st = app.settings; return { deviceId: st.inputDeviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic,
+  processing: { echoCancellation: !!st.aec, noiseSuppression: !!st.ns, autoGainControl: !!st.agc }, peakProtect: !!st.peakProtect, ...o }; };
+const monOpts = () => ({ mode: app.settings.monitorMode || 'fx', volume: app.settings.monitorVolume ?? 0.8 });
+const RECORD_PURPOSES = { music: ['Music / instrument (clean, nothing added)', { aec: false, ns: false, agc: false }], voice: ['Voice / podcast (noise suppression + auto gain)', { aec: false, ns: true, agc: true }], noisy: ['Noisy room / call quality (everything on)', { aec: true, ns: true, agc: true }] };
+const purposeOf = st => Object.entries(RECORD_PURPOSES).find(([, [, v]]) => !!st.aec === v.aec && !!st.ns === v.ns && !!st.agc === v.agc)?.[0] || 'custom';
+let accentCache = ''; const accent = () => (accentCache ||= getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c');
+app.addEventListener('settings', () => { accentCache = ''; });
+const howl = new HowlDetector(); let howlBuf = null, howlAt = 0;
 async function ensureMic() {
   const state = await micPermission();
   if (state === 'granted') return true;
@@ -787,7 +800,7 @@ async function openInput() {
   if (!(await ensureMic())) return false;
   try {
     const st = app.settings;
-    await recorder.open({ deviceId: st.inputDeviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic });
+    await recorder.open(recOpts());
     if (st.inputDeviceId && recorder.deviceId !== st.inputDeviceId) toast('Saved input not found — using the default microphone');
     bindRecorderEvents();
     return true;
@@ -806,9 +819,10 @@ function bindRecorderEvents() {
     const list = e.detail, st = app.settings;
     if (!recorder.isOpen && st.inputLabel && list.some(d => d.label === st.inputLabel)) return;
     const back = list.find(d => d.label && d.label === st.inputLabel && d.deviceId !== recorder.deviceId);
-    if (back && recorder.state === 'idle') { toast(`${back.label} reconnected`); app.saveSettings({ inputDeviceId: back.deviceId }); await recorder.open({ deviceId: back.deviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic }); renderRecPanel(); }
+    if (back && recorder.state === 'idle') { toast(`${back.label} reconnected`); app.saveSettings({ inputDeviceId: back.deviceId }); await recorder.open(recOpts({ deviceId: back.deviceId })); renderRecPanel(); }
   });
   recorder.addEventListener('data', e => { if (live) { live.peaks.push(e.detail); } });
+  recorder.addEventListener('changed', () => toast('The audio device configuration changed — check Input & recording'));
 }
 
 function recordTarget() {
@@ -829,13 +843,13 @@ async function toggleRecord() {
   const t = recordTarget();
   refreshStudio();
   const strip = engine.graph.strip(t.id);
-  recorder.setMonitoring(app.settings.monitoring, strip);
+  recorder.setMonitoring(app.settings.monitoring, strip, monOpts());
   const from = engine.pos;
   live = { trackId: t.id, from, pos: from, peaks: new LivePeaks(engine.ctx.sampleRate), el: null };
   const lane = $(`.tl-row[data-track="${t.id}"] .tl-lane`, root);
   if (lane) { live.el = h(`<div class="clip live" style="left:${from * pps()}px;width:2px;--c:${t.color}"><div class="clip-name">Recording…</div><canvas></canvas></div>`); lane.appendChild(live.el); }
   try { navigator.wakeLock?.request('screen').then(l => (live.wake = l)).catch(() => { }); } catch { /* */ }
-  await recorder.start(from, { countInBars: app.settings.countIn });
+  await recorder.start(from, { countInBars: app.settings.countIn, meta: { projectId: app.project.id, projectName: app.project.name, trackId: t.id } });
   renderRecPanel(true);
   updateTransport();
 }
@@ -855,6 +869,7 @@ async function finishRecording() {
   const skip = Math.min(Math.max(0, latency), res.channels[0].length / res.sampleRate - 0.05);
   const id = uid('aud');
   await store.putAudio(audioRecord(id, `Take ${new Date().toLocaleTimeString()}`, res.sampleRate, res.channels));
+  recorder.discardBackup(res.takeId); // the take is safely stored: drop its crash backup
   const buf = new AudioBuffer({ numberOfChannels: res.channels.length, length: res.channels[0].length, sampleRate: res.sampleRate });
   res.channels.forEach((c, i) => buf.copyToChannel(c, i));
   engine.cacheBuffer(id, buf);
@@ -865,7 +880,8 @@ async function finishRecording() {
   app.selectedClip = clip.id;
   engine.pos = res.timelineStart + clip.duration;
   refreshStudio();
-  toast(`Recorded ${clip.duration.toFixed(1)} s${recorder.clipped ? ' — input clipped, lower the gain' : ''}`);
+  const st2 = res.stats || {};
+  toast(`Recorded ${clip.duration.toFixed(1)} s${st2.clipped || recorder.clipped ? ' — input clipped, lower the gain' : ''}${st2.dropouts ? ` — ${st2.dropouts} dropout(s) detected, see Diagnostics` : ''}`, st2.dropouts ? 5000 : 2600);
   saveProject({ quiet: true });
 }
 
@@ -878,14 +894,16 @@ function renderRecPanel(force) {
   panel.dataset.open = '1';
   const st = app.settings;
   panel.innerHTML = `<div class="rp-top"><span class="rp-dot"></span><span class="rp-state" id="rp-state">Ready</span><span class="mono rp-timer" id="rp-timer">00:00.0</span>
-      <span class="spacer"></span><button class="btn ghost sm" data-rp="pause">${icon('pause')}<span>Pause</span></button><button class="btn danger sm" data-rp="stop">${icon('stop')}<span>Stop</span></button></div>
+      <span class="spacer"></span><button class="icon-btn sm" data-rp="diag" title="Audio diagnostics" aria-label="Audio diagnostics">${icon('gauge')}</button><button class="btn ghost sm" data-rp="pause">${icon('pause')}<span>Pause</span></button><button class="btn danger sm" data-rp="stop">${icon('stop')}<span>Stop</span></button></div>
     <canvas class="rp-wave" id="rp-wave"></canvas>
     <div class="rp-row"><span class="small muted rp-dev" title="Input device">${icon(/usb/i.test(recorder.deviceLabel || '') ? 'usb' : 'mic')} ${esc(recorder.deviceLabel || 'Microphone')}</span>
       <label class="rp-gain small">Gain <input type="range" min="0" max="4" step="0.01" value="${st.inputGain}" id="rp-gain"></label>
-      <div class="meter h" id="rp-meter"><i></i><b class="clipled"></b></div></div>`;
+      <div class="meter h" id="rp-meter"><i></i><b class="clipled"></b></div></div>
+    <div class="small muted rp-status" id="rp-status"></div>`;
   $('#rp-gain', panel).oninput = e => { recorder.setGain(+e.target.value); app.saveSettings({ inputGain: +e.target.value }); };
   panel.onclick = e => {
     const b = e.target.closest('[data-rp]'); if (!b) return;
+    if (b.dataset.rp === 'diag') return openDiagnostics();
     if (b.dataset.rp === 'stop') finishRecording();
     else if (recorder.state === 'paused') recorder.resume().then(() => { $('[data-rp=pause] span', panel).textContent = 'Pause'; });
     else if (recorder.state === 'recording') { recorder.pause(); $('[data-rp=pause] span', panel).textContent = 'Resume'; }
@@ -916,12 +934,26 @@ function updateRecPanel() {
   const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth * dpr, hh = cv.clientHeight * dpr;
   if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
   const g = cv.getContext('2d'); g.clearRect(0, 0, w, hh);
-  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c'; g.lineWidth = 2 * dpr; g.beginPath();
+  g.strokeStyle = accent(); g.lineWidth = 2 * dpr; g.beginPath(); // (1.6.5: cached — getComputedStyle every frame forced style recalculation while recording)
   for (let x = 0; x < w; x++) { const v = waveBuf[Math.floor(x / w * waveBuf.length)] || 0; const y = hh / 2 - v * hh * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); }
   g.stroke();
   const m = $('#rp-meter', panel), db = 20 * Math.log10(Math.max(1e-5, recorder.peak));
   m.firstElementChild.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%';
   m.classList.toggle('clip', !!recorder.clipped);
+  const stl = $('#rp-status', panel);
+  if (stl) { const i = recorder.info || {}, sx = recorder.stats || {}; stl.textContent = `${i.inputRate ? (i.inputRate / 1000) + ' kHz' : (engine.ctx.sampleRate / 1000) + ' kHz'} · ${recorder.channels === 2 ? 'stereo' : 'mono'}${i.resampling ? ' · resampled' : ''}${sx.clipped ? ` · clipped ×${sx.clipped}` : ''}${sx.dropouts ? ` · dropouts ×${sx.dropouts}` : ''}`; }
+  checkHowl();
+}
+
+/** feedback protection: while monitoring, a sustained narrow howl mutes the monitor (not the recording) */
+function checkHowl() {
+  if (!recorder.monitoring || !recorder.analyser) return;
+  const now = performance.now(); if (now - howlAt < 100) return; howlAt = now;
+  howlBuf ||= new Float32Array(recorder.analyser.frequencyBinCount);
+  if (howl.push(recorder.spectrum(howlBuf))) {
+    recorder.setMonitoring(false); app.saveSettings({ monitoring: false }); howl.count = 0;
+    toast('Feedback detected — monitoring was turned off. Use headphones to monitor.', 5000); renderHeader();
+  }
 }
 
 /* ---------- input sheet ---------- */
@@ -936,11 +968,26 @@ export async function openInputSheet() {
     <div class="meter h big" id="in-meter"><i></i><b class="clipled"></b></div>
     <canvas class="rp-wave" id="in-wave"></canvas>
     <div class="toggles">
-      <label class="switch"><input type="checkbox" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones (with track FX)</label>
+      <label class="switch"><input type="checkbox" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones</label>
       <label class="switch"><input type="checkbox" id="in-st" ${st.recordChannels === 2 ? 'checked' : ''}><span></span>Record in stereo (if the device supports it)</label>
       <label class="switch"><input type="checkbox" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic (call quality). Off = hear the song on your earbuds and record with the phone or USB mic</label>
     </div>
-    <p class="small muted">Use headphones while monitoring to avoid feedback. Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
+    <p class="small" id="in-advice"></p>
+    <div class="grid2">
+      <label class="ctl"><span>Monitoring</span><select class="field" id="in-monmode"><option value="fx" ${(st.monitorMode || 'fx') === 'fx' ? 'selected' : ''}>With the track's effects</option><option value="direct" ${st.monitorMode === 'direct' ? 'selected' : ''}>Direct — lowest latency (no effects)</option></select></label>
+      <label class="ctl"><span>Monitor volume <b id="in-mvv">${Math.round((st.monitorVolume ?? 0.8) * 100)}%</b></span><input type="range" id="in-monvol" min="0" max="1" step="0.01" value="${st.monitorVolume ?? 0.8}"></label>
+      <label class="ctl"><span>Recording purpose</span><select class="field" id="in-purpose">${Object.entries(RECORD_PURPOSES).map(([k, [l]]) => `<option value="${k}" ${purposeOf(st) === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="custom" ${purposeOf(st) === 'custom' ? 'selected' : ''} disabled>Custom</option></select></label>
+      <label class="ctl"><span>Recording quality</span><select class="field" id="in-rate"><option value="auto" ${st.sampleRate === 'auto' ? 'selected' : ''}>Auto (device default)</option><option value="mic" ${st.sampleRate === 'mic' ? 'selected' : ''}>Match the microphone${recorder.info?.inputRate ? ` (${recorder.info.inputRate / 1000} kHz)` : ''}</option><option value="44100" ${String(st.sampleRate) === '44100' ? 'selected' : ''}>44.1 kHz</option><option value="48000" ${String(st.sampleRate) === '48000' ? 'selected' : ''}>48 kHz</option></select></label>
+    </div>
+    <div class="toggles">
+      <label class="switch"><input type="checkbox" id="in-ns" ${st.ns ? 'checked' : ''}><span></span>Noise suppression (browser)</label>
+      <label class="switch"><input type="checkbox" id="in-aec" ${st.aec ? 'checked' : ''}><span></span>Echo cancellation (browser)</label>
+      <label class="switch"><input type="checkbox" id="in-agc" ${st.agc ? 'checked' : ''}><span></span>Automatic gain control (browser)</label>
+      <label class="switch"><input type="checkbox" id="in-protect" ${st.peakProtect ? 'checked' : ''}><span></span>Peak protection — a limiter just below 0 dBFS before recording (changes the take only on peaks that would clip)</label>
+    </div>
+    <p class="small muted" id="in-info"></p>
+    <p class="small muted">Use headphones while monitoring to avoid feedback (LumaLab turns monitoring off if it hears a feedback howl). Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
+    <div class="row-end"><button class="btn ghost sm" id="in-diag">${icon('gauge')} Diagnostics</button></div>
   </div>`, { title: 'Input & recording', onClose: () => { cancelAnimationFrame(loop); if (recorder.state === 'idle') recorder.setMonitoring(false); } });
   const fill = async () => {
     const list = await Recorder.listInputs(), sel = $('#in-dev', s.body);
@@ -954,29 +1001,58 @@ export async function openInputSheet() {
   $('#in-dev', s.body).onchange = async e => {
     const id = e.target.value, label = e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '';
     app.saveSettings({ inputDeviceId: id, inputLabel: label });
-    await recorder.open({ deviceId: id, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: !!app.settings.btMic });
-    recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack));
-    toast(`Input: ${recorder.deviceLabel}`);
+    await recorder.open(recOpts({ deviceId: id }));
+    recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts());
+    toast(`Input: ${recorder.deviceLabel}`); showInfo();
   };
   $('#in-gain', s.body).oninput = e => { const v = +e.target.value; recorder.setGain(v); app.saveSettings({ inputGain: v }); $('#in-gv', s.body).textContent = `${(20 * Math.log10(Math.max(1e-4, v))).toFixed(1)} dB`; };
-  $('#in-mon', s.body).onchange = e => { app.saveSettings({ monitoring: e.target.checked }); recorder.setMonitoring(e.target.checked, engine.graph.strip(app.selectedTrack)); };
-  $('#in-st', s.body).onchange = async e => { app.saveSettings({ recordChannels: e.target.checked ? 2 : 1 }); await recorder.open({ deviceId: app.settings.inputDeviceId, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: !!app.settings.btMic }); };
-  $('#in-bt', s.body).onchange = async e => { app.saveSettings({ btMic: e.target.checked }); await recorder.open({ deviceId: app.settings.inputDeviceId, channels: app.settings.recordChannels, gain: app.settings.inputGain, bluetoothMic: e.target.checked }); toast(e.target.checked ? 'Recording from the Bluetooth headset mic' : 'Song plays on your earbuds, recording from the phone mic'); };
-  recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack));
+  const reopen = async () => { await recorder.open(recOpts()); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
+  const showInfo = () => { const i = recorder.info || {}, el = $('#in-info', s.body); if (!el) return;
+    const ml = recorder.monitorLatencyMs();
+    el.textContent = `Microphone: ${i.inputRate ? i.inputRate / 1000 + ' kHz' : 'rate not reported'} · engine ${engine.ctx.sampleRate / 1000} kHz${i.resampling ? ' (resampled)' : ''} · ${i.channelCount || '?'} ch · input latency ${i.latency != null ? Math.round(i.latency * 1000) + ' ms' : 'not reported'}${app.settings.monitoring && ml != null ? ` · monitoring ≈ ${ml} ms${ml > 40 ? ' — high, use Direct mode / wired headphones' : ''}` : ''}`; };
+  $('#in-mon', s.body).onchange = e => { app.saveSettings({ monitoring: e.target.checked }); recorder.setMonitoring(e.target.checked, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
+  $('#in-monmode', s.body).onchange = e => { app.saveSettings({ monitorMode: e.target.value }); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
+  $('#in-monvol', s.body).oninput = e => { const v = +e.target.value; app.saveSettings({ monitorVolume: v }); recorder.setMonitorVolume(v); $('#in-mvv', s.body).textContent = Math.round(v * 100) + '%'; };
+  $('#in-purpose', s.body).onchange = async e => { const v = RECORD_PURPOSES[e.target.value]?.[1]; if (!v) return; app.saveSettings(v); for (const k of ['ns', 'aec', 'agc']) $('#in-' + k, s.body).checked = v[k]; await reopen(); };
+  for (const k of ['ns', 'aec', 'agc']) $('#in-' + k, s.body).onchange = async e => { app.saveSettings({ [k]: e.target.checked }); $('#in-purpose', s.body).value = purposeOf(app.settings); await reopen(); };
+  $('#in-protect', s.body).onchange = async e => { app.saveSettings({ peakProtect: e.target.checked }); await reopen(); toast(e.target.checked ? 'Peak protection on' : 'Peak protection off — the recording is untouched'); };
+  $('#in-rate', s.body).onchange = async e => { await changeSampleRate(e.target.value); showInfo(); };
+  $('#in-diag', s.body).onclick = () => openDiagnostics();
+  $('#in-st', s.body).onchange = async e => { app.saveSettings({ recordChannels: e.target.checked ? 2 : 1 }); await reopen(); };
+  $('#in-bt', s.body).onchange = async e => { app.saveSettings({ btMic: e.target.checked }); await reopen(); toast(e.target.checked ? 'Recording from the Bluetooth headset mic' : 'Song plays on your earbuds, recording from the phone mic'); };
+  recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo();
   $('#in-meter', s.body).onclick = () => (recorder.clipped = false);
-  let loop = 0;
+  let loop = 0, adviceTick = 0;
   const buf = new Float32Array(2048);
   const draw = () => {
     loop = requestAnimationFrame(draw);
     if (!s.el.isConnected) { cancelAnimationFrame(loop); recorder.removeEventListener('devices', onDev); return; }
+    if (++adviceTick % 15 === 0) { const a = headroomAdvice(recorder.stats.peakHold || recorder.peak), el = $('#in-advice', s.body); if (el) { el.textContent = a.text; el.className = 'small ' + (a.level === 'clip' || a.level === 'hot' ? 'warn' : 'muted'); } recorder.stats.peakHold *= 0.9; }
     const m = $('#in-meter', s.body), db = 20 * Math.log10(Math.max(1e-5, recorder.peak));
     m.firstElementChild.style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%'; m.classList.toggle('clip', !!recorder.clipped);
     const cv = $('#in-wave', s.body); recorder.waveform(buf);
     const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth * dpr, hh = cv.clientHeight * dpr; if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
-    const g = cv.getContext('2d'); g.clearRect(0, 0, w, hh); g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent'); g.lineWidth = 2 * dpr; g.beginPath();
+    const g = cv.getContext('2d'); g.clearRect(0, 0, w, hh); g.strokeStyle = accent(); g.lineWidth = 2 * dpr; g.beginPath();
     for (let x = 0; x < w; x++) { const v = buf[Math.floor(x / w * buf.length)] || 0, y = hh / 2 - v * hh * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
   };
   draw();
+}
+
+/**
+ * Recording quality: rebuild the audio engine at a chosen rate, or at the microphone's own rate ("mic") so the browser
+ * does not resample the input (a cause of crackling on some Android devices). Not while recording.
+ */
+export async function changeSampleRate(value) {
+  if (recorder.state !== 'idle') return toast('Stop recording first');
+  const micRate = recorder.info?.inputRate;
+  app.saveSettings({ sampleRate: value, ...(value === 'mic' && micRate ? { micRate } : {}) });
+  const rate = value === 'mic' ? micRate : value === 'auto' ? undefined : Number(value);
+  if (value === 'mic' && !micRate) { toast("The microphone doesn't report its sample rate here — keeping the current rate"); return; }
+  if (rate && engine.ctx?.sampleRate === rate) return toast(`Already running at ${rate / 1000} kHz`);
+  const wasOpen = recorder.isOpen; recorder.close();
+  await engine.restart({ latencyHint: app.settings.latencyHint, sampleRate: rate, outputDeviceId: app.settings.outputDeviceId });
+  if (wasOpen) { await recorder.open(recOpts()); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); }
+  toast(`Audio engine now runs at ${engine.ctx.sampleRate / 1000} kHz`);
 }
 
 /* ---------- mixer ---------- */
@@ -996,7 +1072,8 @@ function renderMixer(main) {
     <div class="mx-row master"><div class="mx-top"><span class="mx-n">M</span><span class="mx-name">Master</span>
       <button class="fx-chip ${m.fx.some(f => f.enabled) ? 'has' : ''}" data-act="masterfx">${m.fx.some(f => f.enabled) ? 'Fx ' + m.fx.filter(f => f.enabled).length : '+ Fx'}</button></div>
       <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, m.volume))).toFixed(1)}</span></div>
-      <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div></div>
+      <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
+      <div class="small mono mx-lufs" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div></div>
     <button class="mx-row mastering-row" data-go="mastering"><span>${icon('master')}</span><div><b>Mastering</b><small>${ms.enabled ? `${esc(ms.preset)} · ${ms.intensity}` : 'Off — tap to master your mix'}</small></div>${icon('chevron')}</button>
     <button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Add track</button></div>`;
   let pushed = null;
@@ -1033,8 +1110,11 @@ function updateMeters() {
     const [l, r] = vals.get(id), bars = el.children, pc = v => Math.max(0, Math.min(100, (20 * Math.log10(Math.max(1e-5, v)) + 60) / 60 * 100)) + '%';
     const k = el.classList.contains('vert') ? 'height' : 'width'; bars[0].style[k] = pc(l); bars[1].style[k] = pc(r); el.classList.toggle('clip', obj.clip);
   }
+  const lu = $('[data-lufs]', root);
+  if (lu && (++lufsTick % 6 === 0)) { const v = g.readLoudness(); lu.textContent = v == null || !Number.isFinite(v) ? '—' : v.toFixed(1); const [l, r] = vals.get('master') || [0, 0], pk = Math.max(l, r); masterPeakHold = Math.max(masterPeakHold * 0.97, pk); $('[data-mpeak]', root).textContent = masterPeakHold > 1e-5 ? (20 * Math.log10(masterPeakHold)).toFixed(1) : '—'; }
   return; set;
 }
+let lufsTick = 0, masterPeakHold = 0;
 
 export function stopAllAudio() { if (recorder.state !== 'idle') finishRecording(); engine.stop(); updateTransport(); }
 export function studioKey(e) {
@@ -1091,7 +1171,7 @@ function renderInspector() {
       <div class="row-gap"><button class="chip ${t.mute ? 'on' : ''}" data-imute>Mute</button><button class="chip ${t.solo ? 'on' : ''}" data-isolo>Solo</button><button class="chip" data-iup>Move up</button><button class="chip" data-idown>Move down</button></div>
       <div class="meter st" data-meter="${t.id}"><i></i><i></i><b class="clipled"></b></div>
       <h3>Effects rack ${t.fxPreset ? `<small class="muted">${esc(t.fxPreset.replace(/^u:/, '★ '))}</small>` : ''}</h3>
-      <div class="insp-fx">${t.fx.map(f => `<label class="insp-fxrow"><input type="checkbox" data-ifx="${f.id}" ${f.enabled ? 'checked' : ''}><span>${esc(EFFECTS[f.type]?.name || f.type)}</span><small class="muted">${esc(EFFECTS[f.type]?.tag || '')}</small></label>`).join('') || '<p class="muted small">No effects.</p>'}</div>
+      <div class="insp-fx">${t.fx.map(f => `<label class="insp-fxrow"><input type="checkbox" data-ifx="${f.id}" ${f.enabled ? 'checked' : ''}><span>${esc((f.type === 'custom' ? f.custom?.name : EFFECTS[f.type]?.name) || f.type)}</span><small class="muted">${esc(f.type === 'custom' ? 'Custom FX' : EFFECTS[f.type]?.tag || '')}</small></label>`).join('') || '<p class="muted small">No effects.</p>'}</div>
       ${t.fx.length ? `<label class="ctl"><span>Blend <b data-iblv>${Math.round((t.fxBlend ?? 1) * 100)}%</b></span><input type="range" min="0" max="100" step="1" value="${Math.round((t.fxBlend ?? 1) * 100)}" data-iblend></label>` : ''}
       <div class="row-gap"><select class="field" data-ipreset><option value="">Apply preset…</option>${Object.keys(CHAIN_PRESETS).map(n => `<option>${esc(n)}</option>`).join('')}</select><button class="btn sm primary" data-iopenfx>Edit effects</button></div></div>`;
   } else if (inspTab === 'mixer') {

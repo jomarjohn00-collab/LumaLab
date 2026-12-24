@@ -1,19 +1,41 @@
 // Mixer graph shared by live playback and offline rendering:
 //   clip sources -> strip.input -> [track FX chain] -> volume -> pan -> mute/solo -> (meters) -> master.input
 //   master.input -> [master FX chain] -> master volume -> (meters) -> destination
-import { buildChain, disposeChain } from './effects.js';
+import { buildChain, disposeChain, when } from './effects.js';
 import { audibleTrackIds } from '../model/project.js';
+import { customSignature, fxTailSeconds } from '../model/custom-fx.js';
 
-const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0]));
+const EFFECT_SYNC = new Set(['glitch', 'stutter', 'tapestop']);
+const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0, f.type === 'custom' ? customSignature(f.custom || { slots: [] }) : 0]));
+/** 1.6.5: crossfade time for chain rebuilds (bypass, add, remove, reorder) — short enough to feel instant, long enough not to click */
+export const XFADE = 0.012;
 
 export class MixGraph {
-  constructor(ctx, { meters = true, destination } = {}) {
+  constructor(ctx, { meters = true, destination, smooth } = {}) {
     this.ctx = ctx; this.meters = meters; this.strips = new Map();
+    // smooth: crossfade chain rebuilds and let removed effects ring out (live playback). Offline renders build once.
+    this.smooth = smooth ?? (typeof AudioContext !== 'undefined' && ctx instanceof AudioContext);
     const m = this.master = {};
     m.input = ctx.createGain(); m.post = ctx.createGain(); m.volume = ctx.createGain();
-    this._blendNodes(m); m.chain = buildChain(ctx, [], m.input, m.wet); m.sig = fxSignature([]);
+    this._blendNodes(m); this._newChain(m, []); m.sig = fxSignature([]);
     m.post.connect(m.volume).connect(destination || ctx.destination);
-    if (meters) this._attachMeters(m, m.volume);
+    if (meters) { this._attachMeters(m, m.volume); this._attachLoudness(m, m.volume); }
+  }
+
+  /** 1.6.5 live loudness: K-weighting (BS.1770 shelf + high-pass) -> ~370 ms analysers = momentary loudness */
+  _attachLoudness(obj, node) {
+    const ctx = this.ctx, shelf = ctx.createBiquadFilter(), hp = ctx.createBiquadFilter(), sp = ctx.createChannelSplitter(2);
+    shelf.type = 'highshelf'; shelf.frequency.value = 1681; shelf.gain.value = 4; hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = 0.5;
+    node.connect(shelf).connect(hp).connect(sp);
+    obj.kL = ctx.createAnalyser(); obj.kR = ctx.createAnalyser(); obj.kL.fftSize = obj.kR.fftSize = 16384;
+    sp.connect(obj.kL, 0); sp.connect(obj.kR, 1); obj.kBuf = new Float32Array(16384);
+  }
+  /** momentary loudness in LUFS (−∞ when silent), or null without a loudness tap */
+  readLoudness(obj = this.master) {
+    if (!obj?.kL) return null;
+    let sum = 0;
+    for (const an of [obj.kL, obj.kR]) { an.getFloatTimeDomainData(obj.kBuf); let e = 0; for (let i = 0; i < obj.kBuf.length; i++) e += obj.kBuf[i] * obj.kBuf[i]; sum += e / obj.kBuf.length; }
+    return sum > 1e-10 ? -0.691 + 10 * Math.log10(sum) : -Infinity;
   }
 
   /** chain Blend (wet/dry): input -> [chain] -> wet -> post, and input -> latency-matched delay -> dry -> post */
@@ -51,24 +73,43 @@ export class MixGraph {
     s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
     s.post.connect(s.volume).connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    this._blendNodes(s); s.chain = buildChain(ctx, track.fx, s.input, s.wet); s.sig = fxSignature(track.fx); s.dryDelay.delayTime.value = s.chain.latency;
+    this._blendNodes(s); this._newChain(s, track.fx); s.sig = fxSignature(track.fx); s.dryDelay.delayTime.value = s.chain.latency;
     this.strips.set(track.id, s);
     return s;
   }
 
+  /** every chain hangs off its own input gate: obj.input -> gate -> [effects] -> obj.wet */
+  _newChain(obj, fx) {
+    const gate = this.ctx.createGain(); obj.input.connect(gate);
+    obj.chain = buildChain(this.ctx, fx, gate, obj.wet); obj.chain.gate = gate; obj.chain.fx = fx;
+    return obj.chain;
+  }
+
+  /**
+   * Structural change (bypass toggle, effect added / removed / reordered, routing change). 1.6.5: instead of tearing the
+   * old chain down mid-waveform (a click), the new chain is built beside it and the INPUTS crossfade over ~12 ms; the
+   * old chain keeps running until its reverb / delay tails have rung out, then it is disposed.
+   */
   _rebuild(obj, fx) {
-    disposeChain(obj.chain);
-    try { obj.input.disconnect(); } catch { /* */ }
-    obj.input.connect(obj.dryDelay);
-    obj.chain = buildChain(this.ctx, fx, obj.input, obj.wet); obj.dryDelay.delayTime.value = obj.chain.latency;
-    obj.sig = fxSignature(fx);
+    const old = obj.chain, ctx = this.ctx;
+    if (!this.smooth || !old?.gate) {
+      disposeChain(old); try { old?.gate?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
+      this._newChain(obj, fx); obj.dryDelay.delayTime.value = obj.chain.latency; obj.sig = fxSignature(fx); return;
+    }
+    const t = when(ctx), nu = this._newChain(obj, fx);
+    nu.gate.gain.setValueAtTime(0, t); nu.gate.gain.linearRampToValueAtTime(1, t + XFADE);
+    old.gate.gain.cancelScheduledValues(t); old.gate.gain.setValueAtTime(old.gate.gain.value, t); old.gate.gain.linearRampToValueAtTime(0, t + XFADE);
+    obj.dryDelay.delayTime.value = nu.latency; obj.sig = fxSignature(fx);
+    const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0);
+    (obj.retired ??= []).push(old);
+    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
   }
 
   _updateParams(obj, fx) {
     const enabled = (fx || []).filter(f => f.enabled);
     for (let i = 0; i < enabled.length; i++) {
       const inst = obj.chain.instances.find(x => x.id === enabled[i].id);
-      if (inst && inst.update({ ...enabled[i].params }) === false) return false;
+      if (inst && inst.update({ ...enabled[i].params }, enabled[i]) === false) return false;
     }
     return true;
   }
@@ -77,7 +118,7 @@ export class MixGraph {
   sync(project) {
     const ctx = this.ctx, live = ctx instanceof AudioContext;
     const audible = audibleTrackIds(project);
-    const set = (p, v) => (live ? p.setTargetAtTime(v, ctx.currentTime, 0.02) : (p.value = v));
+    const set = (p, v) => (live ? p.setTargetAtTime(v, when(ctx), 0.02) : (p.value = v));
     for (const t of project.tracks) {
       let s = this.strips.get(t.id);
       if (!s) s = this._createStrip(t);
@@ -90,7 +131,7 @@ export class MixGraph {
       set(s.mute.gain, audible.has(t.id) ? 1 : 0);
     }
     for (const [id, s] of this.strips) if (!project.tracks.some(t => t.id === id)) {
-      disposeChain(s.chain); try { s.mute.disconnect(); s.input.disconnect(); } catch { /* */ }
+      disposeChain(s.chain); for (const c of s.retired || []) { clearTimeout(c.timer); disposeChain(c); } try { s.mute.disconnect(); s.input.disconnect(); } catch { /* */ }
       this.strips.delete(id);
     }
     const m = this.master;
@@ -98,13 +139,39 @@ export class MixGraph {
     else if (!this._updateParams(m, project.master.fx)) this._rebuild(m, project.master.fx);
     const mb = project.master.fxBlend ?? 1; set(m.wet.gain, mb); set(m.dry.gain, 1 - mb);
     set(m.volume.gain, project.master.volume);
+    this._wireSidechains();
+  }
+
+  /** every effect instance (unwrapping auto-mix wrappers) with the strip it lives on */
+  *instances() {
+    for (const [id, s] of [...this.strips, ['master', this.master]]) for (const i of s.chain?.instances || []) {
+      yield { strip: id, inst: i.inner || i, outer: i };
+      for (const x of i.slots || []) yield { strip: id, inst: x.inst.inner || x.inst, outer: x.inst }; // custom FX slots
+    }
+  }
+
+  /** 1.6.5 sidechain compressor: feed the key track's post-fader signal into input 1 of the worklet */
+  _wireSidechains() {
+    for (const { strip, inst } of this.instances()) {
+      if (inst.sidechainFrom === undefined) continue;
+      const src = inst.sidechainFrom && inst.sidechainFrom !== strip ? this.strips.get(inst.sidechainFrom) : null;
+      if (inst._keyNode === (src?.mute || null)) continue;
+      if (inst._keyNode) { try { inst._keyNode.disconnect(inst.node, 0, 1); } catch { /* */ } inst._keyNode = null; }
+      // refuse a loop (the key track is itself ducked by this track): Web Audio would silence the cycle
+      const loops = src && [...this.instances()].some(x => x.strip === inst.sidechainFrom && x.inst.sidechainFrom === strip);
+      if (src && !loops) { src.mute.connect(inst.node, 0, 1); inst._keyNode = src.mute; }
+    }
+  }
+
+  /** 1.6.5 tempo-synced effects (stutter, glitch, tape stop): align their beat grid with the song position */
+  syncTempo(when, songPos) {
+    for (const { inst } of this.instances()) if (inst.tempoSync || (inst.node && EFFECT_SYNC.has(inst.type))) inst.node?.port.postMessage({ sync: { at: when, songPos } });
   }
 
   trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency; }
 
   dispose() {
-    for (const s of this.strips.values()) disposeChain(s.chain);
-    disposeChain(this.master.chain);
+    for (const s of [...this.strips.values(), this.master]) { disposeChain(s.chain); for (const c of s.retired || []) { clearTimeout(c.timer); disposeChain(c); } }
     try { this.master.volume.disconnect(); } catch { /* */ }
   }
 }
@@ -154,6 +221,7 @@ export function automationValue(points, time, def) {
 }
 /** schedule every track's volume/pan lane onto its strip from timeline second `from` (at context time `when`) */
 export function scheduleAutomation(ctx, graph, project, when, from, { rate = 1, until = Infinity } = {}) {
+  if (!project) return;
   for (const t of project.tracks) {
     const s = graph.strip(t.id); if (!s) continue;
     for (const [lane, param] of [['volume', s.volume.gain], ['pan', s.pan.pan]]) {
@@ -166,6 +234,7 @@ export function scheduleAutomation(ctx, graph, project, when, from, { rate = 1, 
 }
 /** stop automation: drop scheduled ramps and return to the fader values */
 export function clearAutomation(ctx, graph, project) {
+  if (!project) return; // engine stopped before any project was opened (first launch)
   for (const t of project.tracks) {
     const s = graph.strip(t.id); if (!s || !t.auto) continue;
     for (const [lane, param, v] of [['volume', s.volume.gain, t.volume], ['pan', s.pan.pan, t.pan]]) {

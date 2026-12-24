@@ -13,8 +13,8 @@ const files = []; const walk = d => { for (const f of readdirSync(d)) { const p 
 let bad = 0;
 for (const f of files.filter(f => f.endsWith('.js'))) {
   const code = readFileSync(f, 'utf8');
-  for (const m of code.matchAll(/(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|new URL\(\s*['"](\.[^'"]+)['"]\s*,\s*import\.meta\.url|importScripts\(\s*['"](\.[^'"]+)['"]/g)) {
-    const spec = m[1] || m[2] || m[3]; const target = resolve(dirname(f), spec);
+  for (const m of code.matchAll(/(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|new URL\(\s*['"](\.[^'"]+)['"]\s*,\s*import\.meta\.url|importScripts\(\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
+    const spec = m[1] || m[2] || m[3] || m[4]; const target = resolve(dirname(f), spec);
     if (!existsSync(target)) { console.error(`✗ ${relative(dist, f)} -> ${spec} not found`); bad++; }
   }
 }

@@ -15,6 +15,8 @@ const TASKS: Record<string, string> = {
   explain: 'Explain the named audio effect or term simply, what its parameters do, and typical vocal settings.',
   organize: 'Suggest how to organize this project: track names, colours, order, grouping and a session checklist.',
   free: 'Answer the user\'s music-production question.',
+  // 1.6.5 LUMA FX AI: machine-readable chain; the app validates every type/param against its own catalogue
+  fxchain: 'Design a LumaLab effect chain for the requested sound. Reply with ONLY minified JSON, no prose, shaped {"chain":[{"type":"<effect id>","params":{"<param>":<number|string>},"why":"<one sentence>"}],"notes":"<optional one sentence>"}. Use only effect ids and parameter names listed in context.effects, at most 8 effects, in signal-flow order (cleanup, pitch, EQ/dynamics, character, modulation, delay, reverb, limiter). If context.analysis exists it holds real measurements of the track (dBFS, Hz); use them, otherwise do not claim anything about the audio.',
 };
 
 Deno.serve(async (req) => {
@@ -29,11 +31,11 @@ Deno.serve(async (req) => {
   const now = Date.now(), h = (hits.get(user.id) ?? []).filter(t => now - t < 60000); if (h.length >= 12) return json({ error: 'Rate limit: 12 requests per minute' }, 429); h.push(now); hits.set(user.id, h);
   const task = TASKS[String(body.task)] ? String(body.task) : 'free';
   const question = typeof body.question === 'string' ? body.question.slice(0, 800) : '';
-  const context = JSON.stringify(body.context ?? {}).slice(0, 6000);
+  const context = JSON.stringify(body.context ?? {}).slice(0, task === 'fxchain' ? 12000 : 6000);
   const sys = 'You are the assistant inside LumaLab Studio, a mobile/desktop multitrack music studio (recording, AutoPitch, Pitch Correction, Studio/Hall/Plate reverb, Delay, Tape Echo, Chorus, Flanger, Phaser, 3-band and Graphic EQ, Compressor, De-Esser, Noise Gate, Distortion, Saturation, Stereo Widener, Limiter, Vocal Enhancer, Harmony; mastering presets Universal, Warm, Balanced, Vocal, Hip-Hop, Pop, R&B, Electronic, Acoustic). Be concise and concrete (numbers, settings, steps). Use short Markdown lists. Never claim you changed the project yourself.';
   let r: Response;
   try {
-    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ model, max_tokens: 600, messages: [{ role: 'system', content: sys }, { role: 'user', content: `Task: ${TASKS[task]}\nProject: ${context}\nQuestion: ${question || '(none)'}` }] }), signal: AbortSignal.timeout(25000) });
+    r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ model, max_tokens: task === 'fxchain' ? 900 : 600, messages: [{ role: 'system', content: sys }, { role: 'user', content: `Task: ${TASKS[task]}\nProject: ${context}\nQuestion: ${question || '(none)'}` }] }), signal: AbortSignal.timeout(25000) });
   } catch { return json({ error: 'AI provider unreachable' }, 502); }
   if (!r.ok) return json({ error: `AI provider error (${r.status})` }, 502);
   const j = await r.json();

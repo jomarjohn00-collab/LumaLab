@@ -14,10 +14,11 @@ import { parseRoute, storedSessionUsable } from './model/social-rules.js';
 // phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
 const NAV = [
   ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
-  ['effects', 'Effects', 'fx'], ['mastering', 'Mastering', 'master'], ['people', 'Search', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
+  ['effects', 'Effects', 'fx'], ['splitter', 'Splitter', 'stems'], ['mastering', 'Mastering', 'master'], ['people', 'Search', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
 ];
 const social = () => import('./ui/social.js'); // social/cloud screens load only when opened
-const mounts = { home: mountHome, studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings, account: el => import('./ui/account.js').then(m => m.mountAccount(el)), // account/cloud code loads only when used
+const splitterUi = () => import('./ui/splitter.js'); // Splitter (and its worker/model) loads only when opened
+const mounts = { home: mountHome, splitter: el => splitterUi().then(m => m.mountSplitter(el)), studio: mountStudio, projects: mountProjects, effects: mountEffects, mastering: mountMastering, settings: mountSettings, account: el => import('./ui/account.js').then(m => m.mountAccount(el)), // account/cloud code loads only when used
   people: el => social().then(m => m.mountPeople(el)), inbox: el => social().then(m => m.mountInbox(el)),
   profile: el => social().then(m => m.mountProfile(el, app.route?.username || '')), join: el => social().then(m => m.mountJoin(el, app.route?.token || '')),
 };
@@ -35,6 +36,7 @@ export function navigate(view, { push = true, route = null } = {}) {
   app.route = route || { view };
   if (app.view === 'studio' && view !== 'studio') { unmountStudio(); if (window.__lumalabSocial) social().then(m => m.unmountStudioCollab()); }
   if (app.view === 'mastering' && view !== 'mastering') stopMasteringPreview();
+  if (app.view === 'splitter' && view !== 'splitter') splitterUi().then(m => m.unmountSplitter());
   app.view = view;
   $$('#nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === view));
   const el = $('#view');
@@ -108,6 +110,8 @@ async function boot() {
   // save when the app goes to the background (Android may kill it afterwards)
   document.addEventListener('visibilitychange', () => { if (document.hidden && app.project && app.dirty) saveProject({ quiet: true }); });
   window.addEventListener('pagehide', () => { if (app.project && app.dirty) saveProject({ quiet: true }); });
+  // 1.6.5: warn before closing the tab in the middle of a take (the audio so far is also backed up every few seconds)
+  window.addEventListener('beforeunload', e => { if (window.__lumalabRecording?.()) { e.preventDefault(); e.returnValue = ''; } });
 
   if (isNative()) {
     document.documentElement.classList.add('native');

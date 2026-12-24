@@ -18,6 +18,7 @@ FAKE = r"""
     my_invitations: () => [{ id: 's9', project_id: 'p9', project_name: 'Duet', role: 'contributor', message: 'add a verse', inviter_username: 'bob', created_at: new Date().toISOString() }],
     project_invitations: () => [], project_members: () => [], my_shared_projects: () => [],
     invite_user_to_project: () => 's10', respond_to_invite: () => null, project_role: () => 'owner',
+    verified_users: a => (a.p_ids || []).filter(id => id === 'u2').map(id => ({ id })), am_i_app_admin: () => false,  // 1.6.5
   };
   class Q { constructor(t) { this.t = t; this.f = []; this.op = 'select'; this.one = false; }
     select(c, o) { if (o?.head) this.head = true; return this; } eq(k, v) { this.f.push(r => r[k] === v); return this; } order() { return this; } limit() { return this; }
@@ -111,11 +112,14 @@ async def main():
         await page.goto(f'http://127.0.0.1:{PORT}/#people'); await page.wait_for_selector('.auth, [data-q]')
         if await page.locator('.auth').count() == 0:
             await page.fill('.people [data-q]', 'bob'); await page.wait_for_selector('.people .person'); ok('@bob' in await page.inner_text('.people [data-results]'), 'people search result')
+            ok(await page.locator('.people [data-results] .vbadge').count() == 1, 'verified blue check in search results (1.6.5)')
             await page.click('.people .person .person-meta'); await page.wait_for_selector('.prof-head'); ok('#/u/bob' in page.url and 'Follows you' in await page.inner_text('.prof-head'), 'profile page via #/u/bob')
+            ok(await page.locator('.prof-head .vbadge').count() >= 1, 'verified blue check on the profile page (1.6.5)')
             await page.click('.prof-head [data-follow]'); await page.wait_for_timeout(300); ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._db.follows.length") == 1, 'follow')
         await page.evaluate("(() => { const d = window.LUMALAB_TEST_CLOUD._db; d.profiles.push({ id: 'u2', username: 'bob', display_name: 'Bob B' }); d.notifications.push({ id: 'n1', user_id: 'u1', actor: 'u2', type: 'invite', share_id: 's9', project_id: 'p9', body: 'Duet', read_at: null, created_at: new Date().toISOString() }); })()")
         await page.goto(f'http://127.0.0.1:{PORT}/#inbox'); await page.wait_for_selector('.inbox .note')
         t = await page.inner_text('.inbox'); ok('@bob invited you to Duet' in t and 'Contributor' in t and 'add a verse' in t, 'invitation notification with role + message')
+        ok(await page.locator('.inbox .vbadge').count() >= 1, 'verified blue check in notifications (1.6.5)')
         ok(await page.inner_text('#nav [data-badge=inbox]') == '1', 'unread badge')
         await page.click('.inbox [data-acc]'); await page.wait_for_timeout(400)
         ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.some(c => c[0] === 'respond_to_invite' && c[1].p_share === 's9' && c[1].p_accept === true)"), 'accept goes through respond_to_invite (server grants access)')

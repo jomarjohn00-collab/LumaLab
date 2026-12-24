@@ -3,15 +3,16 @@ import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, f
 import { app, openProject, newProject, saveProject, commit, track, restoreVersion } from '../state.js';
 import { store, audioRecord } from '../store/db.js';
 import { engine } from '../audio/engine.js';
-import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip } from '../model/project.js';
-import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS } from '../model/effects-def.js';
+import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip, addAudioClip } from '../model/project.js';
+import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS, CHAIN_CATEGORIES, exportPresets, importPresets } from '../model/effects-def.js';
 import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
-import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset } from './fxpanel.js';
+import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset, addCustom } from './fxpanel.js';
+import { exportCustomFx, importCustomFx } from '../model/custom-fx.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
 import { MEDIA_ACCEPT } from '../model/media.js';
 import { renderMix, master, encode, suggestMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
-import { Recorder } from '../audio/recorder.js';
+import { Recorder, recoverableTakes } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
 import { t, LANGS } from '../i18n.js';
 
@@ -22,6 +23,7 @@ export async function mountHome(el) {
   const projects = await store.listProjects();
   const rec = await store.listRecovery();
   const recoverable = rec.filter(r => { const p = projects.find(x => x.id === r.id); return !p || r.time > p.updated + 1000; });
+  const takes = await recoverableTakes().catch(() => []); // 1.6.5: recordings interrupted before they were saved
   el.innerHTML = `<div class="home">
     <header class="home-top"><span class="home-hello">Studio</span><span class="spacer"></span>
       <button class="icon-btn" data-goto="people" aria-label="Search people">${icon('search')}</button><button class="icon-btn badge-host" data-goto="inbox" aria-label="Notifications">${icon('bell')}<i class="badge" data-badge="inbox" hidden></i></button><button class="icon-btn" data-goto="account" aria-label="Account">${icon('user')}</button><button class="icon-btn" data-goto="settings" aria-label="Settings">${icon('settings')}</button></header>
@@ -32,18 +34,22 @@ export async function mountHome(el) {
       <p class="muted">${t('Your voice deserves a studio.')}</p></div>
     </section>
     ${recoverable.map(r => `<div class="banner glass warn"><div><b>Unsaved changes found</b><small>“${esc(r.project.name)}” · ${fmtDate(r.time)} — LumaLab closed before saving.</small></div><button class="btn primary sm" data-recover="${r.id}">Recover</button><button class="btn ghost sm" data-discard="${r.id}">Discard</button></div>`).join('')}
+    ${takes.map(t => `<div class="banner glass warn"><div><b>Unfinished recording found</b><small>${t.seconds.toFixed(1)} s${t.meta.projectName ? ` in “${esc(t.meta.projectName)}”` : ''} · ${fmtDate(t.time)} — the recording was interrupted before it was saved.</small></div><button class="btn primary sm" data-take="${t.take}">Recover</button><button class="btn ghost sm" data-droptake="${t.take}">Discard</button></div>`).join('')}
     <section class="quick">
       <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>${t('Record vocals')}</b><small>${t('New session, ready to record')}</small></button>
       <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
       <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')} · MP4 too</small><input type="file" accept="${MEDIA_ACCEPT}" hidden data-q="import"></label>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
+    <button class="banner glass fx-link" data-goto="splitter">${icon('stems')}<div><b>Splitter</b><small>Separate the vocals and the music of any song — then sing over it or remix it</small></div>${icon('chevron')}</button>
     <button class="banner glass fx-link" data-goto="effects">${icon('fx')}<div><b>Effects & vocal presets</b><small>AutoPitch, reverbs, EQ, compressor and 20+ presets — preview them on your track</small></div>${icon('chevron')}</button>
     <section><div class="sec-head"><h2>${t('Recent projects')}</h2><button class="link" data-goto="projects">${t('See all')}</button></div>
       <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || `<p class="muted">${t('Nothing yet — your sessions will appear here.')}</p>`}</div></section>
   </div>`;
   el.onclick = async e => {
-    const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard]'); if (!b || b.tagName === 'INPUT') return;
+    const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard],[data-take],[data-droptake]'); if (!b || b.tagName === 'INPUT') return;
+    if (b.dataset.droptake) { if (await confirmDlg('Discard recording?', 'The unfinished recording is deleted.', { ok: 'Discard', danger: true })) { await store.clearTake(b.dataset.droptake); mountHome(el); } return; }
+    if (b.dataset.take) { await recoverTake(takes.find(t => t.take === b.dataset.take)); return; }
     if (b.dataset.goto) return go(b.dataset.goto);
     if (b.dataset.open) { const p = await store.getProject(b.dataset.open); if (p) { await openProject(p); go('studio'); } return; }
     if (b.dataset.recover) { const r = await store.getRecovery(b.dataset.recover); await store.saveProject(r.project); await openProject(r.project); toast('Project recovered'); go('studio'); return; }
@@ -54,6 +60,21 @@ export async function mountHome(el) {
     if (q === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
   };
   $('[data-q=import]', el).onchange = async e => { if (!e.target.files[0]) return; await newProject(e.target.files[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of e.target.files) await importAudioFile(f, { newTrack: true }); };
+}
+
+/** put a recovered take back: on its original track/project when it still exists, otherwise in a new project */
+async function recoverTake(t) {
+  if (!t) return;
+  let p = t.meta.projectId && (await store.getProject(t.meta.projectId));
+  if (p) await openProject(p); else { await newProject(`Recovered ${new Date(t.time).toLocaleDateString()}`); p = app.project; }
+  const id = uid('aud');
+  await store.putAudio(audioRecord(id, `Recovered take ${new Date(t.time).toLocaleTimeString()}`, t.sampleRate, t.channels));
+  commit('Recover take', pr => {
+    let tr = pr.tracks.find(x => x.id === t.meta.trackId) || createTrack(pr, 'audio', 'Recovered take');
+    addAudioClip(pr, tr.id, id, t.meta.timelineStart || 0, t.channels[0].length / t.sampleRate, 'Recovered take');
+  });
+  await saveProject({ quiet: true }); await store.clearTake(t.take);
+  toast(`Recovered ${t.seconds.toFixed(1)} s`); go('studio');
 }
 
 const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
@@ -68,6 +89,7 @@ export function openCreateSheet() {
     <button class="nt" data-c="bass"><span class="nt-ic" style="--c:#3d8bff">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
     <label class="nt"><span class="nt-ic" style="--c:#8b5cff">${icon('upload')}</span><b>Import</b><small>Audio files, or the sound of an MP4/MOV/WebM video</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple></label>
     <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
+    <button class="nt" data-c="splitter"><span class="nt-ic" style="--c:#22c3e6">${icon('stems')}</span><b>Splitter</b><small>Separate vocals and music of a song</small></button>
   </div>${app.project ? `<p class="small muted">Adds to a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+ Track</b> in the Studio.</p>` : ''}`, { title: 'Create' });
   s.body.onclick = async e => {
     const b = e.target.closest('[data-c]'); if (!b) return; s.close(); const c = b.dataset.c;
@@ -75,6 +97,7 @@ export function openCreateSheet() {
     if (c === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); }); go('studio'); }
     if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const t = createTrack(p, c); addPatternClip(p, t.id, 'notes', 0); }); go('studio'); }
     if (c === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
+    if (c === 'splitter') go('splitter');
   };
   $('input[type=file]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
 }
@@ -185,27 +208,60 @@ export function mountEffects(el) {
   const ql = q.toLowerCase(), ups = app.settings.userPresets || [];
   const styleList = STYLE_GROUPS.flatMap(g => g.styles).filter(x => !q || (x.name + ' ' + x.desc).toLowerCase().includes(ql));
   const myList = ups.filter(u => !q || u.name.toLowerCase().includes(ql));
-  const rec = q ? [] : (app.settings.recentFx || []).map(id => id.startsWith('s:') ? { k: 'style', id: id.slice(2), n: id.slice(2), t: 'Style' } : id.startsWith('u:') ? ups.some(u => 'u:' + u.name === id) && { k: 'upreset', id: id.slice(2), n: id.slice(2), t: 'My preset' } : EFFECTS[id] ? { k: 'fx', id, n: EFFECTS[id].name, t: EFFECTS[id].tag } : CHAIN_PRESETS[id] ? { k: 'preset', id, n: id, t: 'Preset' } : null).filter(Boolean).slice(0, 8);
+  const cfx = app.settings.customFx || [], cfxList = cfx.filter(c => !q || (c.name + ' ' + c.category + ' ' + c.desc).toLowerCase().includes(ql));
+  const rec = q ? [] : (app.settings.recentFx || []).map(id => id.startsWith('s:') ? { k: 'style', id: id.slice(2), n: id.slice(2), t: 'Style' } : id.startsWith('c:') ? cfx.some(c => 'c:' + c.name === id) && { k: 'custom', id: id.slice(2), n: id.slice(2), t: 'Custom FX' } : id.startsWith('u:') ? ups.some(u => 'u:' + u.name === id) && { k: 'upreset', id: id.slice(2), n: id.slice(2), t: 'My preset' } : EFFECTS[id] ? { k: 'fx', id, n: EFFECTS[id].name, t: EFFECTS[id].tag } : CHAIN_PRESETS[id] ? { k: 'preset', id, n: id, t: 'Preset' } : null).filter(Boolean).slice(0, 8);
   const recentHtml = rec.length ? `<section><h2>Recently used</h2><div class="chips">${rec.map(r => `<button class="chip" data-${r.k}="${esc(r.id)}">${esc(r.n)} <small class="muted">${esc(r.t)}</small></button>`).join('')}</div></section>` : '';
   el.innerHTML = `<div class="effects">
     <div class="sec-head"><h1>Effects</h1></div>
     <label class="search glass">${icon('search')}<input placeholder="Search effects" value="${esc(q)}" data-search></label>
+    <button class="banner glass fx-link" data-fxai>${icon('wand')}<div><b>LUMA FX AI</b><small>Describe a sound (“warm R&B vocal”, “remove background noise”, “cinematic reverb”) and get an editable effect chain</small></div>${icon('chevron')}</button>
     <p class="small muted">${app.project ? `Tap an effect to add it to <b>${esc(track(app.selectedTrack)?.name || 'the master bus')}</b>. Change the target by selecting a track in the Studio.` : 'Open a project to add effects to a track.'}</p>
-    <div class="chips cats"><button class="chip" data-jump="styles">Vocal styles</button>${ups.length ? '<button class="chip" data-jump="mine">My presets</button>' : ''}${FX_CATEGORIES.map(c => `<button class="chip" data-jump="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip" data-jump="presets">Presets</button></div>
+    <div class="chips cats"><button class="chip" data-jump="styles">Vocal styles</button><button class="chip" data-jump="custom">My custom FX</button><button class="chip" data-jump="mine">My presets</button>${FX_CATEGORIES.map(c => `<button class="chip" data-jump="${c.id}">${esc(c.name)}</button>`).join('')}<button class="chip" data-jump="presets">Presets</button></div>
     ${recentHtml}
     ${favList.length ? `<section><h2>Favorites</h2><div class="fx-grid">${favList.map(tile).join('')}</div></section>` : ''}
     ${styleList.length ? `<section id="cat-styles"><h2>Vocal styles</h2><p class="small muted">One-tap vocal sounds. Fine-tune the Intensity knob in the track's effects.</p>${STYLE_GROUPS.map(g => { const l = g.styles.filter(x => styleList.includes(x)); return l.length ? `<h3 class="small muted">${esc(g.name)}</h3><div class="fx-grid">${l.map(x => `<button class="fx-tile glass preset" data-style="${esc(x.name)}"><span class="tag">Style</span><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></button>`).join('')}</div>` : ''; }).join('')}</section>` : ''}
-    ${myList.length ? `<section id="cat-mine"><h2>My presets</h2><div class="fx-grid">${myList.map(u => `<div class="fx-tile glass preset" style="--pc:${u.color || 'var(--accent)'}"><button class="fx-add" data-upreset="${esc(u.name)}"><span class="tag">My preset</span><b>${esc(u.name)}</b>${u.desc ? `<small class="pdesc">${esc(u.desc)}</small>` : ''}<small>${u.chain.map(([t]) => EFFECTS[t]?.name || t).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="user:${esc(u.name)}" aria-label="Preview ${esc(u.name)}">${icon('play')}</button><button class="icon-btn sm" data-upedit="${esc(u.name)}" aria-label="Edit ${esc(u.name)}">${icon('edit')}</button></span></div>`).join('')}</div></section>` : ''}
-    <section id="cat-presets"><h2>Vocal chain presets</h2><p class="small muted">Complete effect chains — applying one replaces the track's current chain (undo is available).</p>
-      <div class="fx-grid">${Object.entries(CHAIN_PRESETS).filter(([n]) => !q || n.toLowerCase().includes(q.toLowerCase())).map(([n, chain]) => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${chain.map(([t]) => EFFECTS[t].name).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="preset:${esc(n)}" aria-label="Preview ${esc(n)}">${icon('play')}</button></span></div>`).join('')}</div></section>
-    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'pitch' ? `<p class="small muted">AutoPitch presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
+    <section id="cat-custom"><div class="sec-head"><h2>My custom FX</h2><div class="row-gap">
+        <button class="btn primary sm" data-cnew>${icon('plus')}<span>Build</span></button>
+        <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".json,application/json" hidden data-cimport></label>
+        <button class="btn ghost sm" data-cexport ${cfx.length ? '' : 'disabled'}>${icon('download')}<span>Export all</span></button></div></div>
+      <p class="small muted">Build your own effects from any of the 71 effects: stack and reorder them, serial or parallel, a mix per slot and macro knobs. Free and unlimited.</p>
+      ${cfxList.length ? `<div class="fx-grid">${cfxList.map(c => `<div class="fx-tile glass preset" ${c.color ? `style="--pc:${esc(c.color)}"` : ''}><button class="fx-add" data-custom="${esc(c.name)}"><span class="tag">${esc(c.category || 'Custom FX')}</span><b>${esc(c.name)}</b>${c.desc ? `<small class="pdesc">${esc(c.desc)}</small>` : ''}<small>${c.slots.map(x => EFFECTS[x.type]?.name || x.type).join(c.routing === 'parallel' ? ' + ' : ' → ')}${c.macros.length ? ` · ${c.macros.length} macro${c.macros.length > 1 ? 's' : ''}` : ''}</small></button><div class="tile-acts"><button class="icon-btn sm" data-cedit="${esc(c.name)}" aria-label="Edit">${icon('edit')}</button><button class="icon-btn sm danger" data-cdel="${esc(c.name)}" aria-label="Delete">${icon('trash')}</button></div></div>`).join('')}</div>`
+        : `<p class="small muted">${q ? 'No custom effects match.' : 'Nothing yet — tap Build to make your first one.'}</p>`}</section>
+    <section id="cat-mine"><div class="sec-head"><h2>My presets</h2><div class="row-gap">
+        <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".json,application/json" hidden data-pimport></label>
+        <button class="btn ghost sm" data-pexport ${ups.length ? '' : 'disabled'}>${icon('download')}<span>Export all</span></button></div></div>
+      ${myList.length ? `<div class="fx-grid">${myList.map(u => `<div class="fx-tile glass preset" style="--pc:${u.color || 'var(--accent)'}"><button class="fx-add" data-upreset="${esc(u.name)}"><span class="tag">${esc(u.category || 'My preset')}</span><b>${esc(u.name)}</b>${u.desc ? `<small class="pdesc">${esc(u.desc)}</small>` : ''}<small>${u.chain.map(([t]) => EFFECTS[t]?.name || t).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="user:${esc(u.name)}" aria-label="Preview ${esc(u.name)}">${icon('play')}</button><button class="icon-btn sm" data-upedit="${esc(u.name)}" aria-label="Edit ${esc(u.name)}">${icon('edit')}</button></span></div>`).join('')}</div>`
+        : `<p class="small muted">${q ? 'No saved presets match.' : 'Create one with “Save as preset” in a track’s effects, or import a .json preset file someone shared with you.'}</p>`}</section>
+    <section id="cat-presets"><h2>Preset library</h2><p class="small muted">Complete effect chains by genre — applying one replaces the track's current chain (undo is available).</p>
+      ${Object.entries(CHAIN_CATEGORIES).map(([cat, names]) => { const l = names.filter(n => !q || (n + ' ' + cat).toLowerCase().includes(ql)); return l.length ? `<h3 class="small muted">${esc(cat)}</h3><div class="fx-grid">${l.map(n => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">${esc(cat)}</span><b>${esc(n)}</b><small>${CHAIN_PRESETS[n].map(([t]) => EFFECTS[t].name).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="preset:${esc(n)}" aria-label="Preview ${esc(n)}">${icon('play')}</button></span></div>`).join('')}</div>` : ''; }).join('')}
+      ${(() => { const inCat = new Set(Object.values(CHAIN_CATEGORIES).flat()), rest = Object.keys(CHAIN_PRESETS).filter(n => !inCat.has(n) && (!q || n.toLowerCase().includes(ql))); return rest.length ? `<h3 class="small muted">More</h3><div class="fx-grid">${rest.map(n => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${CHAIN_PRESETS[n].map(([t]) => EFFECTS[t].name).join(' → ')}</small></button></div>`).join('')}</div>` : ''; })()}</section>
+    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'vocal' ? `<p class="small muted">AutoPitch presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
   </div>`;
   const s = $('[data-search]', el);
   s.oninput = () => { el.dataset.q = s.value; const pos = s.selectionStart; mountEffects(el); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(pos, pos); };
+  $('[data-pimport]', el).onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const add = importPresets(await f.text(), app.settings.userPresets || []); if (!add.length) return toast('No usable presets in that file');
+      app.saveSettings({ userPresets: [...add, ...(app.settings.userPresets || [])] }); toast(`Imported ${add.length} preset${add.length > 1 ? 's' : ''}`); mountEffects(el); }
+    catch (err) { toast(err.message || 'Could not read that file'); }
+  };
+  $('[data-cimport]', el).onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try { const add = importCustomFx(await f.text(), app.settings.customFx || []); if (!add.length) return toast('No usable custom effects in that file');
+      app.saveSettings({ customFx: [...add, ...(app.settings.customFx || [])] }); toast(`Imported ${add.length} custom effect${add.length > 1 ? 's' : ''}`); mountEffects(el); }
+    catch (err) { toast(err.message || 'Could not read that file'); }
+  };
   el.onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
+    const tgtNow = () => (app.project ? (track(app.selectedTrack) ? app.selectedTrack : 'master') : '');
+    if (b.dataset.cnew !== undefined) return import('./fxbuilder.js').then(m => m.openFxBuilder({ targetId: tgtNow(), onDone: () => mountEffects(el) }));
+    if (b.dataset.cedit) { const c = (app.settings.customFx || []).find(x => x.name === b.dataset.cedit); return c && import('./fxbuilder.js').then(m => m.openFxBuilder({ def: c, savedName: c.name, targetId: tgtNow(), onDone: () => mountEffects(el) })); }
+    if (b.dataset.cdel) { const n = b.dataset.cdel; return confirmDlg('Delete custom FX?', `“${n}” will be removed from My custom FX. Tracks that use it keep their copy.`, { ok: 'Delete', danger: true }).then(ok => { if (!ok) return; app.saveSettings({ customFx: (app.settings.customFx || []).filter(c => c.name !== n) }); toast(`Deleted “${n}”`); mountEffects(el); }); }
+    if (b.dataset.cexport !== undefined) { const blob = new Blob([JSON.stringify(exportCustomFx(app.settings.customFx || []), null, 2)], { type: 'application/json' }); return shareOrDownload(blob, 'LumaLab custom FX.json'); }
     if (b.dataset.jump) return $(`#cat-${b.dataset.jump}`, el)?.scrollIntoView({ behavior: 'smooth' });
     if (b.dataset.upedit) return editUserPreset(b.dataset.upedit, () => mountEffects(el));
+    if (b.dataset.fxai !== undefined) { if (!app.project) { toast('Open or create a project first'); return go('projects'); } if (!track(app.selectedTrack)) return toast('Select a track in the Studio first'); return import('./fxai.js').then(m => m.openFxAI(app.selectedTrack)); }
+    if (b.dataset.pexport !== undefined) { const blob = new Blob([JSON.stringify(exportPresets(app.settings.userPresets || []), null, 2)], { type: 'application/json' }); return shareOrDownload(blob, 'LumaLab presets.json'); }
     if (b.dataset.preview) {
       if (!app.project) { toast('Open or create a project first'); return go('projects'); }
       const tgt = track(app.selectedTrack) ? app.selectedTrack : 'master', [kind, ...rest] = b.dataset.preview.split(':');
@@ -220,6 +276,7 @@ export function mountEffects(el) {
     if (b.dataset.preset) applyPreset(target, b.dataset.preset);
     if (b.dataset.style) { if (target === 'master') { toast('Select a vocal track in the Studio first'); return; } applyStyle(target, b.dataset.style); }
     if (b.dataset.upreset) applyUserPreset(target, b.dataset.upreset);
+    if (b.dataset.custom) addCustom(target, b.dataset.custom);
     const keep = [el, el.parentElement, document.scrollingElement].map(x => [x, x?.scrollTop]); mountEffects(el); keep.forEach(([x, y]) => { if (x) x.scrollTop = y; });
   };
 }

@@ -1,11 +1,12 @@
 // Web Audio implementations of every effect in model/effects-def.js. Each builder works on any BaseAudioContext
 // (live AudioContext and OfflineAudioContext for export/mastering) and returns
 //   { input, output, update(params) -> bool (false = needs rebuild), latency (seconds), dispose() }
-import { generateImpulse, driveCurve } from '../dsp/generators.js';
+import { generateImpulse, driveCurve, shaperGain } from '../dsp/generators.js';
 import { Psola } from '../dsp/psola.js';
 import { DelayLinePitchShifter } from '../dsp/pitchshift.js';
 import { dbToLin } from '../dsp/dynamics.js';
-import { HARMONY_VOICES } from '../model/effects-def.js';
+import { HARMONY_VOICES, EFFECTS } from '../model/effects-def.js';
+import { resolveSlots, parallelWeights, rackLatency } from '../model/custom-fx.js';
 
 const workletReady = new WeakMap();
 export function ensureWorklets(ctx) {
@@ -27,13 +28,58 @@ function impulse(ctx, p) {
   return b;
 }
 
-const set = (param, v, ctx) => { try { param.setTargetAtTime(v, ctx.currentTime, 0.015); } catch { param.value = v; } };
+// 1.6.5 (zipper-free parameters): every live change ramps (exponential approach, 15 ms; 50 ms for k-rate params such
+// as the compressor's threshold/ratio, which only update once per 128-frame block and would step audibly otherwise).
+// Live changes start a few ms ahead of currentTime: the main thread's clock lags the audio thread, and a ramp whose
+// start time is already in the past jumps part of the way at once.
+export const isLive = ctx => typeof AudioContext !== 'undefined' && ctx instanceof AudioContext;
+export const LOOKAHEAD = 0.006;
+export const when = ctx => ctx.currentTime + (isLive(ctx) ? LOOKAHEAD : 0);
+const set = (param, v, ctx) => { try { param.setTargetAtTime(v, when(ctx), param.automationRate === 'k-rate' ? 0.05 : 0.015); } catch { param.value = v; } };
 const setNow = (param, v) => { param.value = v; };
 
 function wetDry(ctx) {
   const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
   input.connect(dry).connect(output); wet.connect(output);
   return { input, output, dry, wet, mix(m, live = true) { const fn = live ? (p, v) => set(p, v, ctx) : setNow; fn(dry.gain, Math.cos(m * Math.PI / 2)); fn(wet.gain, Math.sin(m * Math.PI / 2)); } };
+}
+
+/**
+ * 1.6.5 studio-clean waveshaper: two 4x-oversampled shapers in parallel. A new curve is written into the idle one and
+ * the outputs crossfade (~10 ms), so turning a drive knob never steps the waveform (swapping `curve` on a playing
+ * WaveShaper clicks). Each branch carries its own auto gain-match (1 / the curve's gain for a typical level), so the
+ * crossfade blends two level-matched signals and drive changes colour, not loudness. Live curve swaps are rate-limited
+ * to one per 40 ms while a knob is dragged (the last value always lands). A 10 Hz DC blocker follows (asymmetric
+ * "tube" curves add DC).
+ */
+export function cleanShaper(ctx, { oversample = '4x', dcBlock = true } = {}) {
+  const input = ctx.createGain(), sum = ctx.createGain();
+  const sh = [ctx.createWaveShaper(), ctx.createWaveShaper()], g = [ctx.createGain(), ctx.createGain()];
+  sh.forEach((x, i) => { x.oversample = oversample; input.connect(x).connect(g[i]).connect(sum); g[i].gain.value = 0; });
+  let output = sum;
+  if (dcBlock) { const dc = ctx.createBiquadFilter(); dc.type = 'highpass'; dc.frequency.value = 10; dc.Q.value = 0.5; sum.connect(dc); output = dc; }
+  let active = 0, first = true, lastSwap = -1, pending = null, timer = null;
+  const swap = ([c, k]) => {
+    // both shapers get a curve from the start: a WaveShaper without a curve bypasses its oversampler, and switching that
+    // on mid-stream delays its output by the resampler's latency (an audible step)
+    if (first) { sh[0].curve = c; sh[1].curve = c; g[active].gain.value = k; first = false; return; }
+    // assigning a curve restarts that shaper's oversampler (its first ~2–4 ms are not valid audio), so the crossfade
+    // starts once the idle shaper has settled
+    const next = 1 - active; sh[next].curve = c; const t = when(ctx) + 0.008;
+    for (const [i, v] of [[next, k], [active, 0]]) { g[i].gain.cancelScheduledValues(t); g[i].gain.setTargetAtTime(v, t, 0.005); }
+    active = next; lastSwap = performance.now();
+  };
+  return {
+    input, output,
+    /** set a new curve; `pre` = the gain in front of the shaper (for the gain match); autoGain 0 turns the match off */
+    setCurve(curve, { pre = 1, autoGain = 1 } = {}) {
+      const job = [curve, +autoGain ? Math.max(0.12, Math.min(2, 1 / shaperGain(curve, pre))) : 1];
+      const wait = first || !isLive(ctx) ? 0 : 40 - (performance.now() - lastSwap); // offline renders apply changes at exact times
+      if (wait <= 0) { pending = null; swap(job); return; }
+      pending = job; if (!timer) timer = setTimeout(() => { timer = null; if (pending) { const x = pending; pending = null; swap(x); } }, wait);
+    },
+    dispose() { clearTimeout(timer); },
+  };
 }
 
 function lfo(ctx, rate, depth, type = 'sine') {
@@ -44,15 +90,33 @@ function lfo(ctx, rate, depth, type = 'sine') {
 
 const builders = {
   reverb(ctx, p) {
-    const w = wetDry(ctx), conv = ctx.createConvolver();
-    conv.normalize = false; conv.buffer = impulse(ctx, p);
-    w.input.connect(conv).connect(w.wet); w.mix(p.mix, false);
-    let last = { ...p };
+    // 1.6.5: three convolvers rotate between "active", "ringing out" and "parked". A new impulse (decay/size/damping/
+    // pre-delay change) loads into the parked one and the INPUT crossfades to it, so the previous reverb's tail rings
+    // out naturally instead of being cut; the convolver that was ringing before that is faded out smoothly (30 ms) and
+    // parked for the next change. While a knob is dragged, impulses are regenerated at most every 120 ms (the last
+    // value always lands). Nothing is ever cut mid-tail, so nothing clicks.
+    const w = wetDry(ctx);
+    const conv = [0, 1, 2].map(() => ctx.createConvolver()), gin = conv.map(() => ctx.createGain()), gout = conv.map(() => ctx.createGain());
+    conv.forEach((c, i) => { c.normalize = false; w.input.connect(gin[i]).connect(c).connect(gout[i]).connect(w.wet); gin[i].gain.value = gout[i].gain.value = i ? 0 : 1; });
+    conv[0].buffer = impulse(ctx, p); w.mix(p.mix, false);
+    let active = 0, ringing = -1, last = { ...p }, timer = null, lastLoad = 0, want = null;
+    const ramp = (prm, v, t, tc) => { prm.cancelScheduledValues(t); prm.setTargetAtTime(v, t, tc); };
+    const load = q => {
+      const t = when(ctx), parked = [0, 1, 2].find(i => i !== active && i !== ringing);
+      conv[parked].buffer = impulse(ctx, q);
+      ramp(gout[parked].gain, 1, t, 0.005); ramp(gin[parked].gain, 1, t, 0.01);
+      ramp(gin[active].gain, 0, t, 0.01);
+      if (ringing >= 0) ramp(gout[ringing].gain, 0, t, 0.03);
+      ringing = active; active = parked; lastLoad = performance.now();
+    };
     return { input: w.input, output: w.output, update(q) {
       w.mix(q.mix);
-      if (q.decay !== last.decay || q.preDelay !== last.preDelay || q.damping !== last.damping || q.size !== last.size) conv.buffer = impulse(ctx, q);
+      if (q.decay !== last.decay || q.preDelay !== last.preDelay || q.damping !== last.damping || q.size !== last.size) {
+        const wait = isLive(ctx) ? 120 - (performance.now() - lastLoad) : 0;
+        if (wait <= 0) load(q); else { want = { ...q }; if (!timer) timer = setTimeout(() => { timer = null; if (want) { const x = want; want = null; load(x); } }, wait); }
+      }
       last = { ...q }; return true;
-    } };
+    }, dispose() { clearTimeout(timer); } };
   },
 
   studioReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'studio' }); },
@@ -63,21 +127,22 @@ const builders = {
   echo(ctx, p) {
     // tape echo: delay line whose feedback loop runs through band-limiting filters and a soft saturator, so every
     // repeat is darker and grittier; a slow LFO on the delay time adds wow/flutter
-    const w = wetDry(ctx), d = ctx.createDelay(2), hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), sh = ctx.createWaveShaper(), fb = ctx.createGain(), pre = ctx.createGain();
-    hp.type = 'highpass'; hp.frequency.value = 160; lp.type = 'lowpass'; sh.oversample = '2x';
+    const w = wetDry(ctx), d = ctx.createDelay(2), hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), shp = cleanShaper(ctx), fb = ctx.createGain(), pre = ctx.createGain();
+    hp.type = 'highpass'; hp.frequency.value = 160; lp.type = 'lowpass';
     const wow = lfo(ctx, 0.6, 0), flutter = lfo(ctx, 6.5, 0);
     wow.gain.connect(d.delayTime); flutter.gain.connect(d.delayTime);
-    w.input.connect(pre).connect(d); d.connect(hp).connect(lp).connect(sh); sh.connect(fb).connect(d); sh.connect(w.wet);
+    w.input.connect(pre).connect(d); d.connect(hp).connect(lp).connect(shp.input); shp.output.connect(fb).connect(d); shp.output.connect(w.wet);
     let lastDrive = -1;
     const apply = (q, live) => {
       const fn = live ? (a, v) => set(a, v, ctx) : setNow;
-      fn(d.delayTime, q.time); fn(lp.frequency, q.tone); fn(fb.gain, q.feedback); fn(pre.gain, 1 + q.drive);
+      fn(d.delayTime, q.time); fn(lp.frequency, q.tone); fn(fb.gain, q.feedback);
+      if (live) pre.gain.setTargetAtTime(1 + q.drive, when(ctx), 0.04); else pre.gain.value = 1 + q.drive; // slower: it feeds the repeats
       fn(wow.gain.gain, q.wow * 0.0025); fn(flutter.gain.gain, q.wow * 0.0004);
-      if (q.drive !== lastDrive) { sh.curve = driveCurve(0.05 + q.drive * 0.5, 'soft'); lastDrive = q.drive; }
+      if (q.drive !== lastDrive) { shp.setCurve(driveCurve(0.05 + q.drive * 0.5, 'soft'), { pre: 1 + q.drive, autoGain: q.autoGain ?? 1 }); lastDrive = q.drive; }
       w.mix(q.mix, live);
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { try { wow.osc.stop(); flutter.osc.stop(); } catch { /* */ } } };
+    return { input: w.input, output: w.output, tail: Math.min(8, p.time * Math.log(0.001) / Math.log(Math.max(0.01, p.feedback))), update(q) { apply(q, true); this.tail = Math.min(8, q.time * Math.log(0.001) / Math.log(Math.max(0.01, q.feedback))); return true; }, dispose() { shp.dispose(); try { wow.osc.stop(); flutter.osc.stop(); } catch { /* */ } } };
   },
 
   geq(ctx, p) {
@@ -114,7 +179,7 @@ const builders = {
     input.connect(hp).connect(body).connect(pres).connect(air).connect(comp).connect(mk).connect(output);
     // exciter: harmonics generated from the top band only, added in parallel
     const xhp = ctx.createBiquadFilter(), xsh = ctx.createWaveShaper(), xg = ctx.createGain(), xhp2 = ctx.createBiquadFilter();
-    xhp.type = xhp2.type = 'highpass'; xhp.frequency.value = 3000; xhp2.frequency.value = 2500; xsh.curve = driveCurve(0.6, 'tube'); xsh.oversample = '2x';
+    xhp.type = xhp2.type = 'highpass'; xhp.frequency.value = 3000; xhp2.frequency.value = 2500; xsh.curve = driveCurve(0.6, 'tube'); xsh.oversample = '4x';
     hp.connect(xhp).connect(xsh).connect(xhp2).connect(xg).connect(output);
     const apply = (q, live) => {
       const fn = live ? (a, v) => set(a, v, ctx) : setNow, a = q.amount;
@@ -191,30 +256,29 @@ const builders = {
   },
 
   distortion(ctx, p) {
-    const w = wetDry(ctx), pre = ctx.createGain(), sh = ctx.createWaveShaper(), tone = ctx.createBiquadFilter(), out = ctx.createGain();
-    sh.oversample = '4x'; tone.type = 'lowpass';
-    w.input.connect(pre).connect(sh).connect(tone).connect(out).connect(w.wet);
+    const w = wetDry(ctx), pre = ctx.createGain(), shp = cleanShaper(ctx), tone = ctx.createBiquadFilter(), out = ctx.createGain();
+    tone.type = 'lowpass';
+    w.input.connect(pre).connect(shp.input); shp.output.connect(tone).connect(out).connect(w.wet);
     let last = {};
     const apply = (q, live) => {
       const fn = live ? (a, v) => set(a, v, ctx) : setNow;
-      if (q.drive !== last.drive || q.type !== last.type) sh.curve = driveCurve(q.drive, q.type);
+      if (q.drive !== last.drive || q.type !== last.type || q.autoGain !== last.autoGain) shp.setCurve(driveCurve(q.drive, q.type), { pre: 1 + q.drive * 3, autoGain: q.autoGain ?? 1 });
       fn(pre.gain, 1 + q.drive * 3); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); last = { ...q };
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
   saturation(ctx, p) {
-    const w = wetDry(ctx), sh = ctx.createWaveShaper(), out = ctx.createGain();
-    sh.oversample = '2x';
-    w.input.connect(sh).connect(out).connect(w.wet);
-    let lastDrive = -1;
+    const w = wetDry(ctx), shp = cleanShaper(ctx), out = ctx.createGain();
+    w.input.connect(shp.input); shp.output.connect(out).connect(w.wet);
+    let last = {};
     const apply = (q, live) => {
-      if (q.drive !== lastDrive) { sh.curve = driveCurve(q.drive * 0.35, 'tube'); lastDrive = q.drive; }
-      (live ? (a, v) => set(a, v, ctx) : setNow)(out.gain, dbToLin(q.output)); w.mix(q.mix, live);
+      if (q.drive !== last.drive || q.autoGain !== last.autoGain) shp.setCurve(driveCurve(q.drive * 0.35, 'tube'), { autoGain: q.autoGain ?? 1 });
+      (live ? (a, v) => set(a, v, ctx) : setNow)(out.gain, dbToLin(q.output)); w.mix(q.mix, live); last = { ...q };
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
   compressor(ctx, p) {
@@ -334,6 +398,280 @@ const builders = {
   },
 };
 
+/* ======================= 1.6.5 builders ======================= */
+const fxNode = (ctx, kind, params, { key = false } = {}) => new AudioWorkletNode(ctx, 'lumalab-fx', { numberOfInputs: key ? 2 : 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { kind, params } });
+const liveSet = (ctx, live) => (live ? (a, v) => set(a, v, ctx) : setNow);
+/** worklet effect from dsp/fx.js, wet/dry mixed (dry delayed by nothing: these are zero-latency) */
+function fxWorklet(ctx, kind, p, map = q => q, { key = false } = {}) {
+  const w = wetDry(ctx), node = fxNode(ctx, kind, map(p), { key });
+  w.input.connect(node).connect(w.wet); w.mix(p.mix ?? 1, false);
+  return { input: w.input, output: w.output, node, keyInput: key ? 1 : undefined, update(q) { node.port.postMessage({ params: map(q) }); w.mix(q.mix ?? 1); return true; }, dispose() { node.port.close?.(); } };
+}
+function biquad(ctx, type, f, q = 0.707, g = 0) { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = g; return b; }
+function series(...nodes) { nodes.reduce((a, b) => (a.connect(b), b)); return nodes; }
+
+Object.assign(builders, {
+  formant(ctx, p) {
+    const prm = q => ({ correct: false, shift: 0, formant: q.formant, mix: q.mix });
+    const node = new AudioWorkletNode(ctx, 'lumalab-autotune', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { params: prm(p) } });
+    return { input: node, output: node, latency: autotuneLatency(ctx.sampleRate), update(q) { node.port.postMessage({ params: prm(q) }); return true; } };
+  },
+
+  doubler(ctx, p) {
+    // ADT: two copies, each a delay line whose time is slowly modulated (= slight detune), panned apart
+    const input = ctx.createGain(), output = ctx.createGain(); input.connect(output);
+    const voices = [-1, 1].map((side, i) => {
+      const d = ctx.createDelay(0.1), l = lfo(ctx, 0.31 + i * 0.17, 0), g = ctx.createGain(), pan = ctx.createStereoPanner();
+      l.gain.connect(d.delayTime); input.connect(d).connect(g).connect(pan).connect(output); return { d, l, g, pan, side, i };
+    });
+    const apply = (q, live) => { const fn = liveSet(ctx, live); for (const v of voices) { fn(v.d.delayTime, q.delay / 1000 * (v.i ? 1.37 : 1)); fn(v.l.gain.gain, 0.0004 + q.detune * 0.0025); fn(v.g.gain, q.amount * 0.8); fn(v.pan.pan, v.side * q.spread); } };
+    apply(p, false);
+    return { input, output, update(q) { apply(q, true); return true; }, dispose() { voices.forEach(v => v.l.osc.stop()); } };
+  },
+
+  vocalcomp(ctx, p) {
+    // detector ignores lows (no pumping on plosives), soft knee, make-up gain follows the amount
+    const c = ctx.createDynamicsCompressor(), mk = ctx.createGain(); c.connect(mk);
+    const T = { fast: [0.002, 0.06], medium: [0.008, 0.15], slow: [0.02, 0.35] };
+    const apply = (q, live) => { const fn = liveSet(ctx, live), [a, r] = T[q.speed] || T.medium; fn(c.threshold, -10 - q.amount * 22); fn(c.ratio, 1.5 + q.amount * 5.5); fn(c.knee, 10); fn(c.attack, a); fn(c.release, r); fn(mk.gain, dbToLin(q.amount * 9 + q.output)); };
+    apply(p, false);
+    return { input: c, output: mk, node: c, update(q) { apply(q, true); return true; } };
+  },
+
+  clarity(ctx, p) {
+    const [hp, mud, pres, air] = series(biquad(ctx, 'highpass', 80), biquad(ctx, 'peaking', 320, 1.1), biquad(ctx, 'peaking', 3200, 0.9), biquad(ctx, 'highshelf', 9000));
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(mud.frequency, q.mudFreq); fn(mud.gain, -7 * q.amount); fn(pres.gain, 6 * q.amount * q.presence); fn(air.gain, 7 * q.amount * q.air); fn(hp.frequency, 60 + 60 * q.amount); };
+    apply(p, false);
+    return { input: hp, output: air, update(q) { apply(q, true); return true; } };
+  },
+
+  breath(ctx, p) { return fxWorklet(ctx, 'breath', p); },
+  springReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'spring' }); },
+  reverseReverb(ctx, p) { return builders.reverb(ctx, { ...p, character: 'reverse' }); },
+  convolution(ctx, p) {
+    const inst = builders.reverb(ctx, { ...p, character: p.ir }), ir = p.ir;
+    const up = inst.update; inst.update = q => (q.ir !== ir ? false : up({ ...q, character: q.ir })); return inst;
+  },
+
+  shimmer(ctx, p) {
+    // reverb whose output is pitch-shifted up and fed back into the reverb (the delay node makes the loop legal)
+    const w = wetDry(ctx), conv = ctx.createConvolver(), fb = ctx.createGain(), loopDelay = ctx.createDelay(0.2), lp = biquad(ctx, 'lowpass', 9000);
+    const shifter = new AudioWorkletNode(ctx, 'lumalab-pitch', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { ratio: Math.pow(2, Number(p.interval) / 12) } });
+    conv.normalize = false; let key = '';
+    const ir = q => { const k = `${q.decay}|${q.damping}`; if (k !== key) { conv.buffer = impulse(ctx, { decay: q.decay, preDelay: 0.03, damping: q.damping, size: 0.9, character: 'hall' }); key = k; } };
+    w.input.connect(conv); conv.connect(w.wet); conv.connect(shifter).connect(lp).connect(fb).connect(loopDelay).connect(conv); loopDelay.delayTime.value = 0.05;
+    const apply = (q, live) => { ir(q); liveSet(ctx, live)(fb.gain, q.shimmer * 0.55); shifter.port.postMessage({ ratio: Math.pow(2, Number(q.interval) / 12) }); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shifter.port.close?.(); } };
+  },
+
+  earlyRef(ctx, p) {
+    const w = wetDry(ctx), taps = [0.007, 0.011, 0.017, 0.023, 0.031, 0.041, 0.053, 0.067], damp = biquad(ctx, 'lowpass', 8000);
+    const out = ctx.createGain(); w.input.connect(damp);
+    const nodes = taps.map((t, i) => { const d = ctx.createDelay(0.5), g = ctx.createGain(), pan = ctx.createStereoPanner(); damp.connect(d).connect(g).connect(pan).connect(out); return { d, g, pan, t, i }; });
+    out.connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(damp.frequency, 16000 - q.damping * 12000); for (const n of nodes) { fn(n.d.delayTime, n.t * (0.4 + q.size * 2.2)); fn(n.g.gain, 0.75 * Math.pow(0.82, n.i)); fn(n.pan.pan, (n.i % 2 ? 1 : -1) * q.width * (0.4 + 0.6 * (n.i / nodes.length))); } w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+  },
+
+  pingpong(ctx, p) { const i = builders.delay(ctx, { ...p, pingpong: 1 }), up = i.update; i.update = q => up({ ...q, pingpong: 1 }); return i; },
+  digitalDelay(ctx, p) { const i = builders.delay(ctx, { ...p, tone: 20000, pingpong: 0 }), up = i.update; i.update = q => up({ ...q, tone: 20000, pingpong: 0 }); return i; },
+  slapback(ctx, p) { const i = builders.delay(ctx, { ...p, feedback: 0, pingpong: 0 }), up = i.update; i.update = q => up({ ...q, feedback: 0, pingpong: 0 }); return i; },
+  analogDelay(ctx, p) {
+    const map = q => ({ time: q.time, feedback: q.feedback, tone: q.tone, drive: 0.15, wow: q.mod * 0.5, mix: q.mix });
+    const i = builders.echo(ctx, map(p)), up = i.update; i.update = q => up(map(q)); return i;
+  },
+  dualDelay(ctx, p) {
+    const w = wetDry(ctx), split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2), inG = ctx.createGain();
+    inG.channelCount = 2; inG.channelCountMode = 'explicit'; w.input.connect(inG).connect(split);
+    const sides = [0, 1].map(c => { const d = ctx.createDelay(2), t = biquad(ctx, 'lowpass', 7000), fb = ctx.createGain(); split.connect(d, c); d.connect(t).connect(fb).connect(d); t.connect(merge, 0, c); return { d, t, fb }; });
+    merge.connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); sides.forEach((s, c) => { fn(s.d.delayTime, c ? q.timeR : q.timeL); fn(s.t.frequency, q.tone); fn(s.fb.gain, q.feedback); }); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+  },
+  reverseDelay(ctx, p) { return fxWorklet(ctx, 'revdelay', p); },
+  multitap(ctx, p) {
+    const w = wetDry(ctx), tone = biquad(ctx, 'lowpass', 6000), out = ctx.createGain(); w.input.connect(tone);
+    const taps = [1, 2, 3, 4].map((n, i) => { const d = ctx.createDelay(2), g = ctx.createGain(), pan = ctx.createStereoPanner(); tone.connect(d).connect(g).connect(pan).connect(out); return { n, d, g, pan, i }; });
+    out.connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(tone.frequency, q.tone); for (const t of taps) { fn(t.d.delayTime, q['tap' + t.n]); fn(t.g.gain, Math.pow(q.decay, t.i)); fn(t.pan.pan, [-0.7, 0.7, -0.35, 0.35][t.i]); } w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+  },
+
+  parametric(ctx, p) {
+    const lc = biquad(ctx, 'highpass', 20), b = [1, 2, 3, 4].map(() => biquad(ctx, 'peaking', 1000)), hc = biquad(ctx, 'lowpass', 20000);
+    series(lc, ...b, hc);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(lc.frequency, q.lowCut); fn(hc.frequency, Math.min(q.highCut, ctx.sampleRate / 2 - 100)); b.forEach((f, i) => { fn(f.frequency, q['f' + (i + 1)]); fn(f.gain, q['g' + (i + 1)]); fn(f.Q, q['q' + (i + 1)]); }); };
+    apply(p, false);
+    return { input: lc, output: hc, update(q) { apply(q, true); return true; } };
+  },
+  eq5(ctx, p) {
+    const lo = biquad(ctx, 'lowshelf', 100), lm = biquad(ctx, 'peaking', 400, 1), md = biquad(ctx, 'peaking', 1200, 1), hm = biquad(ctx, 'peaking', 3500, 1), hi = biquad(ctx, 'highshelf', 9000);
+    series(lo, lm, md, hm, hi);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); for (const [n, g, f] of [[lo, 'low', 'lowFreq'], [lm, 'lm', 'lmFreq'], [md, 'mid', 'midFreq'], [hm, 'hm', 'hmFreq'], [hi, 'high', 'highFreq']]) { fn(n.gain, q[g]); fn(n.frequency, q[f]); } };
+    apply(p, false);
+    return { input: lo, output: hi, update(q) { apply(q, true); return true; } };
+  },
+  eq8(ctx, p) {
+    const bands = Array.from({ length: 8 }, (_, i) => biquad(ctx, i === 0 ? 'lowshelf' : i === 7 ? 'highshelf' : 'peaking', 1000, 1.1));
+    series(...bands);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); bands.forEach((b, i) => { fn(b.gain, q['g' + (i + 1)]); fn(b.frequency, q['f' + (i + 1)]); }); };
+    apply(p, false);
+    return { input: bands[0], output: bands[7], update(q) { apply(q, true); return true; } };
+  },
+  dynamicEq(ctx, p) { return fxWorklet(ctx, 'dyneq', p); },
+  bandpass(ctx, p) { return filter(ctx, 'bandpass', p); },
+  notch(ctx, p) { return filter(ctx, 'notch', p); },
+
+  multiband(ctx, p) {
+    // 4th-order (two cascaded Butterworth) crossovers -> three compressors -> sum
+    const input = ctx.createGain(), output = ctx.createGain(), mk = ctx.createGain(); mk.connect(output);
+    const lp = f => [biquad(ctx, 'lowpass', f), biquad(ctx, 'lowpass', f)], hp = f => [biquad(ctx, 'highpass', f), biquad(ctx, 'highpass', f)];
+    const lowLP = lp(200), midHP = hp(200), midLP = lp(4000), highHP = hp(4000);
+    const comps = [0, 1, 2].map(() => { const c = ctx.createDynamicsCompressor(); c.knee.value = 6; c.connect(mk); return c; });
+    series(input, ...lowLP, comps[0]); series(input, ...midHP, ...midLP, comps[1]); series(input, ...highHP, comps[2]);
+    const T = [[0.02, 0.25], [0.008, 0.15], [0.003, 0.08]];
+    const apply = (q, live) => { const fn = liveSet(ctx, live); [...lowLP, ...midHP].forEach(f => fn(f.frequency, q.lowX)); [...midLP, ...highHP].forEach(f => fn(f.frequency, q.highX));
+      comps.forEach((c, i) => { fn(c.threshold, [q.lowThr, q.midThr, q.highThr][i]); fn(c.ratio, q.ratio); fn(c.attack, T[i][0]); fn(c.release, T[i][1]); }); fn(mk.gain, dbToLin(q.makeup)); };
+    apply(p, false);
+    return { input, output, update(q) { apply(q, true); return true; } };
+  },
+  expander(ctx, p) { return fxWorklet(ctx, 'expander', p); },
+  transient(ctx, p) { return fxWorklet(ctx, 'transient', p); },
+  sidechain(ctx, p) { const i = fxWorklet(ctx, 'sidechain', p, q => q, { key: true }); i.sidechainFrom = p.source || ''; const up = i.update; i.update = q => ((q.source || '') !== i.sidechainFrom ? false : up(q)); return i; },
+  maximizer(ctx, p) {
+    // gain = -threshold into the limiter (20:1, soft-clip safety) with optional tube warmth before it
+    const shp = cleanShaper(ctx), map = q => ({ gain: -q.threshold, ceiling: q.ceiling, release: q.release });
+    const lim = builders.limiter(ctx, map(p)); shp.output.connect(lim.input);
+    let last = -1; const curve = q => { if (q.character !== last) { shp.setCurve(driveCurve(q.character * 0.25, 'soft'), { autoGain: 1 }); last = q.character; } };
+    curve(p);
+    return { input: shp.input, output: lim.output, update(q) { curve(q); return lim.update(map(q)); }, dispose() { shp.dispose(); } };
+  },
+
+  tremolo(ctx, p) {
+    const input = ctx.createGain(), vca = ctx.createGain(); input.connect(vca);
+    const osc = ctx.createOscillator(), depth = ctx.createGain(); osc.type = p.shape; osc.connect(depth).connect(vca.gain); osc.start();
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(osc.frequency, q.rate); fn(depth.gain, q.depth / 2); fn(vca.gain, 1 - q.depth / 2); if (osc.type !== q.shape) osc.type = q.shape; };
+    apply(p, false);
+    return { input, output: vca, update(q) { apply(q, true); return true; }, dispose() { osc.stop(); } };
+  },
+  vibrato(ctx, p) {
+    const d = ctx.createDelay(0.05), l = lfo(ctx, p.rate, 0); l.gain.connect(d.delayTime);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(d.delayTime, 0.006); fn(l.gain.gain, q.depth * 0.004); fn(l.osc.frequency, q.rate); };
+    apply(p, false);
+    return { input: d, output: d, latency: 0.006, update(q) { apply(q, true); return true; }, dispose() { l.osc.stop(); } };
+  },
+  rotary(ctx, p) {
+    // crossover at 800 Hz: horn (highs) and drum (lows) each get doppler (delay mod), amplitude mod and panning
+    const w = wetDry(ctx), out = ctx.createGain(); out.connect(w.wet);
+    const mk = (type, rateS, rateF) => {
+      const f = biquad(ctx, type, 800), d = ctx.createDelay(0.02), am = ctx.createGain(), pan = ctx.createStereoPanner();
+      const l = lfo(ctx, rateS, 0), la = ctx.createGain(), lp = ctx.createGain(); l.osc.connect(la).connect(am.gain); l.osc.connect(lp).connect(pan.pan);
+      l.gain.connect(d.delayTime); w.input.connect(f).connect(d).connect(am).connect(pan).connect(out); d.delayTime.value = 0.003;
+      return { l, la, lp, am, rateS, rateF };
+    };
+    const parts = [mk('highpass', 0.8, 6.7), mk('lowpass', 0.67, 5.8)];
+    const apply = (q, live) => { const fn = liveSet(ctx, live); for (const r of parts) { fn(r.l.osc.frequency, q.speed === 'fast' ? r.rateF : r.rateS); fn(r.l.gain.gain, 0.0012 * q.depth); fn(r.la.gain, 0.35 * q.depth); fn(r.am.gain, 1 - 0.35 * q.depth); fn(r.lp.gain, 0.8 * q.depth); } w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { parts.forEach(r => r.l.osc.stop()); } };
+  },
+  autopan(ctx, p) {
+    const pan = ctx.createStereoPanner(), l = lfo(ctx, p.rate, 0); l.gain.connect(pan.pan);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(l.osc.frequency, q.rate); fn(l.gain.gain, q.depth); };
+    apply(p, false);
+    return { input: pan, output: pan, update(q) { apply(q, true); return true; }, dispose() { l.osc.stop(); } };
+  },
+
+  lofi(ctx, p) {
+    // narrow band + bitcrush + tape wobble (modulated delay)
+    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 200), lp = biquad(ctx, 'lowpass', 4000), d = ctx.createDelay(0.05), l = lfo(ctx, 0.9, 0);
+    const crush = fxNode(ctx, 'bitcrusher', { bits: p.bits, downsample: 1 + Math.round(p.amount * 3) }), shp = cleanShaper(ctx);
+    l.gain.connect(d.delayTime); d.delayTime.value = 0.008;
+    series(w.input, hp, lp, crush, shp.input); series(shp.output, d, w.wet);
+    let lastAg = null;
+    const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.autoGain !== lastAg) { shp.setCurve(driveCurve(0.3, 'tube'), { autoGain: q.autoGain ?? 1 }); lastAg = q.autoGain; } fn(lp.frequency, q.tone); fn(hp.frequency, 80 + 300 * q.amount); fn(l.gain.gain, q.wobble * 0.0018); crush.port.postMessage({ params: { bits: q.bits, downsample: 1 + Math.round(q.amount * 3) } }); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, latency: 0.008, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); l.osc.stop(); crush.port.close?.(); } };
+  },
+  radio(ctx, p) {
+    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 450, 0.9), lp = biquad(ctx, 'lowpass', 3800, 0.9), shp = cleanShaper(ctx), out = ctx.createGain(), noise = fxNode(ctx, 'vinyl', { crackle: 0.1, hiss: 0, rumble: 0 });
+    series(w.input, hp, lp, shp.input); series(shp.output, noise, out, w.wet);
+    let last = {};
+    const apply = (q, live) => { if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.1 + q.drive * 0.5, 'hard'), { autoGain: q.autoGain ?? 1 }); last = { ...q }; } noise.port.postMessage({ params: { crackle: q.noise * 0.6, hiss: q.noise * 3, rumble: 0 } }); liveSet(ctx, live)(out.gain, +(q.autoGain ?? 1) ? 1 : dbToLin(-3 - q.drive * 4)); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); noise.port.close?.(); } };
+  },
+  telephone(ctx, p) {
+    const w = wetDry(ctx), hp1 = biquad(ctx, 'highpass', 300, 1), hp2 = biquad(ctx, 'highpass', 300, 1), lp1 = biquad(ctx, 'lowpass', 3400, 1), lp2 = biquad(ctx, 'lowpass', 3400, 1), mid = biquad(ctx, 'peaking', 1500, 1, 4), shp = cleanShaper(ctx);
+    series(w.input, hp1, hp2, lp1, lp2, mid, shp.input); shp.output.connect(w.wet);
+    let last = {}; const apply = (q, live) => { if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.05 + q.drive * 0.4, 'tube'), { pre: 1.4, autoGain: q.autoGain ?? 1 }); last = { ...q }; } w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+  },
+  robot(ctx, p) {
+    // ring modulation (carrier into a gain's AudioParam) + short feedback comb for the metallic ring
+    const w = wetDry(ctx), ring = ctx.createGain(), osc = ctx.createOscillator(), comb = ctx.createDelay(0.05), fb = ctx.createGain();
+    ring.gain.value = 0; osc.connect(ring.gain); osc.start();
+    w.input.connect(ring); ring.connect(comb); comb.connect(fb).connect(comb); comb.connect(w.wet); ring.connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(osc.frequency, q.freq); fn(comb.delayTime, 1 / Math.max(20, q.freq * 2)); fn(fb.gain, q.metal); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { osc.stop(); } };
+  },
+  alien(ctx, p) {
+    const w = wetDry(ctx), prm = q => ({ correct: false, shift: q.pitch, formant: q.formant, mix: 1 });
+    const ps = new AudioWorkletNode(ctx, 'lumalab-autotune', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { params: prm(p) } });
+    const ring = ctx.createGain(), osc = ctx.createOscillator(), rg = ctx.createGain(), dry2 = ctx.createGain(), lat = autotuneLatency(ctx.sampleRate), dd = ctx.createDelay(1);
+    ring.gain.value = 0; osc.frequency.value = 37; osc.connect(ring.gain); osc.start();
+    w.input.disconnect(); w.input.connect(dd).connect(w.dry); dd.delayTime.value = lat;
+    w.input.connect(ps); ps.connect(dry2).connect(w.wet); ps.connect(ring).connect(rg).connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); ps.port.postMessage({ params: prm(q) }); fn(rg.gain, q.ring); fn(dry2.gain, 1 - q.ring * 0.5); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, latency: lat, update(q) { apply(q, true); return true; }, dispose() { osc.stop(); } };
+  },
+  deepVoice(ctx, p) {
+    const w = wetDry(ctx), prm = q => ({ correct: false, shift: q.pitch, formant: q.formant, mix: 1 }), lat = autotuneLatency(ctx.sampleRate), dd = ctx.createDelay(1);
+    const ps = new AudioWorkletNode(ctx, 'lumalab-autotune', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { params: prm(p) } });
+    const low = biquad(ctx, 'lowshelf', 160), comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 3;
+    w.input.disconnect(); w.input.connect(dd).connect(w.dry); dd.delayTime.value = lat; series(w.input, ps, low, comp, w.wet);
+    const apply = (q, live) => { ps.port.postMessage({ params: prm(q) }); liveSet(ctx, live)(low.gain, q.weight * 8); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, latency: lat, update(q) { apply(q, true); return true; } };
+  },
+  brightVoice(ctx, p) {
+    const map = q => ({ amount: q.amount, body: 0.1, presence: 0.5 + q.amount * 0.5, air: q.air });
+    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 140), enh = builders.enhancer(ctx, map(p)); series(w.input, hp, enh.input); enh.output.connect(w.wet); w.mix(p.mix, false);
+    return { input: w.input, output: w.output, update(q) { enh.update(map(q)); w.mix(q.mix); return true; } };
+  },
+  glitch(ctx, p) { return fxWorklet(ctx, 'stutter', p, q => ({ bpm: q.bpm, division: Number(q.division), slice: Number(q.division) / 2, chance: q.chance, glitch: 1, seed: q.seed })); },
+  stutter(ctx, p) { return fxWorklet(ctx, 'stutter', p, q => ({ bpm: q.bpm, division: Number(q.division), slice: Number(q.slice), chance: q.chance, glitch: 0 })); },
+  tapestop(ctx, p) { return fxWorklet(ctx, 'tapestop', p, q => ({ bpm: q.bpm, every: Number(q.every), length: Number(q.length), curve: q.curve })); },
+  vinyl(ctx, p) {
+    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 40), lp = biquad(ctx, 'lowpass', 7000), d = ctx.createDelay(0.05), l = lfo(ctx, 0.55, 0), n = fxNode(ctx, 'vinyl', { crackle: p.crackle, hiss: p.hiss, rumble: 0.3 });
+    l.gain.connect(d.delayTime); d.delayTime.value = 0.006; series(w.input, hp, lp, d, n, w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(lp.frequency, q.tone); fn(l.gain.gain, q.wow * 0.0012); n.port.postMessage({ params: { crackle: q.crackle, hiss: q.hiss, rumble: 0.3 } }); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, latency: 0.006, update(q) { apply(q, true); return true; }, dispose() { l.osc.stop(); n.port.close?.(); } };
+  },
+  bitcrusher(ctx, p) { return fxWorklet(ctx, 'bitcrusher', p); },
+  overdrive(ctx, p) {
+    const w = wetDry(ctx), push = biquad(ctx, 'peaking', 800, 0.8, 6), pre = ctx.createGain(), shp = cleanShaper(ctx), tone = biquad(ctx, 'lowpass', 4000), out = ctx.createGain();
+    series(w.input, push, pre, shp.input); series(shp.output, tone, out, w.wet);
+    let last = {}; const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(q.drive * 0.6, 'tube'), { pre: (1 + q.drive * 4) * 1.4, autoGain: q.autoGain ?? 1 }); last = { ...q }; } fn(pre.gain, 1 + q.drive * 4); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+  },
+  fuzz(ctx, p) {
+    const w = wetDry(ctx), pre = ctx.createGain(), shp = cleanShaper(ctx), tone = biquad(ctx, 'lowpass', 3000), out = ctx.createGain();
+    series(w.input, pre, shp.input); series(shp.output, tone, out, w.wet);
+    let last = {}; const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.fuzz !== last.fuzz || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.3 + q.fuzz * 0.7, 'fuzz'), { pre: 2 + q.fuzz * 10, autoGain: q.autoGain ?? 1 }); last = { ...q }; } fn(pre.gain, 2 + q.fuzz * 10); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+  },
+});
+
 // One harmony voice: fixed interval, optionally snapped to the key/scale (diatonic harmony), fully wet.
 function voiceParams(q, iv) { return +q.inKey ? { correct: false, harmonize: true, shift: iv, key: Number(q.key), scale: q.scale, speed: 15, formant: 0, mix: 1 } : { correct: false, harmonize: false, shift: iv, formant: 0, mix: 1 }; }
 
@@ -346,12 +684,75 @@ function filter(ctx, type, p) {
 
 /** Build one effect instance. Disabled effects are not built (true bypass). */
 export function buildEffect(ctx, fx) {
+  if (fx.type === 'custom') return Object.assign(buildCustom(ctx, fx), { type: 'custom', tempoSync: false });
   const b = builders[fx.type];
   if (!b) throw new Error('Unknown effect ' + fx.type);
-  const inst = b(ctx, { ...fx.params });
+  const def = EFFECTS[fx.type], params = { ...(def ? defaultsOf(def) : {}), ...fx.params }; // older projects: fill new params
+  let inst = b(ctx, params);
   inst.latency = inst.latency || 0;
-  inst.type = fx.type;
+  if (def?.autoMix) inst = withMix(ctx, inst, params.mix ?? 1);
+  inst.type = fx.type; inst.tempoSync = !!def?.tempoSync;
   return inst;
+}
+const defaultsOf = def => Object.fromEntries(Object.entries(def.params).map(([k, p]) => [k, p.def]));
+/** 1.6.5: wet/dry around an effect that has no mix of its own; the dry path is delayed by the effect's latency */
+function withMix(ctx, inner, mix) {
+  const w = wetDry(ctx), dd = ctx.createDelay(1); dd.delayTime.value = inner.latency || 0;
+  w.input.disconnect(); w.input.connect(dd).connect(w.dry); w.input.connect(inner.input); inner.output.connect(w.wet); w.mix(mix, false);
+  return { ...inner, input: w.input, output: w.output, inner, update(q, item) { const r = inner.update(q, item); if (r === false) return false; w.mix(q.mix ?? 1); return true; }, dispose() { inner.dispose?.(); } };
+}
+
+/**
+ * 1.6.5 Custom FX: a rack of catalogue effects in series or in parallel, each with its own mix and level, macro knobs
+ * resolved by model/custom-fx.js, an overall mix (dry path latency-matched) and output gain.
+ *   serial:   in -> [slot: dry(delayed) + wet(effect -> level)] -> [slot] … -> wet
+ *   parallel: in -> each slot -> weight -> align delay (to the slowest branch) -> sum -> wet
+ */
+function buildCustom(ctx, fx) {
+  const def = fx.custom || { slots: [], macros: [], routing: 'serial' };
+  const fn = (a, v) => set(a, v, ctx);
+  const resolved = resolveSlots(def, fx.params || {});
+  const w = wetDry(ctx), outG = ctx.createGain(); w.output.connect(outG);
+  const slots = [];
+  resolved.forEach((r, i) => {
+    if (!r.enabled) return;
+    try { const inst = buildEffect(ctx, { type: r.type, params: r.params }); slots.push({ i, inst, lat: inst.latency || 0 }); }
+    catch (e) { console.warn('custom slot failed', r.type, e); }
+  });
+  const latency = rackLatency(def.routing, slots.map(x => x.lat));
+  w.input.disconnect(); const dd = ctx.createDelay(Math.max(1, latency + 0.01)); dd.delayTime.value = latency; w.input.connect(dd).connect(w.dry);
+  if (def.routing === 'parallel') {
+    const sum = ctx.createGain(); sum.connect(w.wet);
+    for (const x of slots) {
+      x.weight = ctx.createGain(); x.align = ctx.createDelay(Math.max(1, latency + 0.01)); x.align.delayTime.value = latency - x.lat;
+      w.input.connect(x.inst.input); x.inst.output.connect(x.weight).connect(x.align).connect(sum);
+    }
+    if (!slots.length) w.input.connect(sum);
+  } else {
+    let node = w.input;
+    for (const x of slots) {
+      const sw = wetDry(ctx), sd = ctx.createDelay(1); sd.delayTime.value = x.lat; x.level = ctx.createGain(); x.sw = sw;
+      sw.input.disconnect(); sw.input.connect(sd).connect(sw.dry); sw.input.connect(x.inst.input); x.inst.output.connect(x.level).connect(sw.wet);
+      node.connect(sw.input); node = sw.output;
+    }
+    node.connect(w.wet);
+  }
+  const apply = (q, rs, isLive) => {
+    const f = isLive ? fn : setNow;
+    if (def.routing === 'parallel') { const wts = parallelWeights(rs); for (const x of slots) f(x.weight.gain, wts[x.i]); }
+    else for (const x of slots) { x.sw.mix(rs[x.i].mix, isLive); f(x.level.gain, dbToLin(rs[x.i].level)); }
+    w.mix(q.mix ?? 1, isLive); f(outG.gain, dbToLin(q.output ?? 0));
+  };
+  apply(fx.params || {}, resolved, false);
+  return {
+    input: w.input, output: outG, latency, slots,
+    update(q, item) {
+      const d = item?.custom || def, rs = resolveSlots(d, q);
+      for (const x of slots) if (x.inst.update({ ...rs[x.i].params }) === false) return false;
+      apply(q, rs, true); return true;
+    },
+    dispose() { for (const x of slots) { try { x.inst.dispose?.(); } catch { /* */ } } },
+  };
 }
 
 /**

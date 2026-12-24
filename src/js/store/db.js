@@ -1,5 +1,5 @@
 // IndexedDB persistence: projects (JSON), audio (raw Float32 channel data), crash-recovery snapshots.
-const DB_NAME = 'lumalab', DB_VERSION = 2; // v2 (1.3.0): + versions (project history)
+const DB_NAME = 'lumalab', DB_VERSION = 3; // v2 (1.3.0): + versions (project history) · v3 (1.6.5): + splits (Splitter), takes (recording recovery)
 let dbp = null;
 
 function open() {
@@ -12,6 +12,8 @@ function open() {
       if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('recovery')) db.createObjectStore('recovery', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('versions')) db.createObjectStore('versions', { keyPath: 'vid' }).createIndex('project', 'projectId');
+      if (!db.objectStoreNames.contains('splits')) db.createObjectStore('splits', { keyPath: 'id' });   // 1.6.5 Splitter: recently imported songs
+      if (!db.objectStoreNames.contains('takes')) db.createObjectStore('takes', { keyPath: 'key' });   // 1.6.5 crash-safe recording chunks
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -73,10 +75,21 @@ export const store = {
   listRecovery: () => tx('recovery', 'readonly', s => req2p(s.getAll())),
   clearRecovery: id => tx('recovery', 'readwrite', s => s.delete(id)),
 
-  /** delete audio no project references any more */
+  /* ---- 1.6.5 Splitter: {id, name, created, duration, sampleRate, method, analysis, audio: {vocals, others}} ---- */
+  async listSplits() { return ((await tx('splits', 'readonly', s => req2p(s.getAll()))) || []).sort((a, b) => b.created - a.created); },
+  saveSplit: rec => tx('splits', 'readwrite', s => s.put(rec)),
+  deleteSplitRecord: id => tx('splits', 'readwrite', s => s.delete(id)),
+
+  /* ---- 1.6.5 recording recovery: captured audio is written here in chunks while recording ---- */
+  putTakeChunk: rec => tx('takes', 'readwrite', s => s.put(rec)),
+  listTakeChunks: () => tx('takes', 'readonly', s => req2p(s.getAll())),
+  async clearTake(takeId) { const all = (await this.listTakeChunks()) || []; for (const r of all) if (r.take === takeId) await tx('takes', 'readwrite', s => s.delete(r.key)); },
+
+  /** delete audio no project (or Splitter item) references any more */
   async garbageCollect() {
     const projects = await this.listProjects(), rec = await this.listRecovery(), vers = await this.allVersions();
     const used = new Set();
+    for (const sp of await this.listSplits()) for (const id of Object.values(sp.audio || {})) used.add(id);
     for (const p of [...projects, ...rec.map(r => r.project), ...vers.map(v => v.project)]) for (const c of p.clips) if (c.audioId) used.add(c.audioId);
     for (const id of await this.allAudioIds()) if (!used.has(id)) await this.deleteAudio(id);
   },

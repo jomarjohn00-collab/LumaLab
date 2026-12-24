@@ -10,7 +10,8 @@ export const DEFAULT_SETTINGS = {
   latencyMs: null, sampleRate: 'auto', latencyHint: 'interactive',
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
-  userPresets: [], recentFx: [], styleIntensity: 0.7,
+  userPresets: [], customFx: [], recentFx: [], styleIntensity: 0.7,
+  monitorMode: 'fx', monitorVolume: 0.8, ns: false, aec: false, agc: false, peakProtect: false, splitMethod: 'ai',
   theme: 'amoled', fontSize: 'm', reducedMotion: 'auto', layout: 'standard', inspector: true, language: 'en', outputDeviceId: '', exportChannels: 'stereo',
 };
 
@@ -113,7 +114,7 @@ export async function newProject(name) {
 
 export function engineOpts() {
   const s = app.settings;
-  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : Number(s.sampleRate), outputDeviceId: s.outputDeviceId };
+  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
 }
 
 export { uid };

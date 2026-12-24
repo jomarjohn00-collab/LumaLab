@@ -5,7 +5,7 @@ import { $, $$, esc, icon, toast, sheet, menu, confirmDlg, fmtDate } from './dom
 import { app, openProject, saveProject } from '../state.js';
 import { store } from '../store/db.js';
 import { cloudConfigured, auth, projects as cloudProjects, shares } from '../cloud.js';
-import { people, collab, notifications, chat, chatRead, watch, presence, profilesById, inviteUrl, friendly } from '../social.js';
+import { people, collab, notifications, chat, chatRead, watch, presence, profilesById, inviteUrl, friendly, admin } from '../social.js';
 import { ROLE_LABEL, ROLE_HELP, INVITE_ROLES, INVITE_MESSAGE_MAX, usernameError, normalizeUsername, pushRecent, relTime, profilePath, can, canEditTrack } from '../model/social-rules.js';
 import { setTrackAuthor } from '../model/project.js';
 
@@ -13,8 +13,11 @@ window.__lumalabSocial = true;
 const go = (v, route) => app.emit('navigate', route ? { view: v, route } : v);
 const goProfile = u => go('profile', { view: 'profile', username: normalizeUsername(u) });
 export const avatar = (p, cls = '') => `<span class="av ${cls}">${p?.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" loading="lazy">` : `<b>${esc((p?.display_name || p?.username || '?').trim()[0]?.toUpperCase() || '?')}</b>`}</span>`;
+// 1.6.5: blue check next to verified people, wherever a name or @username is shown
+export const vbadge = p => (p?.verified ? `<span class="vwrap" title="Verified">${icon('verified')}</span>` : '');
 const handle = p => (p?.username ? '@' + esc(p.username) : '<i class="muted">no username</i>');
-const display = p => esc(p?.display_name || p?.username || 'LumaLab user');
+const handleV = p => handle(p) + vbadge(p); // where the @username is shown on its own (chat, pending invitations)
+const display = p => esc(p?.display_name || p?.username || 'LumaLab user') + vbadge(p);
 const errBox = e => `<p class="warn small">${esc(friendly(e?.message || String(e)))}</p>`;
 
 /** gate for every social screen: Local mode / signed out explain themselves instead of pretending */
@@ -107,6 +110,7 @@ export async function mountProfile(el, username) {
   try { p = await people.byUsername(username); } catch (e) { body.innerHTML = `<section class="card">${errBox(e)}</section>`; return; }
   if (!p) { body.innerHTML = `<section class="card empty-state"><h2>Profile not found</h2><p class="muted">There's no one called @${esc(username)} — or you can't see them.</p><button class="btn" data-search>Search people</button></section>`; $('[data-search]', body).onclick = () => go('people'); return; }
   let tab = 'own';
+  const isAdmin = await admin.isAdmin(); // 1.6.5: LumaLab admins (public.app_admins) can verify profiles
   const render = async () => {
     const joined = p.created_at ? new Date(p.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '';
     body.innerHTML = `<section class="card prof-head">
@@ -149,6 +153,9 @@ export async function mountProfile(el, username) {
           : { label: 'Block', icon: 'block', danger: true, action: async () => { if (!(await confirmDlg(`Block @${p.username}?`, 'They won’t be able to follow you, invite you or message you in your projects, and pending invitations between you are cancelled. They aren’t told.', { ok: 'Block', danger: true }))) return; try { await people.block(p.id); toast('Blocked'); mountProfile(el, username); } catch (err) { toast(friendly(err.message)); } } },
         { label: 'Report', icon: 'flag', action: () => reportSheet({ target_user: p.id }, '@' + p.username) },
       ]),
+      ...(isAdmin ? [{ label: p.verified ? 'Admin: remove verified badge' : 'Admin: mark as verified', icon: 'check', action: async () => {
+        try { const r = await admin.setVerified(p.id, !p.verified); p.verified = !!r.verified; toast(p.verified ? `@${p.username} is now verified` : 'Verified badge removed'); render(); } catch (err) { toast(friendly(err.message)); }
+      } }] : []),
     ]);
   };
   render();
@@ -213,7 +220,7 @@ export async function mountInbox(el) {
       invites = Object.fromEntries(inv.map(i => [i.id, i]));
       const actors = await profilesById(list.map(n => n.actor)).catch(() => ({}));
       body.innerHTML = list.length ? list.map(n => {
-        const a = actors[n.actor], who = a?.username ? '@' + esc(a.username) : 'Someone';
+        const a = actors[n.actor], who = a?.username ? handleV(a) : 'Someone';
         const pending = n.type === 'invite' && n.share_id && invites[n.share_id];
         return `<div class="note card ${n.read_at ? '' : 'unread'}" data-note="${n.id}" data-type="${n.type}" data-project="${esc(n.project_id || '')}" data-actor="${esc(a?.username || '')}">
           ${avatar(a)}<div class="note-txt"><p>${(NOTE[n.type] || (() => esc(n.type)))(who, n)}</p>
@@ -377,7 +384,7 @@ export async function inviteSheet(p, { preselect = null } = {}) {
     const box = $('[data-pending]', root); if (!box) return;
     try {
       const l = (await collab.sent(p.id)).filter(r => r.invitee);
-      box.innerHTML = l.length ? l.map(r => `<div class="person mini">${avatar(r, 'sm')}<span class="person-meta"><b>${handle(r)}</b><small class="muted">${esc(ROLE_LABEL[r.role])} · ${r.status === 'declined' ? 'declined' : 'waiting'} · ${relTime(r.created_at)}</small></span>
+      box.innerHTML = l.length ? l.map(r => `<div class="person mini">${avatar(r, 'sm')}<span class="person-meta"><b>${handleV(r)}</b><small class="muted">${esc(ROLE_LABEL[r.role])} · ${r.status === 'declined' ? 'declined' : 'waiting'} · ${relTime(r.created_at)}</small></span>
         <button class="btn ghost sm" data-resend="${r.invitee}" data-role="${r.role}">Resend</button><button class="btn ghost sm" data-cancel="${r.id}">Cancel</button></div>`).join('') : '<p class="muted small">None.</p>';
     } catch (e) { box.innerHTML = /1\.5 database/.test(friendly(e.message)) ? `<p class="small muted">${esc(friendly(e.message))}</p>` : errBox(e); }
   };
@@ -445,7 +452,7 @@ export async function chatSheet(p) {
     const box = $('[data-msgs]', s.body); if (!box) return;
     try {
       const list = (await chat.list(p.id)).filter(m => !blocked.has(m.user_id));
-      box.innerHTML = list.length ? list.map(m => { const a = members[m.user_id] || {}; const mine = m.user_id === user.id; return `<div class="msg ${mine ? 'mine' : ''}">${mine ? '' : avatar(a, 'sm')}<div class="bubble"><small class="muted">${mine ? 'You' : handle(a)} · ${relTime(m.created_at)}</small><p>${esc(m.body)}</p></div>${mine || p.cloud?.role === 'owner' ? `<button class="icon-btn sm" data-delm="${m.id}" aria-label="Delete message">${icon('x')}</button>` : ''}</div>`; }).join('') : '<p class="muted small pad">No messages yet. Only members of this project can read them.</p>';
+      box.innerHTML = list.length ? list.map(m => { const a = members[m.user_id] || {}; const mine = m.user_id === user.id; return `<div class="msg ${mine ? 'mine' : ''}">${mine ? '' : avatar(a, 'sm')}<div class="bubble"><small class="muted">${mine ? 'You' : handleV(a)} · ${relTime(m.created_at)}</small><p>${esc(m.body)}</p></div>${mine || p.cloud?.role === 'owner' ? `<button class="icon-btn sm" data-delm="${m.id}" aria-label="Delete message">${icon('x')}</button>` : ''}</div>`; }).join('') : '<p class="muted small pad">No messages yet. Only members of this project can read them.</p>';
       box.scrollTop = box.scrollHeight; chatRead.set(p.id); app.emit('chatread');
     } catch (e) { box.innerHTML = errBox(e); }
   };
@@ -478,7 +485,7 @@ export async function renderSharedTab(box) {
   const u = await gate(box, 'Shared projects'); if (!u) return;
   try {
     const rows = await collab.shared();
-    box.innerHTML = rows.length ? rows.map(r => `<button class="vrow card" data-open-cloud="${esc(r.id)}">${avatar({ username: r.owner_username }, 'sm')}<div><b>${esc(r.name)}</b><small class="muted">by @${esc(r.owner_username || '?')} · ${ROLE_LABEL[r.role]} · ${fmtDate(Date.parse(r.updated_at))}</small></div>${icon('chevron')}</button>`).join('')
+    box.innerHTML = rows.length ? rows.map(r => `<button class="vrow card" data-open-cloud="${esc(r.id)}">${avatar({ username: r.owner_username }, 'sm')}<div><b>${esc(r.name)}</b><small class="muted">by @${esc(r.owner_username || '?')}${vbadge(r)} · ${ROLE_LABEL[r.role]} · ${fmtDate(Date.parse(r.updated_at))}</small></div>${icon('chevron')}</button>`).join('')
       : '<p class="muted pad">Nothing shared with you yet. When you accept an invitation, the project appears here.</p>';
     box.onclick = e => { const b = e.target.closest('[data-open-cloud]'); if (b) openCloudProject(b.dataset.openCloud); };
   } catch (e) { box.innerHTML = errBox(e); }
@@ -488,7 +495,7 @@ export async function renderInvitationsTab(box, onChange) {
   const load = async () => {
     try {
       let rows; try { rows = await collab.received(); } catch { rows = (await shares.mine()).map(r => ({ ...r, project_name: r.name })); }
-      box.innerHTML = rows.length ? rows.map(r => `<div class="vrow card">${avatar({ username: r.inviter_username, display_name: r.inviter_display_name, avatar_url: r.inviter_avatar }, 'sm')}<div><b>${esc(r.project_name || r.name)}</b><small class="muted">${r.inviter_username ? `@${esc(r.inviter_username)} · ` : ''}${ROLE_LABEL[r.role] || r.role} · ${relTime(r.created_at)}${r.message ? ` · “${esc(r.message)}”` : ''}</small></div>
+      box.innerHTML = rows.length ? rows.map(r => `<div class="vrow card">${avatar({ username: r.inviter_username, display_name: r.inviter_display_name, avatar_url: r.inviter_avatar }, 'sm')}<div><b>${esc(r.project_name || r.name)}</b><small class="muted">${r.inviter_username ? `@${esc(r.inviter_username)}${vbadge(r)} · ` : ''}${ROLE_LABEL[r.role] || r.role} · ${relTime(r.created_at)}${r.message ? ` · “${esc(r.message)}”` : ''}</small></div>
         <button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}">Accept</button></div>`).join('') : '<p class="muted pad">No pending invitations.</p>';
     } catch (e) { box.innerHTML = errBox(e); }
   };

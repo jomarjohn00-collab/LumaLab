@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.6.5 — 2026-12-24
+
+LumaLab Studio 1.6.5 — 71 studio-clean effects, a Custom FX builder, LUMA FX AI, the Splitter (vocals / instrumental),
+crackle-free recording with diagnostics and verified profiles. Everything is free: no paywalls, limits, locked
+features or watermarks.
+
+### Added
+- **71 effects** in seven racks (Vocal · Reverb · Delay · EQ & Filters · Dynamics · Modulation · Creative). New: Formant Shifter, Vocal Doubler, Vocal Compressor, Vocal Clarity, Breath Control, Spring / Shimmer / Reverse / Convolution reverb, Early Reflections, Ping-Pong, Dual Stereo, Analog, Digital, Slapback, Reverse and Multi-Tap delay, Parametric, 5-band and 8-band EQ, Dynamic EQ, Band-Pass and Notch filters, Multiband Compressor, Expander, Transient Shaper, Sidechain Compressor, Maximizer, Tremolo, Vibrato, Rotary Speaker, Auto Pan, Lo-Fi, Radio, Telephone, Robot / Alien / Deep / Bright Voice, Glitch, Stutter, Vinyl, Tape Stop, Bitcrusher, Overdrive and Fuzz. Every effect has presets, Reset and a Mix knob; tempo effects (Stutter, Glitch, Tape Stop) lock to the song's bars. 15 new genre chain presets (K-pop, R&B, Hip-hop, Rap, Acoustic, Rock, Lo-Fi, Cinematic, Podcast, Studio Vocal) and a preset library grouped by genre; presets export/import as `.json`.
+- **Custom FX builder** (Effects page → *My custom FX* → Build, the *Build custom FX* button in a track's effects, or *Add effect* → *Build a custom FX*): pick any of the 71 effects, stack and reorder them (up to 16), switch each on/off, duplicate, tweak **every** parameter, choose **serial or parallel routing** (parallel branches have their own amount and are summed level-safely, latency-aligned), a level per slot, an overall Mix and Output, and up to 8 **macro knobs** that each drive several parameters with their own ranges (log-scaled for frequencies, choices by step). Name it, give it a category, description and colour, and save it to *My custom FX*; it then appears in the effect picker and plays as one effect with its macro knobs in any chain. Edits play live on the track; custom effects can be shared/imported as `.lumalab-fx.json`, turned from an existing chain, and travel inside saved presets and projects (each chain keeps its own copy, so deleting a saved custom effect never breaks a song).
+- **LUMA FX AI** (sixth studio tool button **FX AI**, and the Effects page banner): describe a sound ("warmer R&B vocal", "remove background noise", "cinematic reverb", also some Filipino/Taglish) and get an editable effect chain with a reason for every effect; Preview with Keep/Revert, Apply, Regenerate, undo/redo between suggestions, Save as preset. Runs on the device (rule-based, deterministic); *Analyze my track* measures the real audio (noise floor, level, brightness, sibilance) and adapts the chain. With this build's Supabase AI function connected you can switch to the server model, whose answer is validated and clamped against the catalogue.
+- **Splitter:** import a song or a video and separate it into **Vocals** and **Instrumental**. *AI split* uses Deezer's Spleeter 2-stems model (ONNX, run on the device with onnxruntime-web; the model is downloaded once and cached), *Quick split* is an instant centre-channel (karaoke-style) split. Stems play with faders, mute/solo, speed, pitch and loop, with detected **BPM and key**; export WAV/MP3 or send both stems to the Studio as two tracks. Recent splits stay on the device until you delete them.
+- **Audio diagnostics** (Input & recording → Diagnostics): sample rates, channel count, latency, measured clipping, dropouts and clicks, CPU/interface load where the platform reports it, and plain-language troubleshooting; values the browser does not expose are shown as *not available*, never estimated. Headroom advice and feedback (howl) detection while monitoring.
+- **Verified profiles (blue check):** a blue check next to verified people wherever their name or @username is shown (profiles, search, invitations, chat), managed only by LumaLab admins (database-enforced; users cannot verify themselves). Needs the 1.6.5 database update (`supabase/migrations/20261224120000_v165_verified.sql`).
+
+### Changed — studio-quality, clean effects
+- **No zipper noise:** every live parameter change ramps smoothly and is scheduled slightly ahead of the audio clock (the main-thread clock lags, and a ramp that starts in the past jumps part of the way at once); block-rate parameters such as compressor thresholds ramp more slowly so they never step.
+- **No clicks when you switch effects on/off, add, remove or reorder them:** the new chain is built beside the old one and the inputs crossfade (12 ms); the old chain keeps running until its reverb or delay tail has rung out, so **tails are never cut off**.
+- **Reverbs:** changing decay, size, damping or pre-delay loads the new impulse into a spare convolver and crossfades the input to it (the previous tail rings out, the one before is faded smoothly); impulses now run past the −60 dB point and end in a fade, so a tail never stops abruptly.
+- **Distortion family** (Distortion, Saturation, Overdrive, Fuzz, Tape Echo drive, Lo-Fi, Radio, Telephone, Maximizer warmth): every waveshaper is **4x oversampled** (less aliasing), drive changes crossfade between two shapers instead of swapping the curve mid-waveform, a DC blocker removes the offset asymmetric "tube" curves add, and a new **Auto gain** switch (on by default) level-matches the drive so turning it up changes colour, not loudness. Overdrive, Fuzz and Distortion Output now default to 0 dB.
+- **Bitcrusher** is band-limited (anti-alias filter before the sample-and-hold, reconstruction filter after it) with a new **Aliasing** knob (and a *Retro (aliased)* preset) for the deliberately harsh sound; bit-depth changes are smoothed.
+- **Denormal guard** in all custom DSP (envelopes, filter memories, feedback buffers flush to 0 in silence), DC blocker on Vinyl's rumble, smoother Transient Shaper gain, Reverse Delay crossfades when its time changes.
+
+### Changed — free for everyone
+- Everything in LumaLab is free: no paywalls, premium tiers, locked effects, export limits or watermarks (none existed; 1.6.5 adds a test that keeps it that way) and the caps on saved presets (100/200) are removed. The only limits left are technical: the length a low-memory phone can import or split, and the AI assistant's anti-abuse rate limit (12 requests per minute).
+
+### Fixed
+- **Crackling / popping while recording:** one input stream at a time (opens are serialised and always closed before reopening), the mic is asked for the engine's sample rate (no resampler where the device allows it) and the real rate is shown, takes start only after the mic and the Android audio route have settled, capture buffers are recycled (no allocation on the audio thread) and checked for gaps, takes are backed up every few seconds so an interrupted recording can be recovered, optional labelled peak protection, browser noise suppression / echo cancellation / AGC off by default for music, monitoring volume and a Direct (dry) mode.
+- Key detection on silence no longer reports "C major" (flat chroma means no key).
+
+### Tests
+- `tests/v165.test.mjs` (FFT, Quick split math, Spleeter masks, BPM/key, the new effect DSP, recording diagnostics, LUMA FX AI rules, clean-effect checks — max sample-to-sample delta on parameter sweeps, band-limited bitcrusher, DC, denormals, faded IR tails, gain match — the Custom FX model and the no-paywall guarantee).
+- `tests/e2e/v165_clean.py` (real Web Audio engine: bypass/add/remove/reorder crossfades without clicks, reverb tails ring out, 16 effect parameter sweeps click-free, drive levels matched within 3 dB, Custom FX racks serial/parallel/macros), plus `v165_effects.py` (all 71 effects and 172 presets) and `v165_splitter.py`.
+
+### Licences
+- Spleeter 2-stems model: © Deezer, MIT licence (https://github.com/deezer/spleeter), ONNX conversion from the sherpa-onnx project (Apache-2.0, https://github.com/k2-fsa/sherpa-onnx); downloaded on first use of AI split, not bundled.
+- onnxruntime-web 1.22.0: © Microsoft, MIT licence, vendored in `src/vendor/ort/` (licence in `src/vendor/ort/LICENSE.txt`).
+
 ## 1.6.4 — 2026-12-23
 
 ### Fixed

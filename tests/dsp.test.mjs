@@ -191,7 +191,7 @@ test('MP3 encoder (vendored lamejs) produces valid frames', () => {
 
 test('Reverb impulse decays and is deterministic', () => {
   const [l, r] = generateImpulse(SR, { decay: 1, preDelay: 0.01 });
-  assert.equal(l.length, Math.round(SR * 1.01));
+  assert.equal(l.length, Math.round(SR * (0.01 + 1 * 1.3))); // 1.6.5: tail runs past -60 dB and fades out
   const e = (a, s, n) => { let t = 0; for (let i = s; i < s + n; i++) t += a[i] * a[i]; return t; };
   assert.ok(e(l, 1000, 4800) > 100 * e(l, l.length - 4800, 4800));
   assert.deepEqual(generateImpulse(SR, { decay: 1 })[1].slice(0, 2000), generateImpulse(SR, { decay: 1 })[1].slice(0, 2000));

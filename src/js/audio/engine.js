@@ -29,6 +29,22 @@ export class Engine extends EventTarget {
     return this.ctx;
   }
 
+  /**
+   * 1.6.5: recreate the AudioContext (e.g. at the microphone's own sample rate so the input is not resampled).
+   * Decoded audio is kept (AudioBuffers work in any context); the mixer graph and worklets are rebuilt.
+   */
+  async restart(opts = {}) {
+    this.stop();
+    const p = this.project;
+    try { this.graph?.dispose(); } catch { /* */ }
+    try { await this.ctx?.close(); } catch { /* */ }
+    this.ctx = null; this.graph = null; this.pitchNode = null;
+    await this.init(opts);
+    if (p) this.setProject(p);
+    this.dispatchEvent(new Event('restart'));
+    return this.ctx;
+  }
+
   /** route playback to an output device (AudioContext.setSinkId, Chromium 110+); returns false when unsupported/failed */
   async setOutput(deviceId) {
     if (!this.ctx || typeof this.ctx.setSinkId !== 'function') return false;
@@ -53,7 +69,7 @@ export class Engine extends EventTarget {
         if (!this.buffers.has(c.audioId)) { const b = await this.loadAudio(c.audioId); if (b) this.buffers.set(c.audioId, b); }
       } else {
         const inst = project.tracks.find(t => t.id === c.trackId)?.instrument;
-        this.buffers.set(c.id, await renderPatternClip(c, project.bpm, sr, inst));
+        this.buffers.set(c.id, await renderPatternClip(c, project.bpm, sr, inst)); // cached inside renderPatternClip
       }
     }
   }
@@ -98,6 +114,7 @@ export class Engine extends EventTarget {
     const when = at ?? this.ctx.currentTime + 0.06;
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
     this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });
+    this.graph.syncTempo?.(when, from); // beat-synced effects line up with the song's bars
     this.graph.autoRunning = true; scheduleAutomation(this.ctx, this.graph, this.project, when, from, { rate: this.rate, until: L?.on !== false && L ? L.end : Infinity });
     this.t0 = when; this.from = from; this.playing = true;
     if (this.metronome) this._startMetro();
@@ -142,6 +159,7 @@ export class Engine extends EventTarget {
         for (const s of this.sources) { try { s.fadeGain?.gain.cancelScheduledValues(endAt - 0.004); s.fadeGain?.gain.setValueAtTime(s.fadeGain.gain.value, endAt - 0.004); s.fadeGain?.gain.linearRampToValueAtTime(0, endAt); s.stop(endAt + 0.001); } catch { /* */ } }
         this.nextLoop = { when: endAt, sources: scheduleClips(this.ctx, this.graph, this.project, this.buffers, endAt, L.start, { rate: this.rate }) };
         scheduleAutomation(this.ctx, this.graph, this.project, endAt, L.start, { rate: this.rate, until: L.end });
+        this.graph.syncTempo?.(endAt, L.start);
       }
     }, 25);
   }

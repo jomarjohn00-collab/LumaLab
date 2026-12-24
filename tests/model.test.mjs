@@ -76,6 +76,7 @@ test('effect catalogue: defaults within ranges, presets reference real effects',
   for (const r of required) assert.ok(EFFECTS[r], r);
   for (const [type, def] of Object.entries(EFFECTS)) for (const [k, p] of Object.entries(def.params)) {
     if (p.type === 'choice') assert.ok(p.options.some(o => o[0] === p.def), `${type}.${k}`);
+    else if (p.type === 'track') assert.equal(p.def, '', `${type}.${k}`); // 1.6.5: sidechain key track (chosen per project)
     else assert.ok(p.def >= p.min && p.def <= p.max, `${type}.${k}`);
   }
   for (const [name, chain] of Object.entries(CHAIN_PRESETS)) for (const [t, params] of chain) {

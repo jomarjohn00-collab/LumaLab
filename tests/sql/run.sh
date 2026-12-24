@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the Supabase SQL (1.3 schema + 1.5 migration, twice to prove it is re-runnable) and the behaviour tests against a
+# Run the Supabase SQL (1.3 schema + the 1.5 and 1.6.5 migrations, twice to prove it is re-runnable) and the behaviour tests against a
 # throwaway local Postgres with a tiny stub of Supabase's auth/storage schemas. Needs PostgreSQL 15+ binaries on PATH
 # (or PG_BIN=/usr/lib/postgresql/17/bin). Usage: bash tests/sql/run.sh
 set -euo pipefail
@@ -15,3 +15,4 @@ psql -f tests/sql/schema-1.3.0.sql
 for f in supabase/migrations/*.sql supabase/migrations/*.sql; do psql -f "$f" 2>&1 | grep -v NOTICE || true; done
 psql -f supabase/schema.sql 2>&1 | grep -v NOTICE || true   # the combined schema must also apply on top
 psql -f tests/sql/v150_social.test.sql
+psql -f tests/sql/v165_verified.test.sql
