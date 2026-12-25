@@ -281,6 +281,21 @@ const builders = {
     return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
+  // 1.6.6 Tape Saturation: soft 4x-oversampled level-matched shaper -> head bump (low shelf) -> high roll-off
+  tape(ctx, p) {
+    const w = wetDry(ctx), shp = cleanShaper(ctx), bump = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter();
+    bump.type = 'lowshelf'; bump.frequency.value = 90; lp.type = 'lowpass'; lp.Q.value = 0.6;
+    w.input.connect(shp.input); shp.output.connect(bump).connect(lp).connect(w.wet);
+    let last = {};
+    const apply = (q, live) => {
+      const fn = liveSet(ctx, live);
+      if (q.drive !== last.drive || q.autoGain !== last.autoGain) shp.setCurve(driveCurve(q.drive * 0.3, 'soft'), { autoGain: q.autoGain ?? 1 });
+      fn(bump.gain, q.bump); fn(lp.frequency, q.tone); w.mix(q.mix, live); last = { ...q };
+    };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+  },
+
   compressor(ctx, p) {
     const c = ctx.createDynamicsCompressor(), mk = ctx.createGain();
     c.connect(mk);
@@ -540,6 +555,7 @@ Object.assign(builders, {
     return { input, output, update(q) { apply(q, true); return true; } };
   },
   expander(ctx, p) { return fxWorklet(ctx, 'expander', p); },
+  rider(ctx, p) { return fxWorklet(ctx, 'rider', p); },
   transient(ctx, p) { return fxWorklet(ctx, 'transient', p); },
   sidechain(ctx, p) { const i = fxWorklet(ctx, 'sidechain', p, q => q, { key: true }); i.sidechainFrom = p.source || ''; const up = i.update; i.update = q => ((q.source || '') !== i.sidechainFrom ? false : up(q)); return i; },
   maximizer(ctx, p) {

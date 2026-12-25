@@ -126,7 +126,7 @@ export function duplicateClip(project, clipId) {
   project.clips.push(d); return d;
 }
 
-/* ---------- 1.6.6 clip tools (BandLab-style clip menu) — pure, undoable through commit() ---------- */
+/* ---------- 1.6.6 clip tools (clip menu) — pure, undoable through commit() ---------- */
 export const MAX_FADE = 30;
 /** fade in / out in seconds; together they never exceed the clip length */
 export function setClipFades(project, clipId, { fadeIn, fadeOut } = {}) {

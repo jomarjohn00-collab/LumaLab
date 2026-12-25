@@ -55,6 +55,7 @@ export function openFxPanel(targetId) {
         <button class="btn primary sm" data-add>${icon('plus')} Add effect</button>
         <button class="btn ghost sm" data-savepreset ${t.fx.length ? '' : 'disabled'}>${icon('star')} Save as preset</button>
         <button class="btn ghost sm" data-build>${icon('wand')} Build custom FX</button>
+        ${targetId !== 'master' && t.type === 'audio' ? `<button class="btn ghost sm" data-autovocal title="Measures this track's recording and builds a vocal chain from the numbers">${icon('sparkle')} Auto Vocal</button>` : ''}
       </div>
       ${t.fx.length ? `<label class="ctl blend glass"><span>Blend <small class="muted">wet / dry for the whole chain</small> <b data-blendv>${Math.round((t.fxBlend ?? 1) * 100)}%</b></span><input type="range" min="0" max="100" step="1" value="${Math.round((t.fxBlend ?? 1) * 100)}" data-blend aria-label="Chain blend"></label>` : ''}
       ${t.fx.length ? '' : '<p class="muted pad">No effects yet. Pick a preset or add effects one by one — they run top to bottom.</p>'}
@@ -144,6 +145,7 @@ export function openFxPanel(targetId) {
       if (t.fx.length && !t.style) return confirmDlg('Replace effects?', `“${st.name}” replaces the ${t.fx.length} effect(s) on this track. Undo brings them back.`, { ok: 'Replace' }).then(ok => ok && go());
       return go();
     }
+    if (d.autovocal !== undefined) return autoVocal(targetId, render);
     if (d.savepreset !== undefined) {
       prompt('Save preset', t.style?.name ? `My ${t.style.name}` : 'My preset', { placeholder: 'Preset name' }).then(name => {
         name = (name || '').trim(); if (!name) return; const ups = (app.settings.userPresets || []).filter(u => u.name !== name);
@@ -222,6 +224,20 @@ export function applyPreset(targetId, name) {
   toast(`Preset “${name}” applied`);
 }
 export { $$ };
+
+/** 1.6.6 Auto Vocal: measure the track's recording (up to 60 s), build the chain from the numbers, show why, apply */
+async function autoVocal(targetId, onDone) {
+  const t = targetOf(targetId); if (!t) return;
+  toast('Analyzing the recording…', 8000);
+  try {
+    const { measureTrack } = await import('./fxai.js'), { autoVocalChain } = await import('../model/autovocal.js');
+    const a = await measureTrack(targetId); if (!a) return toast('Record or import audio on this track first');
+    const r = autoVocalChain(a, { key: app.project.key, scale: app.project.scale });
+    const s = sheet(`<div class="clip-ai"><p class="small muted">Measured: voice ${a.loudDb.toFixed(0)} dBFS · peak ${a.peakDb.toFixed(1)} dBFS · noise floor ${a.noiseFloorDb.toFixed(0)} dBFS · crest ${a.crestDb.toFixed(0)} dB · brightness ${Math.round(a.centroidHz)} Hz · sibilance ${Math.round(a.sibilance * 100)} %</p><ul class="small">${r.chain.map(f => `<li><b>${esc(f.name)}</b> — ${esc(f.why)}</li>`).join('')}</ul><div class="row-end"><button class="btn ghost" data-c>Cancel</button><button class="btn primary" data-ok>${t.fx.length ? 'Replace FX with this chain' : 'Apply'}</button></div></div>`, { title: 'Auto Vocal' });
+    $('[data-c]', s.body).onclick = () => s.close();
+    $('[data-ok]', s.body).onclick = () => { s.close(); commit('Auto Vocal', () => { t.fx = r.fx(); t.fxPreset = 'Auto Vocal'; t.style = null; }); onDone?.(); toast('Auto Vocal applied — undo restores your previous FX'); };
+  } catch (e) { toast(e.message || 'Analysis failed'); }
+}
 
 /** most-recent-first list of used effects ("type"), presets ("Name" / "u:Name") and styles ("s:Name"), max 12 */
 export const recent = id => [id, ...(app.settings.recentFx || []).filter(x => x !== id)].slice(0, 12);

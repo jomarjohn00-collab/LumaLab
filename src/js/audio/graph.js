@@ -1,4 +1,4 @@
-// Mixer graph shared by live playback and offline rendering (1.6.6 signal flow, BandLab-style):
+// Mixer graph shared by live playback and offline rendering (1.6.6 signal flow):
 //   clip sources -> strip.input -> [track FX chain | frozen: no FX] -> volume -> pan -> mute/solo -> (meters) -> master.input
 //   master.input -> [master FX chain] -> master fader -> [MASTERING stage | latency-matched dry path] -> out
 //   out -> (live key shift) -> final -> SAFETY brickwall limiter (-0.3 dBFS) -> destination

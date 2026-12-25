@@ -264,4 +264,25 @@ export class TapeStop {
   }
 }
 
-export const FX_KINDS = { brickwall: StreamLimiter, tapestop: TapeStop, expander: Expander, breath: BreathControl, transient: TransientShaper, dyneq: DynamicEQ, bitcrusher: Bitcrusher, revdelay: ReverseDelay, stutter: Stutter, vinyl: VinylNoise, sidechain: SidechainComp };
+/**
+ * 1.6.6 Vocal Rider: slow (≈300 ms) RMS level follower that moves the gain toward `target` dBFS within ±`range` dB,
+ * smoothed with `speed` ms (no pumping); below -50 dBFS (silence/breaths) the gain holds, so noise is never pulled up.
+ */
+export class VocalRider {
+  constructor(sr, p = {}) { this.sr = sr; this.ms = 0; this.g = 1; this.set({ target: -18, range: 6, speed: 300, ...p }); }
+  set(p) { Object.assign(this, p); this.cr = coef(300, this.sr); this.cg = coef(Math.max(20, this.speed), this.sr); this.gmin = dbToLin(-this.range); this.gmax = dbToLin(this.range); }
+  process(ins, outs) {
+    const n = outs[0].length, L = ins[0], R = ins[1] || ins[0], silence = 1e-5; // -50 dBFS power
+    for (let i = 0; i < n; i++) {
+      const p = 0.5 * (L[i] * L[i] + R[i] * R[i]);
+      this.ms = flush(this.cr * this.ms + (1 - this.cr) * p);
+      if (this.ms > silence) {
+        let t = dbToLin(this.target) / Math.sqrt(this.ms); t = t < this.gmin ? this.gmin : t > this.gmax ? this.gmax : t;
+        this.g = this.cg * this.g + (1 - this.cg) * t;
+      }
+      outs[0][i] = L[i] * this.g; if (outs[1]) outs[1][i] = R[i] * this.g;
+    }
+  }
+}
+
+export const FX_KINDS = { brickwall: StreamLimiter, rider: VocalRider, tapestop: TapeStop, expander: Expander, breath: BreathControl, transient: TransientShaper, dyneq: DynamicEQ, bitcrusher: Bitcrusher, revdelay: ReverseDelay, stutter: Stutter, vinyl: VinylNoise, sidechain: SidechainComp };

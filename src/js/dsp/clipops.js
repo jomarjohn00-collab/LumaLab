@@ -1,4 +1,4 @@
-// 1.6.6 clip processing (pure, runs in the DSP worker and in Node tests): the BandLab-style clip menu's audio tools.
+// 1.6.6 clip processing (pure, runs in the DSP worker and in Node tests): the clip menu's audio tools.
 // Each op takes the clip's region as Float32Array channels and returns NEW channels; the original recording is kept,
 // so every op is undoable (the clip simply points at the processed copy).
 import { FFT, hann } from './fft.js';

@@ -667,3 +667,39 @@ body.studio-max .st-body { flex: 1; min-height: 0; }
 .fxb-target .mini { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .fxb-target .mini input { width: 76px; }
 .fxb-actions { position: sticky; bottom: 0; padding: 10px 0; background: linear-gradient(transparent, var(--bg, #000) 30%); z-index: 2; flex-wrap: nowrap; align-items: center; }
+
+/* ---- v1.6.6 floating clip pill, ⋮ menu, trim handles, freeze ---- */
+.studio .clipbar { position: fixed; left: 0; top: 0; bottom: auto; transform: none; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 0; background: none; box-shadow: none; border: 0; }
+.studio .clipbar .cb-pill { display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 999px; background: #121214; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 8px 24px rgba(0,0,0,.6); }
+.studio .clipbar button { display: grid; place-items: center; width: 44px; height: 40px; padding: 0; border-radius: 999px; color: #fff; }
+.studio .clipbar button[hidden] { display: none; }
+.studio .clipbar button svg { width: 22px; height: 22px; }
+.studio .clipbar button:active, .studio .clipbar button.on { background: rgba(243,27,44,.22); color: var(--accent, #f31b2c); }
+.studio .clipbar .cb-more { width: 46px; height: 46px; background: #121214; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 8px 24px rgba(0,0,0,.6); }
+.studio .clipbar.frozen .cb-pill button:not([data-clip=dup]) { opacity: .45; }
+.clipmenu { position: fixed; z-index: 60; padding: 6px 0; border-radius: 22px; background: #121214; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 16px 40px rgba(0,0,0,.7); max-height: 70vh; overflow: auto; }
+.clipmenu > button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 18px; font-size: calc(16px * var(--fs, 1)); font-weight: 600; color: #fff; text-align: left; }
+.clipmenu > button svg { width: 22px; height: 22px; flex: none; }
+.clipmenu > button .chev { margin-left: auto; display: grid; opacity: .8; } .clipmenu > button .chev svg { width: 18px; height: 18px; }
+.clipmenu > button:disabled { opacity: .35; }
+.clipmenu > button:not(:disabled):active { background: rgba(243,27,44,.16); }
+.clipmenu hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 4px 0; }
+.clipmenu .cm-back { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 700; color: var(--accent, #f31b2c); }
+.clipmenu .cm-back svg { width: 18px; height: 18px; }
+.clipmenu .cm-panel { display: grid; gap: 10px; padding: 4px 16px 12px; }
+.clipmenu .cm-step { display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 20px; }
+.clipmenu .cm-two { display: grid; grid-template-columns: 60px 1fr 1fr; gap: 8px; align-items: center; }
+.clipmenu .chip svg { width: 14px; height: 14px; vertical-align: -2px; }
+/* trim handles: white circles on both edges of the selected clip */
+.clip.sel { box-shadow: 0 0 0 2.5px #fff, 0 0 18px color-mix(in srgb, var(--c) 70%, transparent); overflow: visible; }
+.clip.sel canvas { border-radius: 9px; }
+.clip .edge { width: 22px; z-index: 3; }
+.clip.sel .edge.l { left: -11px; } .clip.sel .edge.r { right: -11px; }
+.clip.sel .edge::after { top: 50%; bottom: auto; width: 20px; height: 20px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+.clip.sel .edge.l::after { left: 1px; } .clip.sel .edge.r::after { right: 1px; }
+.clip.looped { background-image: repeating-linear-gradient(90deg, transparent 0 12px, rgba(0,0,0,.06) 12px 13px); }
+.tl-row.frozen .clip { filter: saturate(.55); background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(255,255,255,.08) 8px 10px); }
+.fx-chip.frozen { background: rgba(120,180,255,.16); color: #9fd0ff; display: inline-flex; align-items: center; gap: 4px; }
+.fx-chip.frozen svg { width: 13px; height: 13px; }
+.clip-ai { display: grid; gap: 12px; } .clip-ai ul { margin: 8px 0; padding-left: 18px; display: grid; gap: 4px; }
+.clip.sel .clip-name { max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }

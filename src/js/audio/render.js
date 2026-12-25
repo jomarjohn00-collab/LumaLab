@@ -190,3 +190,8 @@ export function autoMeasureMastering(project, onDone, delay = 600) {
     try { const { gainDb } = await measureMasteringGain(project); project.mastering.gainDb = gainDb; onDone?.(gainDb); } catch (e) { console.warn('mastering measure', e); }
   }, delay);
 }
+
+/** 1.6.6 clip tools: run a clip op (reverse / stretch / transpose / denoise) in the DSP worker */
+export async function clipOp(op, chans, sr, params = {}) {
+  return workerCall(dspWorker(), { cmd: 'clipop', op, chans, sr, params }, chans.map(c => c.buffer));
+}

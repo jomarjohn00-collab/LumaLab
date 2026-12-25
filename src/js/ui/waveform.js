@@ -34,14 +34,15 @@ export class LivePeaks {
   }
 }
 
-export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,255,255,.85)', gain = 1) {
+export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,255,255,.85)', gain = 1, loopLen = 0, loopPhase = 0) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== w) canvas.width = w; if (canvas.height !== hgt) canvas.height = hgt;
   const g = canvas.getContext('2d'); g.clearRect(0, 0, w, hgt); g.fillStyle = color;
   const mid = hgt / 2, n = peaks.min.length;
   for (let x = 0; x < w; x++) {
-    const t0 = offsetSec + (x / w) * durSec, t1 = offsetSec + ((x + 1) / w) * durSec;
+    let t0 = offsetSec + (x / w) * durSec, t1 = offsetSec + ((x + 1) / w) * durSec;
+    if (loopLen > 0) { const a0 = ((x / w) * durSec + loopPhase) % loopLen; t1 = offsetSec + a0 + (t1 - t0); t0 = offsetSec + a0; } // 1.6.6 looped clip repeats
     let a = Math.floor(t0 * peaks.rate), b = Math.max(a + 1, Math.floor(t1 * peaks.rate));
     let lo = 0, hi = 0;
     for (let k = a; k < b && k < n; k++) { if (peaks.min[k] < lo) lo = peaks.min[k]; if (peaks.max[k] > hi) hi = peaks.max[k]; }

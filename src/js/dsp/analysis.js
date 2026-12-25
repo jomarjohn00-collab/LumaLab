@@ -154,15 +154,15 @@ export function analyzeVoice(chansOrMono, sr) {
   const db = v => (v > 1e-9 ? 20 * Math.log10(v) : -120);
   // spectrum of the louder frames only (voice, not silence)
   const nfft = 2048, fft = new FFT(nfft), w = hann(nfft), re = new Float64Array(nfft), im = new Float64Array(nfft), thr = pct(0.6);
-  let num = 0, den = 0, sib = 0, body = 0, frames = 0;
+  let num = 0, den = 0, sib = 0, body = 0, low = 0, mud = 0, frames = 0;
   for (let o = 0; o + nfft <= n && frames < 400; o += nfft * 2) {
     let s = 0; for (let i = 0; i < nfft; i++) s += x[o + i] * x[o + i]; if (Math.sqrt(s / nfft) < thr) continue;
     for (let i = 0; i < nfft; i++) { re[i] = x[o + i] * w[i]; im[i] = 0; }
     fft.transform(re, im); frames++;
-    for (let k = 1; k < nfft / 2; k++) { const f = k * sr / nfft, m = Math.hypot(re[k], im[k]); num += f * m; den += m; if (f >= 5000 && f <= 10000) sib += m * m; if (f >= 100 && f <= 4000) body += m * m; }
+    for (let k = 1; k < nfft / 2; k++) { const f = k * sr / nfft, m = Math.hypot(re[k], im[k]); num += f * m; den += m; if (f >= 5000 && f <= 10000) sib += m * m; if (f >= 100 && f <= 4000) body += m * m; if (f < 90) low += m * m; else if (f >= 200 && f <= 500) mud += m * m; }
   }
   return {
     seconds: n / sr, peakDb: db(peak), rmsDb: db(rms), crestDb: db(peak) - db(rms), noiseFloorDb: db(pct(0.1)), loudDb: db(pct(0.9)),
-    centroidHz: den ? num / den : 0, sibilance: body ? sib / body : 0, framesAnalyzed: frames,
+    centroidHz: den ? num / den : 0, sibilance: body ? sib / body : 0, lowRatio: body ? low / body : 0, mudRatio: body ? mud / body : 0, framesAnalyzed: frames,
   };
 }

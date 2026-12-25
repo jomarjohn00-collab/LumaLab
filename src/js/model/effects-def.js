@@ -156,6 +156,10 @@ export const EFFECTS = {
     name: 'Distortion', category: 'drive', tag: 'Drive', desc: 'Waveshaping distortion with tone control (4x oversampled; Auto gain keeps the level steady as you turn up the drive).',
     params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.5, 0.01, '%', { pct: true }), type: CHOICE('Type', [['hard', 'Hard clip'], ['fuzz', 'Fuzz'], ['tube', 'Tube']], 'hard'), tone: P('Tone', 500, 16000, 6000, 50, 'Hz', { log: true }), mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }), output: P('Output', -24, 12, 0, 0.5, 'dB') },
   },
+  tape: {
+    name: 'Tape Saturation', category: 'drive', tag: 'Tape', desc: 'Analog tape colour: soft 4x-oversampled saturation, the low "head bump" and the gentle top-end roll-off of tape, level-matched.',
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.35, 0.01, '%', { pct: true }), bump: P('Head bump', 0, 4, 1.5, 0.1, 'dB'), tone: P('High roll-off', 6000, 20000, 14000, 100, 'Hz', { log: true }), mix: P('Mix', 0, 1, 0.8, 0.01, '%', { pct: true }) },
+  },
   saturation: {
     name: 'Saturation', category: 'drive', tag: 'Drive', desc: 'Gentle tape/tube-style harmonic warmth.',
     params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.6, 0.01, '%', { pct: true }), output: P('Output', -12, 12, 0, 0.5, 'dB') },
@@ -240,6 +244,9 @@ Object.assign(EFFECTS, {
     params: { attack: P('Attack', -1, 1, 0.4, 0.01), sustain: P('Sustain', -1, 1, 0, 0.01), speed: P('Speed', 0, 1, 0.5, 0.01, '%', { pct: true }) } },
   sidechain: { name: 'Sidechain Compressor', category: 'dynamics', tag: 'Sidechain', worklet: true, desc: 'Ducks this track whenever another track (the key, e.g. the kick or the vocal) plays.',
     params: { source: { label: 'Key track', type: 'track', def: '' }, threshold: P('Threshold', -60, 0, -24, 1, 'dB'), ratio: P('Ratio', 1, 20, 6, 0.1, ':1'), attack: P('Attack', 0.5, 50, 5, 0.5, 'ms'), release: P('Release', 20, 1000, 160, 5, 'ms') } },
+  // 1.6.6
+  rider: { name: 'Vocal Rider', category: 'dynamics', tag: 'Leveler', worklet: true, desc: 'Rides the vocal level like an engineer on the fader: slowly turns quiet lines up and loud lines down toward a target (no pumping, no distortion). Silence is left alone.',
+    params: { target: P('Target', -30, -6, -18, 0.5, 'dB'), range: P('Range', 0, 12, 6, 0.5, 'dB'), speed: P('Speed', 50, 1000, 300, 5, 'ms'), mix: MIXP(1) } },
   maximizer: { name: 'Maximizer', category: 'dynamics', tag: 'Limiter', desc: 'Loudness maximizer: lowers the threshold to push level up into a transparent brick-wall ceiling.',
     params: { threshold: P('Threshold', -18, 0, -4, 0.1, 'dB'), ceiling: P('Ceiling', -3, 0, -0.3, 0.1, 'dB'), release: P('Release', 10, 500, 60, 1, 'ms'), character: P('Warmth', 0, 1, 0.2, 0.01, '%', { pct: true }) } },
   // ---- Modulation
@@ -323,6 +330,8 @@ const PRE = {
   transient: { Punch: { attack: 0.6, sustain: -0.2 }, Soften: { attack: -0.6 }, 'More room': { sustain: 0.6 } },
   sidechain: { Pump: { threshold: -30, ratio: 10, release: 200 }, 'Duck under vocal': { threshold: -35, ratio: 3, release: 300 } },
   maximizer: { Streaming: { threshold: -3, ceiling: -1 }, Loud: { threshold: -7, ceiling: -0.3 } },
+  rider: { Gentle: { range: 4, speed: 500 }, 'Upfront vocal': { target: -16, range: 8, speed: 250 }, Podcast: { target: -20, range: 10, speed: 400 } },
+  tape: { 'Subtle tape': { drive: 0.2, bump: 1 }, 'Warm tape': { drive: 0.45, bump: 2, tone: 11000 }, 'Saturated': { drive: 0.75, bump: 2.5, tone: 9000 } },
   chorus: { Subtle: { mix: 0.25 }, Lush: { depth: 0.8, mix: 0.5 } },
   flanger: { Jet: { feedback: 0.8 }, Subtle: { depth: 0.3, mix: 0.3 } },
   phaser: { Slow: { rate: 0.2 }, Funky: { rate: 1.5, feedback: 0.6 } },
@@ -367,7 +376,7 @@ export const CHAIN_PRESETS = {
   'R&B': [['highpass', { frequency: 85 }], ['autotune', { strength: 0.7, speed: 45 }], ['compressor', { threshold: -22, ratio: 3, makeup: 4 }], ['eq3', { low: 1, mid: -1, midFreq: 600, high: 2 }], ['chorus', { mix: 0.15, depth: 0.3 }], ['hallReverb', { mix: 0.22, decay: 2.6 }]],
   Rap: [['highpass', { frequency: 100 }], ['gate', {}], ['compressor', { threshold: -25, ratio: 6, attack: 4, makeup: 7 }], ['eq3', { mid: 2, midFreq: 3000, high: 2 }], ['saturation', { drive: 0.25, mix: 0.4 }], ['studioReverb', { mix: 0.08 }]],
   'Deep Voice': [['highpass', { frequency: 60 }], ['pitch', { semitones: -3, formant: -1.5, mode: 'voice' }], ['eq3', { low: 3, lowFreq: 140, high: -1 }], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['studioReverb', { mix: 0.1 }]],
-  'Bright Voice': [['highpass', { frequency: 120 }], ['deesser', { threshold: -30 }], ['eq3', { low: -2, mid: 1.5, midFreq: 3500, high: 4.5, highFreq: 9000 }], ['enhancer', { amount: 0.55, presence: 0.7, air: 0.8 }], ['compressor', { threshold: -20, ratio: 3, makeup: 3 }], ['plateReverb', { mix: 0.15 }]],
+  'Bright Voice': [['highpass', { frequency: 120 }], ['deesser', { threshold: -32 }], ['eq3', { low: -2, mid: 1, midFreq: 3500, high: 3, highFreq: 10000 }], ['enhancer', { amount: 0.4, presence: 0.6, air: 0.6 }], ['compressor', { threshold: -20, ratio: 3, makeup: 1.5 }], ['plateReverb', { mix: 0.15 }]],
   'Soft Voice': [['highpass', { frequency: 80 }], ['deesser', { threshold: -32 }], ['compressor', { threshold: -26, ratio: 2, attack: 20, makeup: 4 }], ['eq3', { low: 0.5, mid: -1.5, midFreq: 2800, high: -1 }], ['lowpass', { frequency: 11000 }], ['hallReverb', { mix: 0.2, decay: 2.4 }]],
   'Wide Vocal': [['highpass', { frequency: 100 }], ['compressor', { threshold: -22, ratio: 3.5, makeup: 4 }], ['chorus', { mix: 0.25, depth: 0.35 }], ['widener', { width: 1.7, haas: 12 }], ['delay', { time: 0.3, feedback: 0.25, mix: 0.12, pingpong: 1 }], ['plateReverb', { mix: 0.2 }]],
   Vintage: [['highpass', { frequency: 180 }], ['lowpass', { frequency: 6500 }], ['saturation', { drive: 0.55, mix: 0.7 }], ['compressor', { threshold: -20, ratio: 4, attack: 15, makeup: 4 }], ['echo', { time: 0.12, feedback: 0.15, mix: 0.18 }], ['plateReverb', { mix: 0.18, damping: 0.6 }]],
@@ -415,11 +424,22 @@ Object.assign(CHAIN_PRESETS, {
   'Podcast Warm': [['highpass', { frequency: 70 }], ['expander', { ratio: 1.5, threshold: -48, range: -15 }], ['eq3', { low: 2, lowFreq: 140, mid: -1, midFreq: 400, high: 1 }], ['vocalcomp', { amount: 0.5, speed: 'slow' }], ['limiter', { gain: 2, ceiling: -1 }]],
   'Studio Vocal Pro': [['highpass', { frequency: 90 }], ['pitchcorrect', { strength: 0.6, speed: 80 }], ['breath', { reduction: -12 }], ['deesser', {}], ['vocalcomp', { amount: 0.55 }], ['clarity', { amount: 0.45 }], ['dynamicEq', { frequency: 3000, range: -6 }], ['plateReverb', { mix: 0.15 }], ['limiter', { gain: 0, ceiling: -1 }]],
 });
+// 1.6.6 presets: cleaner, lighter on CPU (no convolution reverb where a delay does the job), with the new effects
+Object.assign(CHAIN_PRESETS, {
+  'Clean Studio (light CPU)': [['highpass', { frequency: 90 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 2 }], ['eq3', { low: -1, mid: 0.5, midFreq: 2500, high: 1.5 }], ['limiter', { gain: 0, ceiling: -1 }]],
+  'Radio Ready': [['highpass', { frequency: 100 }], ['rider', { target: -18, range: 6 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 3.5, makeup: 2 }], ['eq3', { mid: 1.5, midFreq: 3000, high: 2 }], ['tape', { drive: 0.25 }], ['limiter', { gain: 2, ceiling: -1 }]],
+  'Tape Vocal': [['highpass', { frequency: 90 }], ['compressor', { threshold: -20, ratio: 3, makeup: 2 }], ['tape', { drive: 0.45, bump: 2, tone: 12000 }], ['plateReverb', { mix: 0.14 }]],
+  'Doubled Pop': [['highpass', { frequency: 100 }], ['pitchcorrect', { strength: 0.6, speed: 60 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 3.5, makeup: 2.5 }], ['doubler', {}], ['plateReverb', { mix: 0.16 }]],
+  'Shimmer Ballad': [['highpass', { frequency: 90 }], ['compressor', { threshold: -22, ratio: 2.5, makeup: 2 }], ['delay', { time: 0.375, feedback: 0.25, mix: 0.12 }], ['shimmer', {}]],
+  'Slap Rock': [['highpass', { frequency: 110 }], ['compressor', { threshold: -20, ratio: 4, makeup: 2 }], ['saturation', { drive: 0.3, mix: 0.5 }], ['slapback', {}]],
+  'Podcast Leveler': [['highpass', { frequency: 80 }], ['expander', { threshold: -50, ratio: 2, range: -15 }], ['rider', { target: -20, range: 10, speed: 400 }], ['deesser', {}], ['compressor', { threshold: -24, ratio: 3, makeup: 2 }], ['limiter', { gain: 0, ceiling: -1 }]],
+});
+
 export const CHAIN_CATEGORIES = {
   'K-pop': ['K-pop Bright', 'K-pop Ballad'], 'R&B': ['R&B', 'R&B Silk'], 'Hip-hop': ['Hip-hop Vocal', 'Trap Hook', 'Club Echo', 'Full Drip'],
-  Rap: ['Rap', 'Rap Vocal', 'Rap Upfront'], Pop: ['Pop', 'Modern Pop', 'Bright Voice', 'Wide Vocal', 'Hard Tune'], Acoustic: ['Acoustic Natural', 'Acoustic Guitar', 'Soft Voice'],
-  Rock: ['Rock Vocal', 'Guitar Crunch', 'Vintage'], 'Lo-Fi': ['Lo-Fi', 'Lo-Fi Bedroom', 'Telephone'], Cinematic: ['Cinematic Space', 'Cinematic Whisper', 'Big Room'],
-  Podcast: ['Podcast Voice', 'Podcast Warm'], 'Studio Vocal': ['Studio', 'Studio Vocal Pro', 'Clean', 'Clean Vocal', 'Natural', 'Deep Voice'],
+  Rap: ['Rap', 'Rap Vocal', 'Rap Upfront'], Pop: ['Pop', 'Modern Pop', 'Bright Voice', 'Wide Vocal', 'Hard Tune', 'Doubled Pop'], Acoustic: ['Acoustic Natural', 'Acoustic Guitar', 'Soft Voice'],
+  Rock: ['Rock Vocal', 'Guitar Crunch', 'Vintage', 'Slap Rock'], 'Lo-Fi': ['Lo-Fi', 'Lo-Fi Bedroom', 'Telephone'], Cinematic: ['Cinematic Space', 'Cinematic Whisper', 'Big Room', 'Shimmer Ballad'],
+  Podcast: ['Podcast Voice', 'Podcast Warm', 'Podcast Leveler'], 'Studio Vocal': ['Studio', 'Studio Vocal Pro', 'Clean', 'Clean Vocal', 'Clean Studio (light CPU)', 'Radio Ready', 'Tape Vocal', 'Natural', 'Deep Voice'],
 };
 /** user presets: export/import as a portable JSON file ("lumalab-presets") */
 export function exportPresets(list) { return { format: 'lumalab-presets', version: 1, presets: list.map(u => ({ name: u.name, desc: u.desc || '', color: u.color || '', category: u.category || '', chain: u.chain })) }; }

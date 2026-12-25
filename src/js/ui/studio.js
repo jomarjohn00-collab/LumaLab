@@ -7,7 +7,7 @@ import { HowlDetector, headroomAdvice } from '../dsp/recdiag.js';
 import { openDiagnostics } from './diagnostics.js';
 import { store, audioRecord } from '../store/db.js';
 import { playNoteLive } from '../audio/instruments.js';
-import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
+import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, toggleClipLoop, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
 import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
@@ -17,6 +17,7 @@ import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { autoMeasureMastering, renderFreeze } from '../audio/render.js';
+import { openClipMore, openClipAI } from './cliptools.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
@@ -70,12 +71,16 @@ export function mountStudio(container) {
       <button class="icon-btn sm" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
     </div>
     <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
-    <div class="clipbar glass" id="clipbar" hidden>
-      <button data-clip="split">${icon('split')}<span>Split</span></button>
-      <button data-clip="dup">${icon('copy')}<span>Duplicate</span></button>
-      <button data-clip="edit">${icon('edit')}<span>Edit</span></button>
-      <button data-clip="gain">${icon('mixer')}<span>Gain</span></button>
-      <button data-clip="del" class="danger">${icon('trash')}<span>Delete</span></button>
+    <div class="clipbar" id="clipbar" hidden role="toolbar" aria-label="Clip tools">
+      <div class="cb-pill">
+        <button data-clip="split" title="Split at the playhead" aria-label="Split">${icon('split')}</button>
+        <button data-clip="del" title="Delete clip" aria-label="Delete">${icon('trash')}</button>
+        <button data-clip="dup" title="Duplicate clip" aria-label="Duplicate">${icon('copy')}</button>
+        <button data-clip="loop" title="Loop / repeat the clip (drag its right handle to repeat more)" aria-label="Loop clip">${icon('loop')}</button>
+        <button data-clip="ai" title="Clip AI: measured auto-clean and auto vocal chain" aria-label="Clip AI">${icon('ai')}</button>
+        <button data-clip="edit" title="Edit pattern" aria-label="Edit pattern">${icon('edit')}</button>
+      </div>
+      <button class="cb-more" data-clip="more" title="More clip tools" aria-label="More clip tools">${icon('dots')}</button>
     </div>
     <div class="recpanel glass" id="recpanel" hidden></div>
     <div class="st-tools" role="toolbar" aria-label="Track tools">
@@ -195,11 +200,12 @@ function drawClips() {
     for (const c of p.clips.filter(c => c.trackId === t.id)) lane.appendChild(clipEl(c, t));
     if (t.autoLane) drawAuto(t, lane);
   }
+  placeClipbar();
 }
 
 function clipEl(c, t) {
-  const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
-    <div class="clip-name">${esc(c.name || '')}</div><canvas></canvas><div class="edge l"></div><div class="edge r"></div></div>`);
+  const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''} ${c.loopLen ? 'looped' : ''}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
+    <div class="clip-name">${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(c.name || '')}</div><canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div></div>`);
   requestAnimationFrame(() => paintClip(el, c));
   return el;
 }
@@ -208,12 +214,24 @@ async function paintClip(el, c) {
   const cv = $('canvas', el); if (!cv || !el.isConnected) return;
   if (c.kind === 'audio') {
     const buf = await engine.loadAudio(c.audioId);
-    if (buf && el.isConnected) drawPeaks(cv, peaksFor(c.audioId, buf), c.offset, c.duration, 'rgba(0,0,0,.62)', c.gain ?? 1);
+    if (buf && el.isConnected) drawPeaks(cv, peaksFor(c.audioId, buf), c.offset, c.duration, 'rgba(0,0,0,.62)', c.gain ?? 1, c.loopLen, c.loopPhase);
   } else drawPattern(cv, c, app.project.bpm, 'rgba(0,0,0,.6)');
+  drawClipOverlay(cv, c);
+}
+/** 1.6.6: fade ramps and loop seams drawn over the waveform */
+function drawClipOverlay(cv, c) {
+  if (!cv.width || (!c.fadeIn && !c.fadeOut && !c.loopLen)) return;
+  const g = cv.getContext('2d'), w = cv.width, hh = cv.height, k = w / c.duration;
+  g.save(); g.fillStyle = 'rgba(0,0,0,.35)'; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = Math.max(1, w / 600);
+  if (c.fadeIn) { const x = c.fadeIn * k; g.beginPath(); g.moveTo(0, 0); g.lineTo(x, 0); g.lineTo(0, hh); g.closePath(); g.fill(); g.beginPath(); g.moveTo(0, hh); g.lineTo(x, 0); g.stroke(); }
+  if (c.fadeOut) { const x = w - c.fadeOut * k; g.beginPath(); g.moveTo(w, 0); g.lineTo(x, 0); g.lineTo(w, hh); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, 0); g.lineTo(w, hh); g.stroke(); }
+  if (c.loopLen) { g.setLineDash([4, 4]); for (let t = c.loopLen - (c.loopPhase || 0); t < c.duration - 1e-3; t += c.loopLen) { if (t <= 0) continue; g.beginPath(); g.moveTo(t * k, 0); g.lineTo(t * k, hh); g.stroke(); } }
+  g.restore();
 }
 
 function placePlayhead() {
   const ph = $('#playhead', root); if (!ph) return;
+  if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
   ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`;
   const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
@@ -238,6 +256,7 @@ function bindTimeline(tl) {
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
+  tl.addEventListener('scroll', () => placeClipbar(), { passive: true });
   bindPinch(tl);
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
@@ -356,7 +375,7 @@ function onClipPointer(e) {
       const under = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.tl-row[data-track]');
       moveClip(app.project, c.id, ns, under?.dataset.track);
     }
-    clipNode.style.left = c.start * pps() + 'px'; clipNode.style.width = Math.max(4, c.duration * pps()) + 'px';
+    clipNode.style.left = c.start * pps() + 'px'; clipNode.style.width = Math.max(4, c.duration * pps()) + 'px'; placeClipbar();
     if (c.trackId !== orig.trackId || clipNode.parentElement !== $(`.tl-row[data-track="${c.trackId}"] .tl-lane`, root)) {
       $(`.tl-row[data-track="${c.trackId}"] .tl-lane`, root)?.appendChild(clipNode);
       clipNode.style.setProperty('--c', track(c.trackId)?.color);
@@ -383,7 +402,24 @@ function updateClipbar() {
   const bar = $('#clipbar', root); if (!bar) return;
   const c = app.project?.clips.find(x => x.id === app.selectedClip);
   bar.hidden = !c || recorder.state !== 'idle' || mode !== 'tracks';
-  if (c) $('[data-clip=edit]', bar).hidden = c.kind === 'audio';
+  if (c) {
+    $('[data-clip=edit]', bar).hidden = c.kind === 'audio'; $('[data-clip=ai]', bar).hidden = c.kind !== 'audio';
+    $('[data-clip=loop]', bar).classList.toggle('on', !!c.loopLen);
+    bar.classList.toggle('frozen', !!track(c.trackId)?.frozen);
+  }
+  placeClipbar();
+}
+/** 1.6.6 floating clip pill: sits just above the selected clip (below it near the top), follows scroll/zoom */
+function placeClipbar() {
+  const bar = $('#clipbar', root); if (!bar || bar.hidden) { document.querySelector('.clipmenu')?.remove(); return; }
+  const node = $(`.clip[data-clip-id="${app.selectedClip}"]`, root), tl = $('#tl', root); if (!node || !tl) return;
+  const r = node.getBoundingClientRect(), box = tl.getBoundingClientRect();
+  const bw = bar.offsetWidth || 280, bh = bar.offsetHeight || 48;
+  const visL = Math.max(r.left, box.left), visR = Math.min(r.right, box.right);
+  let x = (visL < visR ? (visL + visR) / 2 : r.left + r.width / 2) - bw / 2;
+  x = Math.max(box.left + 4, Math.min(box.right - bw - 4, x));
+  let y = r.top - bh - 8; if (y < box.top + 2) y = Math.min(r.bottom + 8, box.bottom - bh - 4);
+  bar.style.left = x + 'px'; bar.style.top = y + 'px'; // position: fixed (viewport coordinates)
 }
 
 /* ---------- actions ---------- */
@@ -440,7 +476,7 @@ async function onClick(e) {
   }
 }
 
-function clipAction(a) {
+function clipAction(a, btn) {
   const p = app.project, c = p.clips.find(x => x.id === app.selectedClip); if (!c) return;
   if (app.readOnly) return toast('You are a Viewer on this project');
   if (!app.canEditTrack(track(c.trackId))) return toast('As a Contributor you can only edit clips on tracks you added');
@@ -453,6 +489,9 @@ function clipAction(a) {
   else if (a === 'del') { commit('Delete clip', pp => deleteClip(pp, c.id)); app.selectedClip = null; updateClipbar(); }
   else if (a === 'edit') editClip(c);
   else if (a === 'gain') clipGainSheet(c);
+  else if (a === 'loop') { commit(c.loopLen ? 'Clip loop off' : 'Loop clip', pp => toggleClipLoop(pp, c.id)); toast(c.loopLen ? 'Looped — drag the right handle to repeat more' : 'Loop off', 1800); }
+  else if (a === 'ai') openClipAI(c);
+  else if (a === 'more') openClipMore(btn || $('#clipbar [data-clip=more]', root), c, { refresh: () => { drawClips(); placeClipbar(); } });
 }
 
 function clipGainSheet(c) {
