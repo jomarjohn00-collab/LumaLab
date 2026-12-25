@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.6.6 — 2026-12-25
+
+LumaLab Studio 1.6.6 — track FX **and** mastering together, crackle fixes, track freeze, pill-style clip tools, Lyrics tab, cleaner effects. Everything stays free.
+
+### Fixed — the crackle
+Measured on the reported screen recording (playback of a take through the 6-effect *Bright Voice* chain):
+- **565 flat-topped runs** (up to 33 samples) piling at one ceiling = the output was **hard-clipping**. 1.6.5 had no limiter anywhere after the master fader, so a hot chain (+4.5 dB air shelf, exciter, compressor makeup) summed past 0 dBFS and the phone clipped it.
+- **~62 clicks per second spaced at exact multiples of 5.33 ms = 256 frames at 48 kHz**, the Android audio callback size = **audio-thread underruns**. Causes found in the code: the `interactive` (smallest) audio buffer, AutoPitch's pitch detection doing ~580k multiply-adds inside one 128-frame block every 10.7 ms (phase-aligned across AutoPitch and every harmony voice), and reverbs keeping up to three long convolutions running.
+- Fixes: a **look-ahead brickwall safety limiter** at −0.3 dBFS at the very end of the master (nothing leaves LumaLab above 0 dBFS); the *Limiter* effect is now a true look-ahead brickwall (no soft clipper); default audio buffer **Balanced** (existing installs are moved off *Low latency* once; recording alignment uses the measured latency compensation); AutoPitch detection decimated to ~16 kHz on a 40 ms window (**3.4× less CPU**) and staggered between instances; parked reverb convolvers are disconnected; playback **stops with an 8 ms fade** instead of cutting mid-waveform; *Bright Voice* preset re-balanced (less shelf/exciter/makeup).
+
+### Changed — FX and mastering are independent (and both on at once)
+- Signal flow: every track's **FX chain → volume/pan → master FX → mastering → safety limiter**. In 1.6.5 mastering only existed offline (export and an A/B preview that stopped the studio and played a stale render), so you heard either your FX *or* the master, never both. Now the mastering stage (high-pass, 3-band EQ, glue compressor, mid/side width, loudness gain, look-ahead limiter) runs **live on the master bus** and in exports, using the same node chain. Turning mastering on/off is a click-free crossfade that never rebuilds, bypasses or replaces any track FX.
+- *Master preview* measures the song and sets the live loudness gain; exports still finish with exact loudness normalisation (BS.1770) and a true-peak limiter. A/B in Mastering now plays the live studio (A = mastering bypassed, B = mastered — your FX in both).
+
+### Added
+- **Freeze track** (track menu): renders the track through its FX chain offline into clean audio, plays that instead of the live FX (no FX CPU, no crackle on slow phones), snowflake *Frozen* badge, clips and FX locked until **Unfreeze**; volume, pan, mute/solo and automation stay live. **Freeze & flatten** commits the FX into one audio clip (undo restores everything). Frozen audio is saved with the project.
+- **Clip tools**: select a clip → round **trim handles** on both edges and a floating pill over it with **Split, Delete, Duplicate, Loop** (drag the right handle to repeat), **AI** and **⋮**. The ⋮ menu: **Gain**, **Normalize** (peak −1 dBFS), **Transpose** (±12 semitones, same length), **Timestretch** (50–200 %, same pitch, WSOLA), **Shift** (move the clip by 1/16 or slide the audio inside it), **Fade** (in/out), **Denoise** (spectral noise reduction from the clip's own measured noise profile), **Reverse**. Every tool is undoable; processed audio is written as a new recording, the original is kept.
+- **Clip AI** and **Auto Vocal** (FX panel): measure the take (level, peak, noise floor, crest factor, brightness, sibilance, rumble, boxiness) and build a chain from the numbers — high-pass, expander only if noise is audible, EQ, de-esser, compressor with computed makeup, room, brickwall — showing the measured reason for each setting. *Auto-clean* denoises only when the measured noise is audible, then normalises.
+- **Effects:** *Tape Saturation* (4×-oversampled, level-matched, head bump, roll-off) and *Vocal Rider* (slow level riding toward a target, leaves silence alone) — 73 effects. **Presets:** Clean Studio (light CPU), Radio Ready, Tape Vocal, Doubled Pop, Shimmer Ballad, Slap Rock, Podcast Leveler.
+- **Studio tabs**: Tracks · **Lyrics** · **Project**. Lyrics is a full-screen black editor (*Add lyrics/notes here...*) with the bar ruler (drag to scrub) and transport still there; lyrics save inside the project (autosave, undo, cloud sync with the project). **Lyrics Assistant**: an offline rhyme helper (English + Filipino, spelling-based and labelled approximate) plus AI *Next lines / Rhymes for the line / Rewrite* through the existing `ai-assistant` Edge Function — it says plainly when the build has no cloud, you are signed out or the function is missing. Project tab: tempo, signature, key, count-in, metronome, snap, input, master FX, mastering, lyrics, export.
+
+### Tests
+- `tests/v166.test.mjs`: brickwall never above the ceiling and transparent below it, Vocal Rider, cheaper AutoPitch, WSOLA/transposition/reverse/normalize, denoise (−10 dB noise, voice unchanged), Auto Vocal/auto-clean decisions, rhymes, clip/loop/freeze/flatten model.
+- `tests/e2e/v166.py` (real Web Audio): FX-only vs master-only vs both — both keep the track FX (5 kHz partial −26 dB) **and** the mastering (+10 dB) — export with both; hot mix peaks at −0.3 dBFS with the limiter (+8.6 dBFS without); **freeze null test −89 dB** vs the live render; mastering toggle leaves the track FX chain untouched; clip pill/menu/tools/undo, Clip AI, Auto Vocal, frozen playback, Lyrics tab + assistant + persistence, Project tab.
+
+### Notes
+- To use the Lyrics Assistant's AI with a cloud build, redeploy `supabase/functions/ai-assistant` (adds the `lyrics` task; older deployments still answer through the general task).
+- Frozen audio is stored on the device; on another device a frozen track plays its live FX until you freeze it there.
+
 ## 1.6.5 — 2026-12-24
 
 LumaLab Studio 1.6.5 — 71 studio-clean effects, a Custom FX builder, LUMA FX AI, the Splitter (vocals / instrumental),

@@ -66,6 +66,10 @@ jobs:
         run: python tests/e2e/v150.py
       - name: v1.6.0 checks (automation lanes, pinch/button zoom, track height, maximize)
         run: python tests/e2e/v160.py
+      - name: v1.6.6 checks (FX + mastering together, safety limiter, freeze null test, clip tools, Clip AI / Auto Vocal, Lyrics + Project tabs)
+        run: SHOTS=shots python tests/e2e/v166.py
+      - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
+        run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode
         run: python tests/e2e/cloud.py
       - name: Responsive screenshots (phone, tablet portrait/landscape, desktop) + overflow check

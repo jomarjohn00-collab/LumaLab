@@ -9,6 +9,16 @@ Version **1.6.5** · package `com.lumalab.studio` · Android 8.0+ (API 26) · ta
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
 
+## What's new in 1.6.6
+
+- **Track FX and mastering at the same time**: every track's FX → volume/pan → master FX → live mastering → safety limiter, in playback and export. Mastering never replaces or bypasses the FX.
+- **No more crackle**: look-ahead brickwall safety limiter (nothing above −0.3 dBFS), true brickwall *Limiter* effect, Balanced audio buffer by default, AutoPitch detection 3.4× cheaper, idle reverbs stop processing, click-free stop.
+- **Freeze / Unfreeze / Freeze & flatten** from the track menu: the track's FX are rendered offline into clean audio and played instead of the live FX.
+- **Clip tools**: trim handles and a floating pill (Split, Delete, Duplicate, Loop, AI, ⋮) with Gain, Normalize, Transpose, Timestretch, Shift, Fade, Denoise and Reverse — all undoable.
+- **Clip AI / Auto Vocal**: chains and clean-ups computed from measurements of your take, with the reason for each setting.
+- **Tape Saturation** and **Vocal Rider** effects (73 in total) and 7 new presets.
+- **Lyrics tab** (saved in the project, cloud-synced with it) with the **Lyrics Assistant**: offline English/Filipino rhymes plus AI next lines / rewrites when the cloud AI is set up; and a **Project** tab with the song settings.
+
 ## What's new in 1.6.5
 
 Everything in LumaLab is **free** — no paywalls, premium tiers, locked effects, export limits or watermarks, and no cap on saved presets or custom effects.
