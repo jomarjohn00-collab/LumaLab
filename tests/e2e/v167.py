@@ -99,7 +99,7 @@ async def main():
                 await page.click('[data-apnote="7"]'); await page.click('[data-apscale="dorian"]')
                 ok(await page.evaluate(f"{AP}.params.key === 7 && {AP}.params.scale === 'dorian'"), 'key G Dorian set')
                 ok('G Dorian' in await page.inner_text('[data-apkey]'), 'key pill shows G Dorian')
-                await page.click('[data-apdetect]'); await page.wait_for_function("document.querySelector('[data-apdmsg]')?.textContent.length > 3", timeout=20000)
+                await page.click('[data-apdetect]'); await page.wait_for_function("/Detected|guess|project key|Could not/.test(document.querySelector('[data-apdmsg]')?.textContent || '')", timeout=20000)
                 msg = await page.inner_text('[data-apdmsg]'); kk = await page.evaluate(f"[{AP}.params.key, {AP}.params.scale]")
                 ok(kk[0] in (9, 0) and ('Detected' in msg or 'guess' in msg), f'AutoDetect Key: {msg} -> {kk}')
                 await page.screenshot(path=os.path.join(SHOTS, 'v167-autopitch.png'))
