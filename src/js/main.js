@@ -7,6 +7,8 @@ import { applyTheme, VERSION } from './theme.js';
 import { mountStudio, unmountStudio, refreshStudio, updateTransport, studioKey, importAudioFile, stopAllAudio } from './ui/studio.js';
 import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, stopMasteringPreview } from './ui/views.js';
 import { isNative, onNativeInputsChanged } from './audio/native.js';
+import { watchBluetooth, onBluetoothChange, bt } from './audio/bluetooth.js';
+import { recorder } from './audio/recorder.js';
 import { openCreateSheet } from './ui/views.js';
 import { t } from './i18n.js';
 import { parseRoute, storedSessionUsable } from './model/social-rules.js';
@@ -82,6 +84,16 @@ async function boot() {
   app.addEventListener('saved', e => { if (!e.detail?.quiet) toast('Saved'); if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('project', () => { if (app.view === 'studio') navigate('studio', { push: false }); });
   engine.addEventListener('transport', () => updateTransport());
+  // 1.6.7 Bluetooth: fade around route changes; switch to a larger buffer while Bluetooth is the output (fewer dropouts)
+  watchBluetooth();
+  let lastHint = engineOpts().latencyHint;
+  onBluetoothChange(() => {
+    engine.duck(400);
+    const hint = engineOpts().latencyHint;
+    if (hint !== lastHint && engine.ctx && !engine.playing && recorder.state === 'idle') { lastHint = hint; engine.restart(engineOpts()).catch(() => { }); }
+    if (bt.output && bt.source === 'native') toast(`Bluetooth output${bt.outputName ? ` (${bt.outputName})` : ''} — recordings are shifted ≈ ${app.settings.btLatencyMs ?? 200} ms to line up`, 3500);
+    if (app.view === 'studio') refreshStudio();
+  });
 
   // global hidden importer (used by "Master a song")
   const imp = $('#hidden-import');

@@ -11,7 +11,7 @@ import { encode } from '../audio/render.js';
 import { shareOrDownload } from '../audio/native.js';
 import { createTrack, addAudioClip, uid } from '../model/project.js';
 import { MEDIA_ACCEPT, importErrorText, formatBytes, baseName } from '../model/media.js';
-import { splitLimitSeconds, SPLIT } from '../dsp/splitter.js';
+import { splitLimitSeconds, SPLIT, splitJobs, addPartial, splitterPoolSize } from '../dsp/splitter.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
 
 export const STEM_COLORS = { vocals: '#f31b2c', others: '#3d8bff' };
@@ -27,6 +27,53 @@ function call(msg, transfer = [], onProgress) {
     const h = e => { const d = e.data; if (d.id !== id) return; if (d.progress) return onProgress?.(d.progress); w.removeEventListener('message', h); d.error ? reject(Object.assign(new Error(d.error), { code: d.code })) : resolve(d); };
     w.addEventListener('message', h); w.postMessage({ ...msg, id }, transfer);
   });
+}
+
+/* ---------- 1.6.7 parallel splitter: a pool of workers, each separating its own chunks of the song ---------- */
+const newWorker = () => new Worker(new URL('../audio/splitter-worker.js', import.meta.url), { type: 'module' });
+function callW(w, msg, transfer = [], onProgress) {
+  const id = ++reqId;
+  return new Promise((resolve, reject) => {
+    const h = e => { const d = e.data; if (d.id !== id) return; if (d.progress) return onProgress?.(d.progress); w.removeEventListener('message', h); w.removeEventListener('error', er); d.error ? reject(Object.assign(new Error(d.error), { code: d.code })) : resolve(d); };
+    const er = ev => { w.removeEventListener('message', h); w.removeEventListener('error', er); reject(new Error(ev.message || 'Splitter worker failed')); };
+    w.addEventListener('message', h); w.addEventListener('error', er); w.postMessage({ ...msg, id }, transfer);
+  });
+}
+export const fmtEta = s => (!(s > 0) || !isFinite(s) ? '' : s < 60 ? `about ${Math.max(1, Math.round(s))} s left` : `about ${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s left`);
+
+/**
+ * Separate L/R with `size` workers in parallel. Worker 0 downloads/loads the model first (one download), the others then
+ * load it from the cache. Jobs = model chunks (~12 s of audio each), handed to whichever worker is free; partial stems
+ * are summed (exactly equal to a one-worker split). Reports progress with an ETA. `pool.workers` is kept for cancel.
+ */
+export async function poolSplit(L, R, { method = 'ai', fast = false, size = 2, sampleRate = SPLIT.sampleRate, onStage, pool = {} } = {}) {
+  const len = L.length, jobs = splitJobs(len), n = Math.max(1, Math.min(size, jobs.length));
+  const threads = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated ? Math.max(1, Math.floor(((navigator.hardwareConcurrency || 4) - 1) / n)) : 1;
+  pool.workers = Array.from({ length: n }, newWorker);
+  const t0 = performance.now();
+  // analysis (tempo, key, stereo width) on its own worker while the model loads
+  const aw = newWorker(); pool.workers.push(aw);
+  const analysisP = callW(aw, { cmd: 'analyze', L: L.slice(), R: R.slice(), sampleRate }).finally(() => aw.terminate());
+  onStage?.('model', 0);
+  const first = await callW(pool.workers[0], { cmd: 'prepare', method, fast, threads }, [], ({ stage, p }) => onStage?.(stage, p));
+  await Promise.all(pool.workers.slice(1, n).map(w => callW(w, { cmd: 'prepare', method, fast, threads })));
+  const tl = performance.now(), loadMs = tl - t0;
+  const out = { vocals: [new Float32Array(len), new Float32Array(len)], others: [new Float32Array(len), new Float32Array(len)] };
+  let next = 0, done = 0;
+  onStage?.('split', 0, '');
+  const run = async w => {
+    while (next < jobs.length) {
+      const j = jobs[next++], l = L.slice(j.from, j.to), r = R.slice(j.from, j.to);
+      const part = await callW(w, { cmd: 'chunk', method, fast, threads, sampleRate, L: l, R: r, base: j.from, total: len, range: j.range }, [l.buffer, r.buffer]);
+      addPartial(out, part); done++;
+      const el = (performance.now() - tl) / 1000, eta = done ? el / done * (jobs.length - done) : 0;
+      onStage?.('split', done / jobs.length, fmtEta(eta));
+    }
+  };
+  await Promise.all(pool.workers.slice(0, n).map(run));
+  const a = await analysisP;
+  for (const w of pool.workers) w.terminate(); pool.workers = [];
+  return { vocals: out.vocals, others: out.others, analysis: a.analysis, width: a.width, method, fast, workers: n, threads: first.threads, loadMs: Math.round(loadMs), ms: Math.round(performance.now() - t0) };
 }
 
 export const bpmText = a => (a?.tempo?.confident && a.tempo.bpm ? `${Math.round(a.tempo.bpm)} BPM` : '— BPM');
@@ -71,18 +118,20 @@ function renderMain() {
       <div class="seg-tabs sp-method" role="radiogroup" aria-label="Split method">
         <button class="chip ${method === 'ai' ? 'on' : ''}" data-method="ai" role="radio" aria-checked="${method === 'ai'}">AI split · best quality</button>
         <button class="chip ${method === 'quick' ? 'on' : ''}" data-method="quick" role="radio" aria-checked="${method === 'quick'}">Quick split · karaoke-style</button></div>
-      <p class="small muted" data-mstatus>${method === 'ai' ? 'AI split runs the open-source Spleeter model on this device. It needs a one-time 50 MB download (model + engine), then works offline.' : 'Quick split removes what is panned in the centre of a stereo mix. Instant and no download, but lower quality (bass and drums can leak into the vocals).'}</p>
+      ${method === 'ai' ? `<label class="switch sp-fast"><input type="checkbox" data-fast ${app.settings.splitFast ? 'checked' : ''}><span></span><b>Fast mode</b> <small class="muted">vocals model only — about 2× faster, slightly less clean instrumental</small></label>` : ''}
+      <p class="small muted" data-mstatus>${method === 'ai' ? `AI split runs the open-source Spleeter model on this device, on several CPU cores in parallel. It needs a one-time ${app.settings.splitFast ? '50' : '90'} MB download (model + engine), then works offline.` : 'Quick split removes what is panned in the centre of a stereo mix. Instant and no download, but lower quality (bass and drums can leak into the vocals).'}</p>
     </div>`;
     const dz = $('[data-drop]', main);
     dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over');
     dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) startSplit(f); };
     $('[data-file]', main).onchange = e => { const f = e.target.files[0]; if (f) startSplit(f); e.target.value = ''; };
-    if (method === 'ai') call({ cmd: 'status' }).then(r => { const s = r.status, el = $('[data-mstatus]', main); if (el && s.cached) el.innerHTML = `AI split runs the open-source Spleeter model on this device. Model downloaded (${formatBytes(s.bytes)}) — works offline. <button class="link" data-delmodel>Remove it</button>`; }).catch(() => { });
+    const fx = $('[data-fast]', main); if (fx) fx.onchange = () => { app.saveSettings({ splitFast: fx.checked }); renderMain(); };
+    if (method === 'ai') call({ cmd: 'status', fast: !!app.settings.splitFast }).then(r => { const s = r.status, el = $('[data-mstatus]', main); if (el && s.cached) el.innerHTML = `AI split runs the open-source Spleeter model on this device. Model downloaded (${formatBytes(s.bytes)}) — works offline, on several CPU cores in parallel. <button class="link" data-delmodel>Remove it</button>`; }).catch(() => { });
     return;
   }
   const a = current.analysis, st = player.stems;
   main.innerHTML = `<div class="sp-player card">
-    <div class="sp-head"><div><b class="sp-title">${esc(current.name)}</b><small class="muted">${current.method === 'ai' ? 'AI split (Spleeter)' : 'Quick split (karaoke-style)'} · ${fmtTime(current.duration, false)}</small></div>
+    <div class="sp-head"><div><b class="sp-title">${esc(current.name)}</b><small class="muted">${current.method === 'ai' ? `AI split (Spleeter${current.fast ? ', fast' : ''})` : 'Quick split (karaoke-style)'} · ${fmtTime(current.duration, false)}</small></div>
       <span class="spacer"></span><span class="chip static" title="${a?.tempo?.bpm ? `Detected ${a.tempo.bpm} BPM (confidence ${Math.round((a.tempo.confidence || 0) * 100)}%)` : 'Tempo not detected'}">${bpmText(a)}</span>
       <span class="chip static" title="${a?.key?.name ? `Best match ${a.key.name} (confidence ${Math.round((a.key.confidence || 0) * 100)}%)` : 'Key not detected'}">${keyText(a)}</span></div>
     <div class="sp-faders">${['vocals', 'others'].map(k => `<div class="sp-strip" style="--c:${STEM_COLORS[k]}">
@@ -190,11 +239,11 @@ async function openItem(id) {
 }
 
 /** decode (any audio or video), resample to 44.1 kHz stereo, separate in the worker, store, open */
-async function startSplit(file) {
+async function startSplit(file, opts = {}) {
   if (job) return toast('A split is already running');
   const method = app.settings.splitMethod || 'ai', ctl = new AbortController();
-  let cancelled = false;
-  job = { name: baseName(file.name), cancel: () => { cancelled = true; ctl.abort(); worker?.terminate(); worker = null; job = null; renderMain(); toast('Split cancelled'); } };
+  let cancelled = false; const pool = { workers: [] };
+  job = { name: baseName(file.name), poolSize: opts.poolSize, cancel: () => { cancelled = true; ctl.abort(); worker?.terminate(); worker = null; for (const w of pool.workers) w.terminate(); pool.workers = []; job = null; renderMain(); toast('Split cancelled'); } };
   renderMain();
   const stage = (txt, p) => { const s = $('[data-jstage]', root), bar = $('[data-jbar]', root); if (s) s.textContent = txt; if (bar && p != null) bar.style.width = `${Math.round(p * 100)}%`; };
   try {
@@ -209,13 +258,17 @@ async function startSplit(file) {
     src.buffer = buffer; src.connect(off.destination); src.start();
     const rendered = await off.startRendering(); if (cancelled) return;
     const L = rendered.getChannelData(0).slice(), R = (rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : rendered.getChannelData(0)).slice();
-    const names = { analyze: 'Detecting tempo and key…', download: 'Downloading the AI model (one time)…', model: 'Starting the AI model…', split: method === 'ai' ? 'Separating vocals (AI)…' : 'Separating vocals (quick)…' };
-    const span = { analyze: [0.1, 0.15], download: [0.15, 0.3], model: [0.3, 0.32], split: method === 'ai' ? [0.32, 0.97] : [0.15, 0.97] };
+    const fast = method === 'ai' && !!app.settings.splitFast;
+    const names = { download: 'Downloading the AI model (one time)…', model: 'Starting the AI model…', split: method === 'ai' ? `Separating vocals (AI${fast ? ', fast' : ''})…` : 'Separating vocals (quick)…' };
+    const span = { download: [0.12, 0.3], model: [0.3, 0.32], split: method === 'ai' ? [0.32, 0.97] : [0.12, 0.97] };
+    const size = splitterPoolSize({ cores: navigator.hardwareConcurrency || 4, memoryGb: navigator.deviceMemory || 4, method, fast });
     let res;
     try {
-      res = await call({ cmd: 'split', L, R, sampleRate: sr, method }, [L.buffer, R.buffer], ({ stage: s, p }) => { const [a, b] = span[s] || [0, 1]; stage(`${names[s] || s} ${s === 'split' || s === 'download' ? Math.round(p * 100) + '%' : ''}`, a + (b - a) * p); });
+      res = await poolSplit(L, R, { method, fast, size: job.poolSize || size, sampleRate: sr, pool,
+        onStage: (s, p, eta) => { const [a, b] = span[s] || [0.1, 0.12]; stage(`${names[s] || s} ${s === 'split' || s === 'download' ? Math.round(p * 100) + '%' : ''}${eta ? ' · ' + eta : ''}`, a + (b - a) * p); } });
     } catch (err) {
       if (cancelled) return;
+      for (const w of pool.workers || []) w.terminate();
       if (method === 'ai') { // model could not load (offline, storage) -> offer the quick split
         job = null; renderMain();
         if (await confirmDlg('AI split unavailable', `${err.message}. Use Quick split instead? It's instant and works offline, but sounds like karaoke-style separation (lower quality).`, { ok: 'Quick split' })) { app.saveSettings({ splitMethod: 'quick' }); return startSplit(file); }
@@ -228,11 +281,11 @@ async function startSplit(file) {
     const id = uid('spl'), vid = id + '_vocals', oid = id + '_others';
     await store.putAudio(audioRecord(vid, `${job.name} — Vocals`, sr, res.vocals));
     await store.putAudio(audioRecord(oid, `${job.name} — Others`, sr, res.others));
-    const rec = { id, name: job.name, created: Date.now(), duration: res.vocals[0].length / sr, sampleRate: sr, method: res.method, analysis: res.analysis, width: res.width, ms: res.ms, audio: { vocals: vid, others: oid } };
+    const rec = { id, name: job.name, created: Date.now(), duration: res.vocals[0].length / sr, sampleRate: sr, method: res.method, fast: !!res.fast, workers: res.workers, analysis: res.analysis, width: res.width, ms: res.ms, audio: { vocals: vid, others: oid } };
     await store.saveSplit(rec); store.persist();
     job = null;
     if (res.method === 'quick' && res.width < 0.02) toast('This file is (almost) mono, so Quick split cannot separate it — use AI split', 5000);
-    else toast(`Split in ${(res.ms / 1000).toFixed(1)} s`);
+    else toast(`Split in ${(res.ms / 1000).toFixed(1)} s (${res.workers} parallel worker${res.workers === 1 ? '' : 's'})`);
     await openItem(id);
   } catch (err) {
     if (cancelled) return;

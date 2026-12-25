@@ -56,6 +56,11 @@ class LumaAudioPlugin : Plugin() {
     }
 
     private fun emitChange(event: String, devices: Array<out AudioDeviceInfo>) {
+        // 1.6.7: Bluetooth outputs/inputs coming and going -> "routeChanged" so the web layer can fade and re-check
+        if (devices.any { AudioTypes.isBluetooth(it.type) }) {
+            val r = JSObject(); r.put("event", event); r.put("bluetoothOutput", audioManager?.let { bluetoothOut(it) } ?: false)
+            notifyListeners("routeChanged", r)
+        }
         val inputs = devices.filter { it.isSource }
         if (inputs.isEmpty()) return
         val arr = JSArray()
@@ -74,6 +79,7 @@ class LumaAudioPlugin : Plugin() {
         o.put("typeName", AudioTypes.typeName(d.type))
         o.put("isUsb", AudioTypes.isUsb(d.type))
         o.put("isBuiltIn", d.type == AudioDeviceInfo.TYPE_BUILTIN_MIC)
+        o.put("isBluetooth", AudioTypes.isBluetooth(d.type))
         val rates = JSArray(); d.sampleRates.forEach { rates.put(it) }
         val chans = JSArray(); d.channelCounts.forEach { chans.put(it) }
         o.put("sampleRates", rates)   // empty = device accepts any rate
@@ -152,14 +158,18 @@ class LumaAudioPlugin : Plugin() {
         val route = call.getString("route", "media")
         activity.runOnUiThread {
             try {
+                var connected = false
                 if (route == "bluetoothMic") {
                     am.mode = AudioManager.MODE_IN_COMMUNICATION
                     if (Build.VERSION.SDK_INT >= 31) {
-                        am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 33 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) }
-                            ?.let { am.setCommunicationDevice(it) }
+                        // prefer an LE audio headset (wideband) over classic SCO
+                        val devs = am.availableCommunicationDevices
+                        val dev = devs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } ?: devs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                        connected = dev?.let { am.setCommunicationDevice(it) } ?: false
                     } else {
                         am.startBluetoothSco()
                         am.isBluetoothScoOn = true
+                        connected = am.isBluetoothScoOn
                     }
                 } else {
                     if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
@@ -167,14 +177,33 @@ class LumaAudioPlugin : Plugin() {
                     am.isSpeakerphoneOn = false
                     am.mode = AudioManager.MODE_NORMAL
                 }
-                val res = JSObject(); res.put("route", route); res.put("mode", am.mode); res.put("bluetoothOutput", bluetoothOut(am))
+                val res = JSObject(); res.put("route", route); res.put("mode", am.mode); res.put("bluetoothOutput", bluetoothOut(am)); res.put("bluetoothMicConnected", connected)
                 call.resolve(res)
             } catch (e: Exception) { call.reject("Could not change the audio route: ${e.message}") }
         }
     }
 
-    private fun bluetoothOut(am: AudioManager): Boolean = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
-        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+    private fun bluetoothOut(am: AudioManager): Boolean = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { AudioTypes.isBluetooth(it.type) }
+
+    /**
+     * 1.6.7: what Bluetooth is doing right now — the active Bluetooth output (A2DP / LE / SCO) and the Bluetooth
+     * microphones (SCO / LE headset) that can be selected for recording.
+     */
+    @PluginMethod
+    fun getBluetoothState(call: PluginCall) {
+        val am = audioManager ?: return call.reject("AudioManager unavailable")
+        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { AudioTypes.isBluetooth(it.type) }
+        val main = outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } ?: outs.firstOrNull()
+        val res = JSObject()
+        res.put("output", main != null)
+        res.put("outputName", main?.productName?.toString() ?: "")
+        res.put("outputType", main?.let { AudioTypes.bluetoothKind(it.type) } ?: "")
+        val mics = JSArray()
+        am.getDevices(AudioManager.GET_DEVICES_INPUTS).filter { it.isSource && AudioTypes.isBluetoothMic(it.type) }.forEach { mics.put(deviceJson(it)) }
+        res.put("inputs", mics)
+        res.put("mode", am.mode)
+        res.put("outputSampleRate", am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0)
+        call.resolve(res)
     }
 
     @PluginMethod

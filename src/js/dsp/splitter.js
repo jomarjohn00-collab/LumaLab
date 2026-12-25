@@ -26,23 +26,30 @@ export const frameCount = (len, { nfft = SPLIT.nfft, hop = SPLIT.hop } = {}) => 
  *        fills mL/mR (frames × bins, values 0..1 = share that goes to the "vocals" stem)
  * @returns {Promise<{vocals: Float32Array[], others: Float32Array[]}>}
  */
-export async function maskSeparate(L, R, maskChunk, { nfft = SPLIT.nfft, hop = SPLIT.hop, chunkFrames = SPLIT.chunkFrames, onProgress, signal } = {}) {
-  const len = L.length, bins = nfft / 2 + 1, F = frameCount(len, { nfft, hop });
+export async function maskSeparate(L, R, maskChunk, { nfft = SPLIT.nfft, hop = SPLIT.hop, chunkFrames = SPLIT.chunkFrames, onProgress, signal, range, base = 0, total } = {}) {
+  // range = [c0, c1): only these chunks (for parallel workers). L/R may then be a slice of the song starting at sample
+  // `base` (of a song `total` samples long). The result covers samples [offset, offset + length) of the song; summing
+  // the results of all ranges gives exactly the full-song result (overlap-add is linear).
+  const len = total ?? L.length, bins = nfft / 2 + 1, F = frameCount(len, { nfft, hop });
   if (hop * 4 !== nfft) throw new Error('hop must be nfft/4 (Hann overlap-add)');
   const fft = new FFT(nfft), win = hann(nfft), norm = 1 / 1.5; // Σ hann² at hop n/4 = 1.5
-  const out = { vocals: [new Float32Array(len), new Float32Array(len)], others: [new Float32Array(len), new Float32Array(len)] };
+  const C0 = Math.min(chunkFrames, F), allCount = Math.ceil(F / C0);
+  const c0 = range ? Math.max(0, range[0]) : 0, c1 = range ? Math.min(allCount, range[1]) : allCount;
+  const s0 = Math.max(0, c0 * C0 * hop - nfft), s1 = Math.min(len, (Math.min(F, c1 * C0) - 1) * hop), outLen = Math.max(0, s1 - s0);
+  const out = { vocals: [new Float32Array(outLen), new Float32Array(outLen)], others: [new Float32Array(outLen), new Float32Array(outLen)], offset: s0 };
+  const inLen = L.length;
   const re = new Float64Array(nfft), im = new Float64Array(nfft);
   const C = Math.min(chunkFrames, F);
   const reL = new Float32Array(C * bins), imL = new Float32Array(C * bins), reR = new Float32Array(C * bins), imR = new Float32Array(C * bins);
   const mL = new Float32Array(C * bins), mR = new Float32Array(C * bins);
-  const count = Math.ceil(F / C);
-  for (let ci = 0; ci < count; ci++) {
+  const count = allCount;
+  for (let ci = c0; ci < c1; ci++) {
     if (signal?.aborted) throw Object.assign(new Error('Split cancelled'), { code: 'aborted' });
     const t0 = ci * C, frames = Math.min(C, F - t0);
     // analysis: both channels in one complex FFT (z = l + i·r)
     for (let f = 0; f < frames; f++) {
       const start = (t0 + f) * hop - nfft; // sample index of the frame's first sample (padding = nfft zeros)
-      for (let i = 0; i < nfft; i++) { const j = start + i; const ok = j >= 0 && j < len; re[i] = ok ? L[j] * win[i] : 0; im[i] = ok ? R[j] * win[i] : 0; }
+      for (let i = 0; i < nfft; i++) { const j = start + i, x = j - base; const ok = j >= 0 && j < len && x >= 0 && x < inLen; re[i] = ok ? L[x] * win[i] : 0; im[i] = ok ? R[x] * win[i] : 0; }
       fft.transform(re, im);
       const o = f * bins;
       for (let k = 0; k < bins; k++) {
@@ -68,12 +75,12 @@ export async function maskSeparate(L, R, maskChunk, { nfft = SPLIT.nfft, hop = S
         fft.transform(re, im, true);
         const [oL, oR] = out[stem];
         for (let i = 0; i < nfft; i++) {
-          const j = start + i; if (j < 0 || j >= len) continue;
-          const w = win[i] * norm / nfft; oL[j] += re[i] * w; oR[j] += im[i] * w;
+          const j = start + i; if (j < s0 || j >= s1) continue;
+          const w = win[i] * norm / nfft; oL[j - s0] += re[i] * w; oR[j - s0] += im[i] * w;
         }
       }
     }
-    onProgress?.((ci + 1) / count);
+    onProgress?.((ci - c0 + 1) / Math.max(1, c1 - c0));
     if (ci % 2 === 1) await new Promise(r => setTimeout(r, 0)); // let cancel messages in
   }
   return out;
@@ -144,4 +151,44 @@ export function splitLimitSeconds(deviceMemory = 4) {
 export function sdr(ref, est) {
   let s = 0, e = 0; for (let i = 0; i < ref.length; i++) { s += ref[i] * ref[i]; const d = ref[i] - est[i]; e += d * d; }
   return 10 * Math.log10((s + 1e-12) / (e + 1e-12));
+}
+
+/**
+ * Plan a parallel split: one job per `perJob` model chunks. Each job says which chunks it covers and which samples of
+ * the song its worker needs (the frames of those chunks read nfft samples back from their hop position).
+ */
+export function splitJobs(len, { perJob = 1, nfft = SPLIT.nfft, hop = SPLIT.hop, chunkFrames = SPLIT.chunkFrames } = {}) {
+  const F = frameCount(len, { nfft, hop }), C = Math.min(chunkFrames, F), count = Math.ceil(F / C), jobs = [];
+  for (let c = 0; c < count; c += perJob) {
+    const c1 = Math.min(count, c + perJob), t0 = c * C, t1 = Math.min(F, c1 * C);
+    const from = Math.max(0, t0 * hop - nfft), to = Math.min(len, (t1 - 1) * hop);
+    jobs.push({ range: [c, c1], from, to });
+  }
+  return jobs;
+}
+
+/** add a partial result (from maskSeparate with a range) into full-length stems */
+export function addPartial(out, part) {
+  for (const stem of ['vocals', 'others']) for (let c = 0; c < 2; c++) {
+    const dst = out[stem][c], src = part[stem][c], o = part.offset;
+    for (let i = 0, n = Math.min(src.length, dst.length - o); i < n; i++) dst[o + i] += src[i];
+  }
+  return out;
+}
+
+/** "Fast" AI split: only the vocals model runs; the accompaniment estimate is the mix magnitude minus the vocals */
+export function fastAccompaniment(x, vocals, out = new Float32Array(vocals.length)) {
+  for (let i = 0; i < vocals.length; i++) { const d = x[i] - vocals[i]; out[i] = d > 0 ? d : 0; }
+  return out;
+}
+
+/**
+ * How many splitter workers to run in parallel (each holds its own copy of the model): bounded by CPU cores (one left
+ * for the UI/audio) and by memory (~170 MB per full worker, ~90 MB per fast worker).
+ */
+export function splitterPoolSize({ cores = 4, memoryGb = 4, method = 'ai', fast = false } = {}) {
+  const byCpu = Math.max(1, (cores || 4) - 1);
+  if (method !== 'ai') return Math.max(1, Math.min(4, byCpu));
+  const m = memoryGb || 4, byMem = fast ? (m >= 6 ? 4 : m >= 4 ? 3 : m >= 3 ? 2 : 1) : (m >= 8 ? 4 : m >= 6 ? 3 : m >= 4 ? 2 : 1);
+  return Math.max(1, Math.min(4, byCpu, byMem));
 }

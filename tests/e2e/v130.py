@@ -85,7 +85,7 @@ async def main():
         await page.evaluate(f"(()=>{{const a={J}.app; a.selectedTrack=a.project.tracks.find(t=>t.type==='audio')?.id || a.project.tracks[0].id; a.emit('change');}})()")
         aud = await page.evaluate(f"{J}.app.project.tracks.some(t=>t.type==='audio')")
         if aud:
-            await page.click('[data-act=autopitch]'); on = await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==={J}.app.selectedTrack).fx.some(f=>f.type==='autotune'&&f.enabled)"); ok(on, 'AutoPitch chip adds AutoPitch')
+            await page.click('[data-act=autopitch]'); on = await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==={J}.app.selectedTrack).fx.some(f=>f.type==='autotune'&&f.enabled)"); ok(on, 'AutoPitch chip adds AutoPitch'); await page.click('.ap-sheet .sheet-close'); await page.wait_for_timeout(250)
         await page.evaluate(f"{J}.app.emit('navigate','mastering')"); await page.click('[data-auto]')
         await page.wait_for_selector('.m-stats', timeout=60000); why = await page.inner_text('[data-autowhy]'); ok('·' in why, f'automatic mastering: {why}')
         await b.close()

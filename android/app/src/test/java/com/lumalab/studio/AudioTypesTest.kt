@@ -24,8 +24,23 @@ class AudioTypesTest {
     }
 
     @Test
+    fun bluetoothDevicesAreFlagged() {
+        assertTrue(AudioTypes.isBluetooth(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertTrue(AudioTypes.isBluetooth(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertTrue(AudioTypes.isBluetooth(26)) // BLE headset
+        assertFalse(AudioTypes.isBluetooth(AudioDeviceInfo.TYPE_WIRED_HEADSET))
+        assertTrue(AudioTypes.isBluetoothMic(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        assertTrue(AudioTypes.isBluetoothMic(26))
+        assertFalse(AudioTypes.isBluetoothMic(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertEquals("a2dp", AudioTypes.bluetoothKind(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        assertEquals("le", AudioTypes.bluetoothKind(26))
+        assertEquals("", AudioTypes.bluetoothKind(AudioDeviceInfo.TYPE_BUILTIN_MIC))
+    }
+
+    @Test
     fun versionCodeMatchesGradle() {
         assertEquals(10000, AudioTypes.versionCode("1.0.0"))
         assertEquals(10203, AudioTypes.versionCode("1.2.3"))
+        assertEquals(10607, AudioTypes.versionCode("1.6.7"))
     }
 }

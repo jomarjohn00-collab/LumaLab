@@ -7,8 +7,20 @@ export const SCALES = {
   majorPentatonic: [0, 2, 4, 7, 9],
   minorPentatonic: [0, 3, 5, 7, 10],
   harmonicMinor: [0, 2, 3, 5, 7, 8, 11],
+  melodicMinor: [0, 2, 3, 5, 7, 9, 11],
+  blues: [0, 3, 5, 6, 7, 10],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
 };
-export const SCALE_LABELS = { chromatic: 'Chromatic', major: 'Major', minor: 'Minor', majorPentatonic: 'Major pentatonic', minorPentatonic: 'Minor pentatonic', harmonicMinor: 'Harmonic minor' };
+export const SCALE_LABELS = { chromatic: 'Chromatic', major: 'Major', minor: 'Minor', harmonicMinor: 'Harmonic minor', melodicMinor: 'Melodic minor', majorPentatonic: 'Major pentatonic', minorPentatonic: 'Minor pentatonic', blues: 'Blues', dorian: 'Dorian', mixolydian: 'Mixolydian', phrygian: 'Phrygian', lydian: 'Lydian' };
+/** short label for chips: "G min", "C maj", "A Dorian" */
+export const SCALE_SHORT = { chromatic: 'chrom.', major: 'maj', minor: 'min', harmonicMinor: 'harm. min', melodicMinor: 'mel. min', majorPentatonic: 'maj pent.', minorPentatonic: 'min pent.', blues: 'blues', dorian: 'Dorian', mixolydian: 'Mixolyd.', phrygian: 'Phrygian', lydian: 'Lydian' };
+export const keyLabel = (key, scale) => scale === 'chromatic' ? 'Chromatic' : `${NOTE_NAMES[((key % 12) + 12) % 12]} ${SCALE_SHORT[scale] || scale}`;
+
+/** a scale id the tuners understand (anything unknown -> chromatic) */
+export const tunerScale = s => (s && Object.prototype.hasOwnProperty.call(SCALES, s) ? s : 'chromatic');
 
 export const freqToMidi = f => 69 + 12 * Math.log2(f / 440);
 export const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);

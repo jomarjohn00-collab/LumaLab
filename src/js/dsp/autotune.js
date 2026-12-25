@@ -9,6 +9,7 @@ export const AUTOTUNE_DEFAULTS = {
   scale: 'major',     // chromatic | major | minor | …
   strength: 1,        // 0..1 amount of correction
   speed: 20,          // retune time constant in ms (0 = instant/robotic)
+  humanize: 0,        // 0..1: on held notes the retune slows down (up to +250 ms) so natural vibrato passes; note changes stay fast
   formant: 0,         // formant shift in semitones (-6..+6)
   shift: 0,           // fixed transpose in semitones (-12..+12)
   correct: true,      // false = pure pitch/formant shifter (no snapping)
@@ -16,6 +17,12 @@ export const AUTOTUNE_DEFAULTS = {
   mix: 1,             // dry/wet
   threshold: 0.2,     // YIN voicing threshold
 };
+
+/** retune time constant (ms) after Humanize: unchanged for the first 80 ms of a note, then eased up by humanize × 250 ms */
+export function humanizedSpeed(speed, humanize = 0, heldMs = 0) {
+  if (!(humanize > 0) || heldMs <= 80) return speed;
+  return speed + humanize * 250 * Math.min(1, (heldMs - 80) / 200);
+}
 
 export class AutoTuneCore {
   static instances = 0;
@@ -39,6 +46,7 @@ export class AutoTuneCore {
     this.sinceDet = Math.round(this.hop * ((AutoTuneCore.instances++ * 0.37) % 1)); // stagger detections between instances
     this.period = 0; this.freq = 0; this.targetMidi = -1; this.detMidi = 0;
     this.curShift = 0;  // semitones currently applied by correction
+    this.heldMs = 0; this.heldNote = -1; // how long the current target note has been held (humanize)
     this.dry = new Float32Array(8192); this.dryW = 0; this.dryMask = 8191;
     this.wet = new Float32Array(128);
     this.qP = new Float32Array(64); this.qR = new Float32Array(64).fill(1); this.qW = 0; this.qDelay = -1;
@@ -84,7 +92,9 @@ export class AutoTuneCore {
       this.targetMidi = -1;
     }
     const blockMs = 1000 * n / this.sr;
-    const alpha = p.speed <= 0.5 ? 1 : 1 - Math.exp(-blockMs / p.speed);
+    if (this.targetMidi >= 0 && this.targetMidi === this.heldNote) this.heldMs += blockMs; else { this.heldNote = this.targetMidi; this.heldMs = 0; }
+    const speed = humanizedSpeed(p.speed, p.humanize, this.heldMs);
+    const alpha = speed <= 0.5 ? 1 : 1 - Math.exp(-blockMs / speed);
     this.curShift += (desired - this.curShift) * alpha;
     const ratio = Math.pow(2, (this.curShift + (p.harmonize ? 0 : p.shift)) / 12);
     const formant = Math.pow(2, p.formant / 12);

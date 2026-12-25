@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.7 — 2026-12-25
+
+LumaLab Studio 1.6.7 — a full AutoPitch panel, a much faster Splitter, Bluetooth headphones and mics, and a studio that fits small phones. Everything stays free.
+
+### Added — AutoPitch panel
+- Tapping **AutoPitch** in the tool row adds AutoPitch to the track (if missing) and opens its panel: on/off switch, a **key pill** with a dropdown of the 12 notes and **12 scales** (Chromatic, Major, Minor, Harmonic minor, Melodic minor, Major/Minor pentatonic, Blues, Dorian, Mixolydian, Phrygian, Lydian), **AutoDetect Key** (measures the track's recordings; low-confidence results are labelled *best guess*, and with nothing recorded it falls back to the project key), a big **Intensity** knob (1–100 %), styles in categories, and **Retune speed**, **Humanize**, **Formant** and **Mix**.
+- **Humanize** (new AutoPitch parameter): note changes keep the fast retune, but on held notes the retune slows down (up to +250 ms) so natural vibrato survives.
+- **26 new vocal styles** with original names in new categories — Pop (Radio Shine, Silk Pop, Stadium Lift), R&B & Soul (Velvet, Midnight Soul, Falsetto Glow), Lo-fi & Chill (Tape Diary, Bedroom Haze, Rainy Window), Ballad & Acoustic (Harana, Heartline, Cathedral), Creative (Neon Rush, Pixel Choir, Old Radio, Giant) — plus Studio Polish, Late Night Trap, Cloud Bounce, Sugar Crash, Circuit Board, Orbit Voice and Hologram. Styles apply **instantly** (no "Replace effects?" dialog any more — Undo brings the previous chain back), in the AutoPitch panel and in +Fx → Vocal style.
+
+### Changed — Splitter speed
+- AI split now uses the **fp32** Spleeter model (the fp16 graph casts every layer and was ~1.2–1.6× slower) and runs on **several CPU cores in parallel**: a pool of workers (sized from the phone's cores and memory, up to 4) each separates its own ~12 s chunks; the parts are summed into exactly the same stems a single worker produces (tested). Tempo/key analysis runs on its own worker meanwhile. Progress shows an **ETA**.
+- **Fast mode** (switch under AI split): runs only the vocals model (instrumental = mix − vocals) — about 2× faster and half the download, slightly less clean instrumental.
+- Measured in the test sandbox (2 cores, headless Chromium, 30 s of audio, model cached): 1 worker 5.2 s → 2 workers 3.4 s; fast mode with 2 workers 2.2 s. The model is a one-time ~90 MB download (~50 MB in fast mode); older fp16 files are removed from the cache automatically. When the page is cross-origin isolated each worker may also use WASM threads.
+
+### Added — Bluetooth
+- Android reports the Bluetooth route (A2DP / LE audio output, SCO / LE headset mics) to the app; the Input sheet names the Bluetooth headset mic, prefers an **LE audio** headset over classic SCO, and the app is told when Bluetooth connects or disconnects (*routeChanged*).
+- **Latency compensation**: with Bluetooth headphones, takes are shifted by a Bluetooth latency (default 200 ms estimate, adjustable 40–450 ms in Input) when the browser reports an implausibly small output latency; a manual latency setting still wins. A warning in the recording panel and Input explains it.
+- **Fewer dropouts on Bluetooth**: while Bluetooth is the output the engine uses a larger audio buffer (option in Input), and the whole output **fades out and back in** around a route change instead of crackling.
+
+### Fixed — small phones (320–430 px)
+- The project title no longer collapses to "S…", the tempo/key/Count-in bar wraps onto two tidy rows instead of running off the screen, the recording panel's Pause/Stop are always visible (icon-only on narrow screens) and "Count-in 1" stays on one line, style names like "Big Harmony" no longer wrap (ellipsis).
+- **Lyrics**: full-height, scrollable and readable (A−/A+ text size); while recording the recording panel shrinks to one line so it no longer covers the lyrics; the Lyrics Assistant sits in a toolbar instead of floating over the text; optional **Auto-scroll** follows the song while it plays or records (touching the text pauses it for 4 s).
+
+### Tests
+- `tests/v167.test.mjs`: scales (modes are rotations of major), humanize (held-note vibrato survives), style catalogue (unique names, every parameter exists, no other app's brand names), **parallel split == single split exactly**, fast accompaniment, pool sizing, Bluetooth compensation/buffer rules, lyrics auto-scroll.
+- `tests/e2e/v167.py` (CI): no control off-screen at **320, 360, 390 and 430 px** (studio, recording panel, lyrics while recording), lyrics tools + auto-scroll, AutoPitch panel (key dropdown, AutoDetect Key on an A-minor phrase, knob, sliders, instant style + undo), vocal style without a confirm, 2-worker split identical to 1 worker with an ETA. Android unit test for the Bluetooth device classification.
+
+### Notes
+- Not verified on a real phone in this release: Bluetooth routing/latency with real headphones, the Bluetooth headset mic, and the Splitter time for a 3.5-minute song on a phone (target ≈ 1–1.5 min).
+
 ## 1.6.6 — 2026-12-25
 
 LumaLab Studio 1.6.6 — track FX **and** mastering together, crackle fixes, track freeze, pill-style clip tools, Lyrics tab, cleaner effects. Everything stays free.

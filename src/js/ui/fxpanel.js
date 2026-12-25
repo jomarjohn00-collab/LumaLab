@@ -3,7 +3,7 @@ import { $, $$, esc, icon, sheet, toast, prompt, confirmDlg } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track, undo } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, FX_PRESETS, STYLE_GROUPS, findStyle, styleChain, newFx, chainFromPreset, defaultParams, CHAIN_CATEGORIES, exportPresets, duplicateName } from '../model/effects-def.js';
-import { midiName } from '../dsp/scales.js';
+import { midiName, tunerScale } from '../dsp/scales.js';
 
 const TUNERS = ['autotune', 'pitchcorrect'];
 const targetOf = id => (id === 'master' ? app.project.master : track(id));
@@ -126,7 +126,7 @@ export function openFxPanel(targetId) {
       open = new Set(); render(); toast(`Preset: ${u.name}`); app.saveSettings({ recentFx: recent(el.value) });
     } else if (el.dataset.preset !== undefined && el.value) {
       const name = el.value;
-      commit(`Preset ${name}`, () => { t.style = null; t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (TUNERS.includes(f.type)) { f.params.key = app.project.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic'; } }); });
+      commit(`Preset ${name}`, () => { t.style = null; t.fx = chainFromPreset(name); t.fxPreset = name; if (targetId !== 'master') t.fx.forEach(f => { if (TUNERS.includes(f.type)) { f.params.key = app.project.key; f.params.scale = tunerScale(app.project.scale); } }); });
       open = new Set(); render(); toast(`Preset: ${name}`);
     } else if (el.dataset.en) {
       commit('Toggle effect', () => { const f = t.fx.find(x => x.id === el.dataset.en); f.enabled = el.checked; t.fxPreset = ''; t.style = null; });
@@ -142,8 +142,7 @@ export function openFxPanel(targetId) {
       if (!d.style) { commit('Vocal style off', () => { t.fx = []; t.style = null; t.fxPreset = ''; }); open = new Set(); render(); toast('Vocal style off'); return; }
       const st = findStyle(d.style), k = t.style?.intensity ?? app.settings.styleIntensity;
       const go = () => { commit(`Style ${st.name}`, () => { t.fx = styleChain(st, k, app.project); t.style = { name: st.name, intensity: k }; t.fxPreset = ''; }); open = new Set(); render(); toast(`Style: ${st.name}`); app.saveSettings({ recentFx: recent('s:' + st.name) }); };
-      if (t.fx.length && !t.style) return confirmDlg('Replace effects?', `“${st.name}” replaces the ${t.fx.length} effect(s) on this track. Undo brings them back.`, { ok: 'Replace' }).then(ok => ok && go());
-      return go();
+      return go(); // applies instantly; Undo restores the previous chain
     }
     if (d.autovocal !== undefined) return autoVocal(targetId, render);
     if (d.savepreset !== undefined) {
@@ -200,7 +199,7 @@ export function openPicker(targetId, cb) {
 }
 
 export function addEffect(targetId, type) {
-  const extra = TUNERS.includes(type) || type === 'harmony' ? { key: app.project.key, scale: ['major', 'minor', 'chromatic'].includes(app.project.scale) ? app.project.scale : 'chromatic' } : {};
+  const extra = TUNERS.includes(type) || type === 'harmony' ? { key: app.project.key, scale: tunerScale(app.project.scale) } : {};
   if ('bpm' in EFFECTS[type].params) extra.bpm = app.project.bpm; // beat-synced effects start at the song tempo
   const f = newFx(type, extra);
   commit(`Add ${EFFECTS[type].name}`, () => { const t = targetOf(targetId); t.fx.push(f); t.fxPreset = ''; t.style = null; });

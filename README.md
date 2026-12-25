@@ -4,10 +4,17 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.6.5** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.6.7** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.6.7
+
+- **AutoPitch panel**: key pill with 12 notes × 12 scales, **AutoDetect Key**, a 1–100 % Intensity knob, retune speed, **Humanize**, formant and mix, and 26 new vocal styles in Pop, R&B & Soul, Lo-fi & Chill, Ballad & Acoustic and Creative categories — styles apply instantly (Undo restores your chain).
+- **Faster Splitter**: fp32 model on several CPU cores in parallel, with an ETA; optional **Fast mode** (vocals model only, ~2× faster).
+- **Bluetooth**: headphone latency compensation with a warning, larger buffer on Bluetooth (fewer dropouts), fades around route changes, Bluetooth / LE-audio headset mic as an input.
+- **Small phones**: header, tempo bar, recording panel and style names fit at 320–430 px; **Lyrics** is full-height with text size, auto-scroll and a one-line recording panel.
 
 ## What's new in 1.6.6
 
@@ -35,7 +42,7 @@ Everything in LumaLab is **free** — no paywalls, premium tiers, locked effects
 
 | Component | Licence | Where |
 |---|---|---|
-| Spleeter 2-stems vocal/accompaniment model (Deezer) | MIT | downloaded on first AI split (ONNX fp16 conversion by the sherpa-onnx project, Apache-2.0); not bundled |
+| Spleeter 2-stems vocal/accompaniment model (Deezer) | MIT | downloaded on first AI split (ONNX fp32 conversion by the sherpa-onnx project, Apache-2.0); not bundled |
 | onnxruntime-web 1.22.0 (Microsoft) | MIT | vendored in `src/vendor/ort/` (licence: `src/vendor/ort/LICENSE.txt`); its `.wasm` is fetched on first use and checked against its SHA-256 |
 | lamejs 1.2.1 | LGPL-3.0 | `src/vendor/lame.min.js` |
 | Test song excerpt "The CC BY Song" (loveshadow) | CC BY 3.0 | `tests/fixtures/` (tests only) |

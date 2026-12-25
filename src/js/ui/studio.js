@@ -1,6 +1,6 @@
 // Studio: multitrack timeline, clip editing, transport, recording panel and mixer.
 import { $, $$, h, esc, icon, toast, sheet, menu, prompt, confirmDlg, fmtTime } from './dom.js';
-import { app, commit, changed, track, undo, redo, saveProject, snapshotForUndo, newProject } from '../state.js';
+import { app, commit, changed, track, undo, redo, saveProject, snapshotForUndo, newProject, engineOpts } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { recorder, Recorder } from '../audio/recorder.js';
 import { HowlDetector, headroomAdvice } from '../dsp/recdiag.js';
@@ -9,7 +9,7 @@ import { store, audioRecord } from '../store/db.js';
 import { playNoteLive } from '../audio/instruments.js';
 import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, toggleClipLoop, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
 import { secPerBar, snapTime } from '../dsp/music.js';
-import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
+import { NOTE_NAMES, SCALE_LABELS, tunerScale } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
 import { openFxPanel } from './fxpanel.js';
 import { EFFECTS, CHAIN_PRESETS, newFx, chainFromPreset } from '../model/effects-def.js';
@@ -18,8 +18,9 @@ import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { autoMeasureMastering, renderFreeze } from '../audio/render.js';
 import { openClipMore, openClipAI } from './cliptools.js';
-import { renderLyrics, renderProjectPanel, drawLyricsRuler } from './lyrics.js';
+import { renderLyrics, renderProjectPanel, drawLyricsRuler, lyricsAutoScroll } from './lyrics.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
+import { bt, compensationMs, BT_DEFAULT_LATENCY_MS, refreshBluetooth } from '../audio/bluetooth.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
@@ -62,6 +63,7 @@ export function mountStudio(container) {
       <button class="chip" data-act="sig" title="Time signature"></button>
       <button class="chip" data-act="key" title="Project key (used by AutoPitch, harmony and piano roll)"></button>
       <button class="chip toggle" data-act="countin" title="Count-in before recording"></button>
+      <span class="st-break" aria-hidden="true"></span>
       <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}</button>
       <button class="chip toggle" data-act="loop" title="Loop playback (set the region in Transport)">${icon('loop')}</button>
       <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
@@ -147,6 +149,7 @@ export function refreshStudio() {
 function renderMain() {
   const main = $('#st-main', root);
   main.classList.toggle('alt-view', mode === 'lyrics' || mode === 'project');
+  $('.studio', root)?.classList.toggle('mode-lyrics', mode === 'lyrics');
   if (mode === 'mixer') return renderMixer(main);
   if (mode === 'lyrics') return renderLyrics(main);
   if (mode === 'project') return renderProjectPanel(main);
@@ -235,7 +238,7 @@ function drawClipOverlay(cv, c) {
 }
 
 function placePlayhead() {
-  if (mode === 'lyrics') { drawLyricsRuler(); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(engine.position); }
+  if (mode === 'lyrics') { drawLyricsRuler(); lyricsAutoScroll(recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position, engine.playing || recorder.state === 'recording'); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(engine.position); }
   const ph = $('#playhead', root); if (!ph) return;
   if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
@@ -958,7 +961,7 @@ async function finishRecording() {
   updateTransport();
   renderRecPanel(false);
   if (!res || !L) return;
-  const latency = (app.settings.latencyMs ?? autoLatencyMs()) / 1000;
+  const latency = recordLatencyMs() / 1000;
   const skip = Math.min(Math.max(0, latency), res.channels[0].length / res.sampleRate - 0.05);
   const id = uid('aud');
   await store.putAudio(audioRecord(id, `Take ${new Date().toLocaleTimeString()}`, res.sampleRate, res.channels));
@@ -979,6 +982,9 @@ async function finishRecording() {
 }
 
 export const autoLatencyMs = () => Math.round(((engine.ctx?.baseLatency || 0) + (engine.ctx?.outputLatency || 0)) * 1000 + 10);
+/** 1.6.7: latency compensation for a take, including Bluetooth headphones (see audio/bluetooth.js) */
+export const recordLatencyMs = () => compensationMs({ manualMs: app.settings.latencyMs, measuredMs: autoLatencyMs(), outputLatencyMs: (engine.ctx?.outputLatency || 0) * 1000, btOutput: bt.output && bt.source === 'native', btLatencyMs: app.settings.btLatencyMs ?? BT_DEFAULT_LATENCY_MS });
+const btNote = () => (bt.output ? `<p class="small bt-warn" data-btwarn>${icon('headphones')} Bluetooth headphones${bt.outputName ? ` (${esc(bt.outputName)})` : ''}${bt.source === 'web' ? ' (probably)' : ''}: they add delay. Takes are shifted ≈ ${recordLatencyMs()} ms to line up${bt.source === 'native' ? '' : ' (set the exact value in Input)'}; wired headphones are tighter.</p>` : '');
 
 function renderRecPanel(force) {
   const panel = $('#recpanel', root); if (!panel) return;
@@ -992,7 +998,7 @@ function renderRecPanel(force) {
     <div class="rp-row"><span class="small muted rp-dev" title="Input device">${icon(/usb/i.test(recorder.deviceLabel || '') ? 'usb' : 'mic')} ${esc(recorder.deviceLabel || 'Microphone')}</span>
       <label class="rp-gain small">Gain <input type="range" min="0" max="4" step="0.01" value="${st.inputGain}" id="rp-gain"></label>
       <div class="meter h" id="rp-meter"><i></i><b class="clipled"></b></div></div>
-    <div class="small muted rp-status" id="rp-status"></div>`;
+    <div class="small muted rp-status" id="rp-status"></div>${btNote()}`;
   $('#rp-gain', panel).oninput = e => { recorder.setGain(+e.target.value); app.saveSettings({ inputGain: +e.target.value }); };
   panel.onclick = e => {
     const b = e.target.closest('[data-rp]'); if (!b) return;
@@ -1063,8 +1069,10 @@ export async function openInputSheet() {
     <div class="toggles">
       <label class="switch"><input type="checkbox" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones</label>
       <label class="switch"><input type="checkbox" id="in-st" ${st.recordChannels === 2 ? 'checked' : ''}><span></span>Record in stereo (if the device supports it)</label>
-      <label class="switch"><input type="checkbox" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic (call quality). Off = hear the song on your earbuds and record with the phone or USB mic</label>
+      <label class="switch"><input type="checkbox" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic${bt.inputs.length ? ` (${esc(bt.inputs.map(i => i.name).join(', '))})` : ''} — call quality (8–16 kHz). Off = hear the song on your earbuds and record with the phone or USB mic</label>
     </div>
+    <div class="bt-box" id="in-btbox">${bt.output ? `${btNote()}<label class="ctl"><span>Bluetooth latency <b id="in-btv">${st.btLatencyMs ?? BT_DEFAULT_LATENCY_MS} ms</b></span><input type="range" id="in-btlat" min="40" max="450" step="5" value="${st.btLatencyMs ?? BT_DEFAULT_LATENCY_MS}" aria-label="Bluetooth latency"></label>
+      <label class="switch"><input type="checkbox" id="in-btbuf" ${st.btBuffer !== false ? 'checked' : ''}><span></span>Larger audio buffer while on Bluetooth (fewer dropouts)</label>` : ''}</div>
     <p class="small" id="in-advice"></p>
     <div class="grid2">
       <label class="ctl"><span>Monitoring</span><select class="field" id="in-monmode"><option value="fx" ${(st.monitorMode || 'fx') === 'fx' ? 'selected' : ''}>With the track's effects</option><option value="direct" ${st.monitorMode === 'direct' ? 'selected' : ''}>Direct — lowest latency (no effects)</option></select></label>
@@ -1112,6 +1120,9 @@ export async function openInputSheet() {
   $('#in-rate', s.body).onchange = async e => { await changeSampleRate(e.target.value); showInfo(); };
   $('#in-diag', s.body).onclick = () => openDiagnostics();
   $('#in-st', s.body).onchange = async e => { app.saveSettings({ recordChannels: e.target.checked ? 2 : 1 }); await reopen(); };
+  refreshBluetooth();
+  $('#in-btlat', s.body)?.addEventListener('input', e => { app.saveSettings({ btLatencyMs: +e.target.value }); $('#in-btv', s.body).textContent = `${e.target.value} ms`; });
+  $('#in-btbuf', s.body)?.addEventListener('change', async e => { app.saveSettings({ btBuffer: e.target.checked }); if (!engine.playing && recorder.state === 'idle') { await engine.restart(engineOpts()); await openInput(); } toast(e.target.checked ? 'Larger buffer on Bluetooth' : 'Buffer follows the Audio buffer setting'); });
   $('#in-bt', s.body).onchange = async e => { app.saveSettings({ btMic: e.target.checked }); await reopen(); toast(e.target.checked ? 'Recording from the Bluetooth headset mic' : 'Song plays on your earbuds, recording from the phone mic'); };
   recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo();
   $('#in-meter', s.body).onclick = () => (recorder.clipped = false);
@@ -1221,15 +1232,13 @@ export function studioKey(e) {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject().then(() => toast('Project saved')); }
 }
 
-/* ---------- AutoPitch quick toggle (tool-row chip) ---------- */
+/* ---------- AutoPitch (tool-row chip): adds AutoPitch when missing, then opens the AutoPitch sheet ---------- */
 async function toggleAutoPitch() {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
   if (t.frozen && !(await frozenGuard(t, 'change AutoPitch'))) return;
-  const f = t.fx.find(x => x.type === 'autotune');
-  if (f) { commit(f.enabled ? 'AutoPitch off' : 'AutoPitch on', () => { f.enabled = !f.enabled; t.fxPreset = ''; t.style = null; }); toast(f.enabled ? 'AutoPitch on' : 'AutoPitch off', 1200); return; }
-  const p = app.project;
-  commit('AutoPitch on', () => { t.fx.unshift(newFx('autotune', { key: p.key, scale: ['major', 'minor', 'chromatic'].includes(p.scale) ? p.scale : 'chromatic', strength: 0.85, speed: 25 })); t.fxPreset = ''; t.style = null; });
-  toast(`AutoPitch on (${NOTE_NAMES[p.key]} ${p.scale}) — fine-tune it in +Fx`, 2000);
+  const m = await import('./autopitch.js');
+  if (!t.fx.some(x => x.type === 'autotune')) m.ensureAutoPitch(t);
+  m.openAutoPitch(t.id);
 }
 
 /* ---------- drag & drop audio files onto the timeline ---------- */
@@ -1306,7 +1315,7 @@ function bindInspector() {
     gesture = null; const el = e.target, d = el.dataset, t = track(app.selectedTrack), p = app.project;
     if (d.iname !== undefined && t && el.value.trim()) commit('Rename track', () => (t.name = el.value.trim()));
     if (d.ifx && t) { const f = t.fx.find(x => x.id === d.ifx); commit('Toggle effect', () => { f.enabled = el.checked; t.fxPreset = ''; t.style = null; }); }
-    if (d.ipreset !== undefined && t && el.value) { const n = el.value; commit(`Preset ${n}`, () => { t.fx = chainFromPreset(n); t.fxPreset = n; t.style = null; t.fx.forEach(f => { if (f.type === 'autotune' || f.type === 'pitchcorrect') { f.params.key = p.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(p.scale) ? p.scale : 'chromatic'; } }); }); toast(`Preset: ${n}`); }
+    if (d.ipreset !== undefined && t && el.value) { const n = el.value; commit(`Preset ${n}`, () => { t.fx = chainFromPreset(n); t.fxPreset = n; t.style = null; t.fx.forEach(f => { if (f.type === 'autotune' || f.type === 'pitchcorrect') { f.params.key = p.key; f.params.scale = tunerScale(p.scale); } }); }); toast(`Preset: ${n}`); }
     if (d.mon2 !== undefined) { commit(el.checked ? 'Mastering on' : 'Mastering off', () => (p.mastering.enabled = el.checked)); autoMeasureMastering(p, () => changed({ render: false })); }
   });
   box.addEventListener('click', e => {

@@ -53,6 +53,13 @@ export class Engine extends EventTarget {
     try { await this.ctx.setSinkId(deviceId || ''); return true; } catch (e) { console.warn('setSinkId', e); return false; }
   }
 
+  /** 1.6.7: fade the whole output out and back in around an output route change (Bluetooth connect/disconnect) */
+  duck(holdMs = 350) {
+    const g = this.graph?.master?.final?.gain, ctx = this.ctx; if (!g || !ctx) return;
+    const t = ctx.currentTime + 0.005;
+    try { g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + 0.03); g.setValueAtTime(0, t + holdMs / 1000); g.linearRampToValueAtTime(1, t + holdMs / 1000 + 0.06); } catch { /* */ }
+  }
+
   async resume() { if (this.ctx && this.ctx.state !== 'running') { try { await this.ctx.resume(); } catch { /* user gesture needed */ } } }
 
   setProject(p) {

@@ -1,5 +1,5 @@
 // Effect catalogue: parameters, ranges, categories, chain presets and AutoTune presets. Pure data, shared by UI + engine.
-import { NOTE_NAMES } from '../dsp/scales.js';
+import { NOTE_NAMES, SCALE_LABELS, tunerScale } from '../dsp/scales.js';
 
 const P = (label, min, max, def, step = 0.01, unit = '', extra = {}) => ({ label, min, max, def, step, unit, ...extra });
 const CHOICE = (label, options, def) => ({ label, options, def, type: 'choice' });
@@ -20,9 +20,10 @@ export const EFFECTS = {
     desc: 'Real-time auto-tune toward a key and scale (YIN pitch detection + PSOLA). Fast retune = hard tune, slow = natural.',
     params: {
       key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
-      scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic'], ['majorPentatonic', 'Maj. pent.'], ['minorPentatonic', 'Min. pent.'], ['harmonicMinor', 'Harm. minor']], 'major'),
+      scale: CHOICE('Scale', Object.entries(SCALE_LABELS), 'major'),
       strength: P('Strength', 0, 1, 0.9, 0.01, '%', { pct: true }),
       speed: P('Retune speed', 0, 200, 25, 1, 'ms'),
+      humanize: P('Humanize', 0, 1, 0, 0.01, '%', { pct: true }),
       formant: P('Formant', -6, 6, 0, 0.1, 'st'),
       shift: P('Transpose', -12, 12, 0, 1, 'st'),
       mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
@@ -33,7 +34,7 @@ export const EFFECTS = {
     desc: 'Transparent, natural pitch correction: gently pulls notes toward the key with a slow retune so the voice keeps its expression.',
     params: {
       key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
-      scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic']], 'major'),
+      scale: CHOICE('Scale', Object.entries(SCALE_LABELS), 'major'),
       strength: P('Amount', 0, 1, 0.6, 0.01, '%', { pct: true }),
       speed: P('Retune speed', 20, 400, 90, 1, 'ms'),
       mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
@@ -67,7 +68,7 @@ export const EFFECTS = {
       width: P('Width', 0, 1, 0.6, 0.01, '%', { pct: true }),
       inKey: CHOICE('In key', [[1, 'On'], [0, 'Off']], 1),
       key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
-      scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor'], ['chromatic', 'Chromatic']], 'major'),
+      scale: CHOICE('Scale', Object.entries(SCALE_LABELS), 'major'),
     },
   },
   gate: {
@@ -476,22 +477,56 @@ export const STYLE_GROUPS = [
     V('Natural', 'Gentle, transparent tuning.', [['autotune', { strength: 0.55, speed: 70 }], ['compressor', { threshold: -22, ratio: 2.5, makeup: 2 }], ['reverb', { mix: 0.1, decay: 1.2 }]]),
     V('Duet', 'A second voice an octave below, panned wide.', [['autotune', { strength: 0.85, speed: 30 }], ['harmony', { octaveDown: 0.55, lead: 1, width: 0.7 }], ['reverb', { mix: 0.16 }]]),
     V('Big Harmony', 'Thirds and fifths stacked around the lead.', [['autotune', { strength: 0.9, speed: 20 }], ['harmony', { thirdUp: 0.45, fifthUp: 0.35, fourthDown: 0.3, octaveUp: 0.15, width: 0.9 }], ['reverb', { mix: 0.22, decay: 2 }]]),
+    V('Studio Polish', 'Modern, transparent tuning with clean compression.', [['highpass', { frequency: 90 }], ['autotune', { strength: 0.8, speed: 30, humanize: 0.3 }], ['deesser', {}], ['vocalcomp', { amount: 0.5 }], ['plateReverb', { mix: 0.12 }]]),
     V('Third', 'One in-key harmony a third above.', [['autotune', { strength: 0.85, speed: 30 }], ['harmony', { thirdUp: 0.55, width: 0.5 }], ['reverb', { mix: 0.15 }]]),
   ] },
   { id: 'hiphop', name: 'Hip Hop', styles: [
     V('Trap Tune', 'Fast, hard tuning with slap delay.', [['autotune', { strength: 1, speed: 5 }], ['compressor', { threshold: -24, ratio: 5, makeup: 6 }], ['delay', { time: 0.18, feedback: 0.2, mix: 0.15 }]]),
     V('Ad-Libs', 'Higher, thinner background ad-libs.', [['highpass', { frequency: 250 }], ['pitch', { semitones: 3, mix: 0.6 }], ['delay', { time: 0.375, feedback: 0.4, mix: 0.3, pingpong: 1 }]]),
+    V('Late Night Trap', 'Instant tune, dark slap and a stereo throw.', [['highpass', { frequency: 110 }], ['autotune', { strength: 1, speed: 3 }], ['vocalcomp', { amount: 0.7, speed: 'fast' }], ['pingpong', { time: 0.25, feedback: 0.35, mix: 0.16 }], ['plateReverb', { mix: 0.12 }]]),
+    V('Cloud Bounce', 'Melodic rap with a dreamy chorus and long tail.', [['autotune', { strength: 0.95, speed: 8 }], ['chorus', { mix: 0.25 }], ['delay', { time: 0.375, feedback: 0.3, mix: 0.15 }], ['hallReverb', { mix: 0.25, decay: 3 }]]),
     V('Rap Punch', 'Upfront, compressed rap vocal.', [['highpass', { frequency: 100 }], ['compressor', { threshold: -26, ratio: 6, makeup: 7 }], ['saturation', { drive: 0.3, mix: 0.4 }]]),
   ] },
   { id: 'hyperpop', name: 'Hyperpop', styles: [
     V('Glitch Pop', 'Robotic tune pitched up with shimmer.', [['autotune', { strength: 1, speed: 0, formant: 2, shift: 5 }], ['chorus', { mix: 0.35 }], ['reverb', { mix: 0.3, decay: 2.5 }]]),
+    V('Sugar Crash', 'Chipmunk-bright, crunchy and wide.', [['autotune', { strength: 1, speed: 0, shift: 7, formant: 3 }], ['saturation', { drive: 0.4, mix: 0.4 }], ['widener', { width: 1.7, haas: 9 }], ['reverb', { mix: 0.2 }]]),
     V('Angel', 'Octave-up choir and a huge space.', [['autotune', { strength: 1, speed: 0 }], ['harmony', { octaveUp: 0.6, fifthUp: 0.3, width: 1 }], ['reverb', { mix: 0.4, decay: 4 }]]),
   ] },
   { id: 'scifi', name: 'Sci-Fi', styles: [
     V('Robot', 'Metallic robot voice.', [['autotune', { strength: 1, speed: 0, formant: -1.5, scale: 'chromatic' }], ['flanger', { mix: 0.4 }], ['distortion', { drive: 0.2, type: 'tube', output: -3 }]]),
     V('Alien', 'Formant-shifted, phased and wide.', [['pitch', { semitones: -4, formant: 3, mix: 1 }], ['phaser', { mix: 0.5 }], ['widener', { width: 1.6, haas: 10 }]]),
+    V('Circuit Board', 'Hard tune through a ring-mod robot and a short flange.', [['autotune', { strength: 1, speed: 0, scale: 'chromatic' }], ['robot', { freq: 60, metal: 0.4, mix: 0.45 }], ['flanger', { mix: 0.25 }], ['reverb', { mix: 0.12 }]]),
+    V('Orbit Voice', 'Octave-down shadow voice and a wide space echo.', [['autotune', { strength: 0.95, speed: 5 }], ['harmony', { octaveDown: 0.5, width: 0.9 }], ['pingpong', { time: 0.33, feedback: 0.35, mix: 0.18 }], ['shimmer', { mix: 0.2 }]]),
+    V('Hologram', 'Bit-reduced, phased and floating.', [['autotune', { strength: 1, speed: 2 }], ['bitcrusher', { bits: 10, mix: 0.3 }], ['phaser', { mix: 0.35 }], ['widener', { width: 1.5, haas: 8 }]]),
+  ] },
+  { id: 'pop', name: 'Pop', styles: [
+    V('Radio Shine', 'Tight tuning, bright presence, glossy plate.', [['highpass', { frequency: 100 }], ['autotune', { strength: 0.9, speed: 18 }], ['deesser', {}], ['vocalcomp', { amount: 0.55 }], ['brightVoice', { amount: 0.35, air: 0.5 }], ['plateReverb', { mix: 0.18 }]]),
+    V('Silk Pop', 'Smooth, soft-edged pop vocal with a doubled sheen.', [['highpass', { frequency: 90 }], ['autotune', { strength: 0.75, speed: 35 }], ['vocalcomp', { amount: 0.45, speed: 'slow' }], ['doubler', { amount: 0.25, detune: 0.2 }], ['hallReverb', { mix: 0.16, decay: 2.2 }]]),
+    V('Stadium Lift', 'Big chorus vocal: thirds, octave and a long hall.', [['autotune', { strength: 0.9, speed: 20 }], ['harmony', { thirdUp: 0.35, octaveUp: 0.2, width: 1 }], ['vocalcomp', { amount: 0.6 }], ['hallReverb', { mix: 0.28, decay: 3 }]]),
+  ] },
+  { id: 'rnb', name: 'R&B & Soul', styles: [
+    V('Velvet', 'Warm, slow-glide tuning that keeps runs natural.', [['highpass', { frequency: 80 }], ['autotune', { strength: 0.65, speed: 55, humanize: 0.6 }], ['eq3', { low: 1.5, high: 1.5 }], ['vocalcomp', { amount: 0.45, speed: 'slow' }], ['plateReverb', { mix: 0.2, decay: 2.4 }]]),
+    V('Midnight Soul', 'Dark, close vocal with tape warmth and a slow echo.', [['autotune', { strength: 0.6, speed: 70, humanize: 0.7 }], ['tape', { drive: 0.25, mix: 0.6 }], ['analogDelay', { time: 0.42, feedback: 0.3, mix: 0.14 }], ['hallReverb', { mix: 0.2 }]]),
+    V('Falsetto Glow', 'Airy top end and a wide shimmer for high notes.', [['autotune', { strength: 0.8, speed: 30 }], ['enhancer', { amount: 0.5, air: 0.8 }], ['doubler', { amount: 0.3, spread: 0.8 }], ['shimmer', { mix: 0.18 }]]),
+  ] },
+  { id: 'chill', name: 'Lo-fi & Chill', styles: [
+    V('Tape Diary', 'Wobbly cassette vocal with soft saturation.', [['autotune', { strength: 0.6, speed: 60 }], ['tape', { drive: 0.35, mix: 0.7 }], ['lofi', { amount: 0.35, wobble: 0.3, mix: 0.5 }], ['reverb', { mix: 0.15 }]]),
+    V('Bedroom Haze', 'Quiet, intimate vocal in a hazy room.', [['highpass', { frequency: 120 }], ['autotune', { strength: 0.55, speed: 80, humanize: 0.5 }], ['chorus', { mix: 0.2, depth: 0.3 }], ['reverb', { mix: 0.3, decay: 2.6 }]]),
+    V('Rainy Window', 'Muffled phone-in-the-rain colour with a vinyl bed.', [['autotune', { strength: 0.5, speed: 90 }], ['telephone', { drive: 0.2, mix: 0.35 }], ['vinyl', { crackle: 0.3, mix: 0.35 }], ['plateReverb', { mix: 0.2 }]]),
+  ] },
+  { id: 'ballad', name: 'Ballad & Acoustic', styles: [
+    V('Harana', 'Gentle serenade tuning: almost invisible, warm room.', [['highpass', { frequency: 80 }], ['autotune', { strength: 0.45, speed: 110, humanize: 0.8 }], ['vocalcomp', { amount: 0.35, speed: 'slow' }], ['studioReverb', { mix: 0.18, decay: 1.8 }]]),
+    V('Heartline', 'Emotional ballad vocal with a long, dark hall.', [['autotune', { strength: 0.6, speed: 75, humanize: 0.6 }], ['vocalcomp', { amount: 0.5 }], ['hallReverb', { mix: 0.3, decay: 3.4 }], ['delay', { time: 0.5, feedback: 0.25, mix: 0.08 }]]),
+    V('Cathedral', 'Choir-like harmony in a huge stone space.', [['autotune', { strength: 0.85, speed: 30 }], ['harmony', { thirdUp: 0.3, fifthUp: 0.25, octaveDown: 0.25, width: 1 }], ['hallReverb', { mix: 0.4, decay: 5 }]]),
+  ] },
+  { id: 'creative', name: 'Creative', styles: [
+    V('Neon Rush', 'Pitched-up hard tune with a stuttering edge.', [['autotune', { strength: 1, speed: 0, shift: 3, formant: 1 }], ['saturation', { drive: 0.35, mix: 0.4 }], ['pingpong', { time: 0.18, feedback: 0.3, mix: 0.18 }]]),
+    V('Pixel Choir', 'Octave stack through a bitcrusher.', [['autotune', { strength: 1, speed: 0 }], ['harmony', { octaveUp: 0.5, octaveDown: 0.35, width: 1 }], ['bitcrusher', { bits: 8, mix: 0.25 }], ['reverb', { mix: 0.25 }]]),
+    V('Old Radio', 'Band-limited AM radio voice with noise.', [['autotune', { strength: 0.7, speed: 40 }], ['radio', { drive: 0.4, noise: 0.15, mix: 0.9 }], ['slapback', { mix: 0.15 }]]),
+    V('Giant', 'Deep, huge voice (formant and pitch down).', [['deepVoice', { pitch: -5, formant: -3, mix: 1 }], ['vocalcomp', { amount: 0.5 }], ['hallReverb', { mix: 0.2 }]]),
   ] },
 ];
+for (const g of STYLE_GROUPS) for (const st of g.styles) st.group = g.id;
 export const findStyle = name => STYLE_GROUPS.flatMap(g => g.styles).find(s => s.name === name) || null;
 // Params that follow the Intensity knob, per effect type (scaled from 0 to the style's value).
 const INTENSITY_KEYS = { pitchcorrect: ['strength'], studioReverb: ['mix'], hallReverb: ['mix'], plateReverb: ['mix'], echo: ['mix'], enhancer: ['amount'], autotune: ['strength'], harmony: ['blend'], pitch: ['mix'], reverb: ['mix'], delay: ['mix'], chorus: ['mix'], flanger: ['mix'], phaser: ['mix'], saturation: ['mix'], distortion: ['drive'], widener: ['width'] };
@@ -501,7 +536,7 @@ export function styleChain(style, intensity = 0.7, project = {}) {
   return style.chain.map(([t, p]) => {
     const full = { ...defaultParams(t), ...p }, q = { ...full };
     for (const key of INTENSITY_KEYS[t] || []) q[key] = t === 'widener' ? 1 + (full[key] - 1) * k : full[key] * k;
-    if (t === 'autotune' || t === 'harmony') { q.key = project.key ?? q.key; if (!p.scale) q.scale = ['major', 'minor', 'chromatic'].includes(project.scale) ? project.scale : 'chromatic'; }
+    if (t === 'autotune' || t === 'harmony') { q.key = project.key ?? q.key; if (!p.scale) q.scale = tunerScale(project.scale); }
     const f = newFx(t, q); if (k === 0 && (INTENSITY_KEYS[t] || []).length) f.enabled = false; return f;
   });
 }

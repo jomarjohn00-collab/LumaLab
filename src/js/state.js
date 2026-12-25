@@ -2,6 +2,7 @@
 import { History, createProject, uid } from './model/project.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
+import { bt, latencyHintFor } from './audio/bluetooth.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
@@ -116,7 +117,7 @@ export async function newProject(name) {
 
 export function engineOpts() {
   const s = app.settings;
-  return { latencyHint: s.latencyHint, sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
+  return { latencyHint: latencyHintFor(s.latencyHint || 'balanced', bt.output && bt.source === 'native', s.btBuffer !== false), sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
 }
 
 export { uid };

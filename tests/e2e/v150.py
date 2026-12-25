@@ -65,6 +65,7 @@ async def main():
         # +Fx / AutoPitch on the imported track, then play it
         await page.click('.st-tools [data-act=autopitch]')
         ok(await page.evaluate(f"{J}.app.project.tracks.at(-1).fx.some(f => f.type === 'autotune' && f.enabled)"), 'AutoPitch works on the imported track')
+        await page.click('.ap-sheet .sheet-close'); await page.wait_for_timeout(250)
         await page.evaluate(f'{J}.engine.seek(1.5)'); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)
         pos = await page.evaluate(f'{J}.engine.position'); await page.click('[data-act=play]')
         ok(pos > 2.2, f'imported clip plays (position {pos:.2f}s)')

@@ -6,8 +6,23 @@ import { engine } from '../audio/engine.js';
 import { secPerBar } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
 import { rhymesFor, lastWord } from '../model/rhymes.js';
+import { lyricsScrollTarget } from '../model/lyrics-scroll.js';
 
-let editing = false;
+let editing = false, userScrollUntil = 0;
+
+/**
+ * Auto-scroll: maps the song position onto the lyrics (the whole text spans the song), keeping the current line about
+ * a third of the way down. Called from the studio's playhead loop; does nothing unless enabled and playing/recording.
+ */
+export function lyricsAutoScroll(pos, running) {
+  if (!running || !app.settings.lyricsAutoScroll || performance.now() < userScrollUntil) return;
+  const ta = document.querySelector('.ly-text'); if (!ta || document.activeElement === ta && ta.selectionStart !== ta.selectionEnd) return;
+  const max = ta.scrollHeight - ta.clientHeight; if (max <= 0) return;
+  const p = app.project, dur = Math.max(30, p?.clips?.reduce((m, c) => Math.max(m, c.start + c.duration), 0) || 0, pos + 15);
+  const target = lyricsScrollTarget(pos, dur, max);
+  ta.scrollTop += (target - ta.scrollTop) * 0.15;
+}
+
 
 /** Lyrics tab: ruler (scrub) + textarea; keeps the DOM while typing so the caret never jumps */
 export function renderLyrics(main) {
@@ -15,10 +30,16 @@ export function renderLyrics(main) {
   const ta = $('.ly-text', main);
   if (ta) { if (ta.value !== txt && document.activeElement !== ta) ta.value = txt; drawLyricsRuler(); return; }
   main.onclick = null; main.oninput = null; main.onchange = null;
-  main.innerHTML = `<div class="lyrics-view">
+  const size = app.settings.lyricsSize || 20, auto = !!app.settings.lyricsAutoScroll;
+  main.innerHTML = `<div class="lyrics-view" style="--ly-size:${size}px">
     <div class="ly-ruler" aria-label="Timeline ruler — drag to scrub"><canvas></canvas><i class="ly-dot"></i></div>
+    <div class="ly-bar" role="toolbar" aria-label="Lyrics tools">
+      <button class="ly-assist" data-lyassist>${icon('feather')}<span><span class="lyl">Lyrics </span>Assistant</span></button>
+      <span class="spacer"></span>
+      <button class="chip toggle ${auto ? 'on' : ''}" data-lyauto aria-pressed="${auto}" title="Scroll the lyrics with the song while it plays or records">Auto-scroll</button>
+      <button class="icon-btn sm" data-lysize="-2" aria-label="Smaller text"><b>A−</b></button><button class="icon-btn sm" data-lysize="2" aria-label="Bigger text"><b>A+</b></button>
+    </div>
     <textarea class="ly-text" placeholder="Add lyrics/notes here..." aria-label="Lyrics and notes" spellcheck="true" autocapitalize="sentences"></textarea>
-    <button class="ly-assist" data-lyassist>${icon('feather')}<span>Lyrics Assistant</span></button>
   </div>`;
   const t = $('.ly-text', main); t.value = txt;
   t.addEventListener('focus', () => { editing = false; });
@@ -28,6 +49,11 @@ export function renderLyrics(main) {
   });
   t.addEventListener('blur', () => { editing = false; });
   $('[data-lyassist]', main).onclick = () => openLyricsAssistant(t);
+  const view = $('.lyrics-view', main);
+  $('[data-lyauto]', main).onclick = e => { const on = !app.settings.lyricsAutoScroll; app.saveSettings({ lyricsAutoScroll: on }); e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-pressed', on); };
+  main.querySelectorAll('[data-lysize]').forEach(b => { b.onclick = () => { const v = Math.max(14, Math.min(34, (app.settings.lyricsSize || 20) + Number(b.dataset.lysize))); app.saveSettings({ lyricsSize: v }); view.style.setProperty('--ly-size', v + 'px'); }; });
+  // touching / scrolling the text pauses auto-scroll for a few seconds so you can read back or edit
+  for (const ev of ['pointerdown', 'wheel', 'keydown', 'touchstart']) t.addEventListener(ev, () => { userScrollUntil = performance.now() + 4000; }, { passive: true });
   // drag the ruler to scrub
   const r = $('.ly-ruler', main);
   r.addEventListener('pointerdown', e => {

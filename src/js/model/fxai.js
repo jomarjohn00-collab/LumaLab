@@ -4,6 +4,7 @@
 // explains every choice. When — and only when — a real measurement of the track ran (dsp/analysis.js analyzeVoice),
 // it adapts thresholds and amounts to the measured noise floor, level, brightness and sibilance and says so.
 // "Regenerate" picks the alternative recipe variants (seeded), so it is repeatable.
+import { tunerScale } from '../dsp/scales.js';
 import { EFFECTS, defaultParams } from './effects-def.js';
 
 const R = (re, w = 1) => ({ re, w });
@@ -116,7 +117,7 @@ export function generateChain(text, { variation = 0, analysis = null, key, scale
     if (a.rmsDb < -35) notes.push(`The recording is quiet (${a.rmsDb.toFixed(0)} dBFS RMS); the chain adds make-up gain, but recording a little louder gives a cleaner result.`);
   }
   for (const f of byType.values()) { // tuners follow the song key; tempo effects follow the song tempo
-    if (['autotune', 'pitchcorrect', 'harmony'].includes(f.type)) { if (key != null) f.params.key = key; if (scale && !f.params.scale) f.params.scale = ['major', 'minor', 'chromatic'].includes(scale) ? scale : 'chromatic'; }
+    if (['autotune', 'pitchcorrect', 'harmony'].includes(f.type)) { if (key != null) f.params.key = key; if (scale && !f.params.scale) f.params.scale = tunerScale(scale); }
     if (bpm && 'bpm' in EFFECTS[f.type].params) f.params.bpm = bpm;
   }
   const chain = [...byType.values()].sort((a, b) => (ORDER.indexOf(a.type) + 1 || 99) - (ORDER.indexOf(b.type) + 1 || 99)).slice(0, 10)
