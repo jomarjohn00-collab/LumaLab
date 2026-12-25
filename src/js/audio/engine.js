@@ -18,12 +18,14 @@ export class Engine extends EventTarget {
 
   async init(opts = {}) {
     if (this.ctx) return this.ctx;
-    const o = { latencyHint: opts.latencyHint || 'interactive' };
+    // 1.6.6: 'balanced' by default — 'interactive' asks low-end Android for the smallest buffer (256 frames), which underruns
+    // (crackles) as soon as a few effects run; recording stays aligned through the measured latency compensation
+    const o = { latencyHint: opts.latencyHint || 'balanced' };
     if (opts.sampleRate) o.sampleRate = opts.sampleRate;
     this.ctx = new AudioContext(o);
     await ensureWorklets(this.ctx);
-    this.graph = new MixGraph(this.ctx);
-    this.metroBus = this.ctx.createGain(); this.metroBus.gain.value = 0.6; this.metroBus.connect(this.ctx.destination);
+    this.metroBus = this.ctx.createGain(); this.metroBus.gain.value = 0.6;
+    this._newGraph();
     this.ctx.onstatechange = () => this.dispatchEvent(new Event('statechange'));
     if (opts.outputDeviceId) this.setOutput(opts.outputDeviceId);
     return this.ctx;
@@ -56,7 +58,14 @@ export class Engine extends EventTarget {
   setProject(p) {
     this.stop();
     this.project = p; this.pos = 0;
-    if (this.graph) { this.graph.dispose(); this.pitchNode = null; this.graph = new MixGraph(this.ctx); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); }
+    if (this.graph) { this.graph.dispose(); this.pitchNode = null; this._newGraph(); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); }
+  }
+
+  /** 1.6.6: one mixer graph per project; the metronome joins after the mastering stage, before the safety limiter */
+  _newGraph() {
+    this.graph = new MixGraph(this.ctx, { buffers: this.buffers });
+    try { this.metroBus.disconnect(); } catch { /* */ }
+    this.metroBus.connect(this.graph.master.final);
   }
 
   sync() { if (this.graph && this.project) this.graph.sync(this.project); }
@@ -64,6 +73,7 @@ export class Engine extends EventTarget {
   /** load audio buffers for clips + render pattern clips */
   async prepare(project = this.project) {
     const sr = this.ctx.sampleRate;
+    for (const t of project.tracks) if (t.frozen?.audioId && !this.buffers.has(t.frozen.audioId)) await this.loadAudio(t.frozen.audioId);
     for (const c of project.clips) {
       if (c.kind === 'audio') {
         if (!this.buffers.has(c.audioId)) { const b = await this.loadAudio(c.audioId); if (b) this.buffers.set(c.audioId, b); }
@@ -96,12 +106,13 @@ export class Engine extends EventTarget {
   setPitch(semis) {
     this.pitch = Math.max(-12, Math.min(12, Math.round(semis)));
     if (!this.graph) return;
-    const ratio = Math.pow(2, this.pitch / 12), out = this.graph.master.volume;
-    if (this.pitch === 0) { if (this.pitchNode) { try { out.disconnect(this.pitchNode); this.pitchNode.disconnect(); } catch { /* */ } this.pitchNode = null; out.connect(this.ctx.destination); } return; }
+    // 1.6.6: the key shift sits after mastering and before the safety limiter (master.out -> pitch -> master.final)
+    const ratio = Math.pow(2, this.pitch / 12), out = this.graph.master.out, fin = this.graph.master.final;
+    if (this.pitch === 0) { if (this.pitchNode) { try { out.disconnect(this.pitchNode); this.pitchNode.disconnect(); } catch { /* */ } this.pitchNode = null; out.connect(fin); } return; }
     if (!this.pitchNode) {
       this.pitchNode = new AudioWorkletNode(this.ctx, 'lumalab-pitch', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { ratio } });
-      try { out.disconnect(this.ctx.destination); } catch { /* */ }
-      out.connect(this.pitchNode).connect(this.ctx.destination);
+      try { out.disconnect(fin); } catch { /* */ }
+      out.connect(this.pitchNode).connect(fin);
     } else this.pitchNode.port.postMessage({ ratio });
   }
 
@@ -109,8 +120,8 @@ export class Engine extends EventTarget {
     if (!this.ctx || !this.project) return;
     await this.resume();
     this.stopSources();
+    await this.prepare(); // before sync: frozen tracks switch to their frozen audio once it is loaded
     this.graph.sync(this.project);
-    await this.prepare();
     const when = at ?? this.ctx.currentTime + 0.06;
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
     this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });
@@ -123,7 +134,15 @@ export class Engine extends EventTarget {
     return when;
   }
 
-  stopSources() { for (const s of this.sources) { try { s.stop(); } catch { /* */ } try { s.disconnect(); } catch { /* */ } } this.sources = []; }
+  /** 1.6.6 click-free stop: every playing clip fades out over 8 ms before its source stops (no cut mid-waveform) */
+  stopSources() {
+    const t = this.ctx ? this.ctx.currentTime + 0.003 : 0;
+    for (const s of this.sources) {
+      try { const g = s.fadeGain?.gain; if (g) { if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else { g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); } g.linearRampToValueAtTime(0, t + 0.008); s.stop(t + 0.01); } else s.stop(); } catch { try { s.stop(); } catch { /* */ } }
+      s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } };
+    }
+    this.sources = [];
+  }
 
   stop() {
     if (this.playing) this.pos = Math.max(0, this.position);

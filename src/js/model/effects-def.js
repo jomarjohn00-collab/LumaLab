@@ -105,7 +105,7 @@ export const EFFECTS = {
     params: { threshold: P('Threshold', -60, 0, -20, 1, 'dB'), ratio: P('Ratio', 1, 20, 4, 0.1, ':1'), attack: P('Attack', 0, 200, 8, 0.5, 'ms'), release: P('Release', 10, 1000, 160, 1, 'ms'), knee: P('Knee', 0, 40, 6, 1, 'dB'), makeup: P('Makeup', 0, 24, 4, 0.5, 'dB') },
   },
   limiter: {
-    name: 'Limiter', category: 'dynamics', tag: 'Limiter', desc: 'Brick-wall limiter: 20:1 look-ahead compression plus a soft safety clipper so peaks never pass the ceiling.',
+    name: 'Limiter', category: 'dynamics', tag: 'Limiter', desc: 'True brick-wall limiter: 1.5 ms look-ahead gain reduction (no clipping, no distortion) so peaks never pass the ceiling.',
     params: { gain: P('Input gain', 0, 18, 3, 0.5, 'dB'), ceiling: P('Ceiling', -12, 0, -1, 0.1, 'dB'), release: P('Release', 10, 500, 80, 1, 'ms') },
   },
   enhancer: {

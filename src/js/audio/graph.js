@@ -1,26 +1,63 @@
-// Mixer graph shared by live playback and offline rendering:
-//   clip sources -> strip.input -> [track FX chain] -> volume -> pan -> mute/solo -> (meters) -> master.input
-//   master.input -> [master FX chain] -> master volume -> (meters) -> destination
-import { buildChain, disposeChain, when } from './effects.js';
+// Mixer graph shared by live playback and offline rendering (1.6.6 signal flow, BandLab-style):
+//   clip sources -> strip.input -> [track FX chain | frozen: no FX] -> volume -> pan -> mute/solo -> (meters) -> master.input
+//   master.input -> [master FX chain] -> master fader -> [MASTERING stage | latency-matched dry path] -> out
+//   out -> (live key shift) -> final -> SAFETY brickwall limiter (-0.3 dBFS) -> destination
+// Track FX, master FX and mastering are three independent stages: any combination can be on at the same time.
+import { buildChain, disposeChain, when, ensureWorklets } from './effects.js';
 import { audibleTrackIds } from '../model/project.js';
 import { customSignature, fxTailSeconds } from '../model/custom-fx.js';
+import { buildMastering } from './mastering.js';
 
 const EFFECT_SYNC = new Set(['glitch', 'stutter', 'tapestop']);
 const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0, f.type === 'custom' ? customSignature(f.custom || { slots: [] }) : 0]));
 /** 1.6.5: crossfade time for chain rebuilds (bypass, add, remove, reorder) — short enough to feel instant, long enough not to click */
 export const XFADE = 0.012;
+/** 1.6.6: the safety limiter's ceiling — nothing that leaves LumaLab goes over this (sample peak) */
+export const SAFETY_CEILING_DB = -0.3;
+export const safetyLatency = sr => Math.max(4, Math.round(sr * 0.001)) / sr;
+export { fxSignature };
 
 export class MixGraph {
-  constructor(ctx, { meters = true, destination, smooth } = {}) {
-    this.ctx = ctx; this.meters = meters; this.strips = new Map();
+  /**
+   * @param {object} o
+   * @param {boolean} [o.limiter=true]   safety brickwall at the very end
+   * @param {'live'|'pre'|'off'} [o.mastering='live']  'live' = full mastering stage (makeup + limiter) when the project
+   *   has mastering on; 'pre' = EQ/compression/width only (exports finish loudness + true peak on the whole song); 'off' = never
+   * @param {Map} [o.buffers] decoded buffers (frozen tracks play their frozen audio only when it is loaded)
+   */
+  constructor(ctx, { meters = true, destination, smooth, limiter = true, mastering = 'live', buffers } = {}) {
+    this.ctx = ctx; this.meters = meters; this.strips = new Map(); this.buffers = buffers || null;
     // smooth: crossfade chain rebuilds and let removed effects ring out (live playback). Offline renders build once.
     this.smooth = smooth ?? (typeof AudioContext !== 'undefined' && ctx instanceof AudioContext);
+    this.masteringMode = mastering; this.masterBypass = false;
     const m = this.master = {};
     m.input = ctx.createGain(); m.post = ctx.createGain(); m.volume = ctx.createGain();
     this._blendNodes(m); this._newChain(m, []); m.sig = fxSignature([]);
-    m.post.connect(m.volume).connect(destination || ctx.destination);
-    if (meters) { this._attachMeters(m, m.volume); this._attachLoudness(m, m.volume); }
+    // mastering stage: wet = mastering chain, dry = delayed by the same latency, so switching is a seamless crossfade
+    m.out = ctx.createGain(); m.final = ctx.createGain(); m.mLatency = 0;
+    m.post.connect(m.volume);
+    if (mastering !== 'off') {
+      m.mst = buildMastering(ctx, { preset: 'Universal', intensity: 50, ceilingDb: -1, gainDb: 0 }, { limiter: mastering === 'live', makeup: mastering === 'live' });
+      m.mWet = ctx.createGain(); m.mDry = ctx.createGain(); m.mDelay = ctx.createDelay(0.1);
+      m.mWet.gain.value = 0; m.mLatency = m.mst.latency; m.mDelay.delayTime.value = m.mLatency;
+      m.volume.connect(m.mst.input); m.mst.output.connect(m.mWet).connect(m.out);
+      m.volume.connect(m.mDelay).connect(m.mDry).connect(m.out);
+      m.mOn = false;
+    } else m.volume.connect(m.out);
+    m.out.connect(m.final);
+    if (limiter) {
+      m.safety = new AudioWorkletNode(ctx, 'lumalab-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { kind: 'brickwall', params: { ceilingDb: SAFETY_CEILING_DB, releaseMs: 60, lookaheadMs: 1 } } });
+      m.final.connect(m.safety).connect(destination || ctx.destination); m.mLatency += safetyLatency(ctx.sampleRate);
+    } else m.final.connect(destination || ctx.destination);
+    const tap = m.safety || m.final;
+    if (meters) { this._attachMeters(m, tap); this._attachLoudness(m, tap); }
   }
+
+  /** a MixGraph needs the LumaLab worklets in its context (effects, limiters) */
+  static async create(ctx, o) { await ensureWorklets(ctx); return new MixGraph(ctx, o); }
+
+  /** is this track playing its frozen audio (frozen and the frozen buffer is loaded)? */
+  isFrozen(t) { return !!(t?.frozen?.audioId && this.buffers?.has(t.frozen.audioId)); }
 
   /** 1.6.5 live loudness: K-weighting (BS.1770 shelf + high-pass) -> ~370 ms analysers = momentary loudness */
   _attachLoudness(obj, node) {
@@ -73,7 +110,7 @@ export class MixGraph {
     s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
     s.post.connect(s.volume).connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    this._blendNodes(s); this._newChain(s, track.fx); s.sig = fxSignature(track.fx); s.dryDelay.delayTime.value = s.chain.latency;
+    const fx = this.isFrozen(track) ? [] : track.fx; this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.latency;
     this.strips.set(track.id, s);
     return s;
   }
@@ -121,10 +158,11 @@ export class MixGraph {
     const set = (p, v) => (live ? p.setTargetAtTime(v, when(ctx), 0.02) : (p.value = v));
     for (const t of project.tracks) {
       let s = this.strips.get(t.id);
+      const frozen = this.isFrozen(t), fx = frozen ? [] : t.fx; // 1.6.6 frozen: the FX are baked into the frozen audio
       if (!s) s = this._createStrip(t);
-      else if (s.sig !== fxSignature(t.fx)) this._rebuild(s, t.fx);
-      else if (!this._updateParams(s, t.fx)) this._rebuild(s, t.fx);
-      const bl = t.fxBlend ?? 1; set(s.wet.gain, bl); set(s.dry.gain, 1 - bl);
+      else if (s.sig !== fxSignature(fx)) this._rebuild(s, fx);
+      else if (!this._updateParams(s, fx)) this._rebuild(s, fx);
+      const bl = frozen ? 1 : t.fxBlend ?? 1; set(s.wet.gain, bl); set(s.dry.gain, 1 - bl);
       const au = this.autoRunning ? t.auto : null; // while automation plays, its lanes own volume / pan
       if (!au?.volume?.length) set(s.volume.gain, t.volume);
       if (!au?.pan?.length) set(s.pan.pan, t.pan);
@@ -139,6 +177,7 @@ export class MixGraph {
     else if (!this._updateParams(m, project.master.fx)) this._rebuild(m, project.master.fx);
     const mb = project.master.fxBlend ?? 1; set(m.wet.gain, mb); set(m.dry.gain, 1 - mb);
     set(m.volume.gain, project.master.volume);
+    this._syncMastering(project.mastering);
     this._wireSidechains();
   }
 
@@ -168,11 +207,28 @@ export class MixGraph {
     for (const { inst } of this.instances()) if (inst.tempoSync || (inst.node && EFFECT_SYNC.has(inst.type))) inst.node?.port.postMessage({ sync: { at: when, songPos } });
   }
 
-  trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency; }
+  /** 1.6.6: mastering on/off is a crossfade between the mastering chain and the dry path; it never touches any FX */
+  _syncMastering(ms) {
+    const m = this.master; if (!m.mst || !ms) return;
+    const on = !!ms.enabled && !this.masterBypass;
+    m.mst.update(ms);
+    if (on === m.mOn) return;
+    m.mOn = on;
+    const live = this.ctx instanceof AudioContext;
+    for (const [g, v] of [[m.mWet.gain, on ? 1 : 0], [m.mDry.gain, on ? 0 : 1]]) {
+      if (live) { const t = when(this.ctx); g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + XFADE); } else g.value = v;
+    }
+  }
+  /** A/B: hear the mix without mastering (the project setting is not changed) */
+  setMasteringBypass(on, project) { this.masterBypass = !!on; if (project) this._syncMastering(project.mastering); }
+  get masteringActive() { return !!this.master.mOn; }
+
+  trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency + (this.master.mLatency || 0); }
 
   dispose() {
     for (const s of [...this.strips.values(), this.master]) { disposeChain(s.chain); for (const c of s.retired || []) { clearTimeout(c.timer); disposeChain(c); } }
-    try { this.master.volume.disconnect(); } catch { /* */ }
+    try { this.master.mst?.dispose(); } catch { /* */ } try { this.master.safety?.port.close?.(); this.master.safety?.disconnect(); } catch { /* */ }
+    try { this.master.volume.disconnect(); this.master.final.disconnect(); } catch { /* */ }
   }
 }
 
@@ -184,7 +240,10 @@ export class MixGraph {
 export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter, rate = 1 } = {}) {
   // rate = varispeed playback (tape style: pitch follows speed). Timeline seconds map to context seconds / rate.
   const sources = [];
-  for (const c of project.clips) {
+  // 1.6.6 frozen tracks: their clips are replaced by one pre-rendered buffer (clips + FX), starting at song time 0
+  const frozenIds = new Set(project.tracks.filter(t => graph.isFrozen?.(t)).map(t => t.id));
+  const frozenClips = project.tracks.filter(t => frozenIds.has(t.id)).map(t => ({ id: 'frz_' + t.id, trackId: t.id, kind: 'audio', audioId: t.frozen.audioId, start: 0, offset: 0, duration: buffers.get(t.frozen.audioId).duration, gain: 1, frozen: true }));
+  for (const c of [...project.clips.filter(c => !frozenIds.has(c.trackId)), ...frozenClips]) {
     if (trackFilter && !trackFilter.has(c.trackId)) continue;
     const s = graph.strip(c.trackId); if (!s) continue;
     const buf = buffers.get(c.kind === 'audio' ? c.audioId : c.id); if (!buf) continue;
@@ -195,16 +254,32 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
     if (dur <= 0.001) continue;
     const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
     const len = dur / rate;
-    const g = ctx.createGain(); g.gain.value = c.gain ?? 1;
-    // 3 ms fades at clip edges avoid clicks at split/trim points
+    const g = ctx.createGain(); g.gain.value = 0;
+    // 3 ms fades at clip edges avoid clicks at split/trim points; 1.6.6 clip fade in/out (seconds) on top
     const f = Math.min(0.003, len / 4);
-    g.gain.setValueAtTime(0, start); g.gain.linearRampToValueAtTime(c.gain ?? 1, start + f);
-    g.gain.setValueAtTime(c.gain ?? 1, start + len - f); g.gain.linearRampToValueAtTime(0, start + len);
+    for (const [at, v] of clipGainPoints(c, c.start + (offset - c.offset), c.start + (offset - c.offset) + dur, f * rate)) {
+      if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
+    }
     src.connect(g).connect(s.input);
     src.start(start, offset, dur);
     src.fadeGain = g; sources.push(src);
   }
   return sources;
+}
+
+/**
+ * 1.6.6 clip gain envelope for the part of a clip played from timeline time `t0` to `t1`: [[seconds after t0, gain]].
+ * Edge micro-fades (`edge` s) + the clip's own fadeIn / fadeOut (seconds, linear) + clip gain.
+ */
+export function clipGainPoints(c, t0, t1, edge = 0.003) {
+  const G = c.gain ?? 1, cs = c.start, ce = c.start + c.duration, fi = Math.max(0, c.fadeIn || 0), fo = Math.max(0, c.fadeOut || 0);
+  const env = t => G * Math.max(0, Math.min(1, fi > 0 ? (t - cs) / fi : 1, fo > 0 ? (ce - t) / fo : 1));
+  const len = t1 - t0, e = Math.min(edge, len / 4);
+  const ts = [t0 + e, cs + fi, ce - fo, t1 - e].filter(t => t >= t0 + e && t <= t1 - e).sort((a, b) => a - b);
+  const pts = [[0, 0]];
+  for (const t of ts) pts.push([t - t0, env(t)]);
+  pts.push([len, 0]);
+  return pts;
 }
 
 /* ---------- automation (volume / pan lanes) ---------- */

@@ -1,10 +1,11 @@
 // Offline rendering: full mix, single tracks, mastering chain, and export encoding (WAV / MP3).
 import { MixGraph, scheduleClips, scheduleAutomation } from './graph.js';
+import { buildMastering, COMPRESSOR_DELAY } from './mastering.js';
+import { fxTailSeconds } from '../model/custom-fx.js';
 import { ensureWorklets } from './effects.js';
 import { renderPatternClip } from './instruments.js';
 import { engine } from './engine.js';
 import { projectDuration } from '../model/project.js';
-import { scaledPreset } from '../model/mastering-def.js';
 import { encodeWav } from '../dsp/wav.js';
 
 let reqId = 0;
@@ -33,9 +34,10 @@ export async function analyze(buf) {
   return workerCall(dspWorker(), { cmd: 'analyze', chans, sr: buf.sampleRate }, chans.map(c => c.buffer));
 }
 
-/** collect buffers (audio from the store, pattern clips rendered at `sr`) */
+/** collect buffers (audio from the store, pattern clips rendered at `sr`, frozen track audio) */
 async function buffersFor(project, sr) {
   const map = new Map();
+  for (const t of project.tracks) if (t.frozen?.audioId) { const b = await engine.loadAudio(t.frozen.audioId); if (b) map.set(t.frozen.audioId, b); }
   for (const c of project.clips) {
     if (c.kind === 'audio') { const b = await engine.loadAudio(c.audioId); if (b) map.set(c.audioId, b); }
     else map.set(c.id, await renderPatternClip(c, project.bpm, sr, project.tracks.find(t => t.id === c.trackId)?.instrument));
@@ -54,7 +56,9 @@ function trimTail(buf, minLen) {
 
 /**
  * Render the project (or some tracks) through the same graph used live.
- * @param {object} o {sampleRate, trackIds?: string[], masterFx?: boolean, respectMute?: boolean}
+ * @param {object} o {sampleRate, trackIds?: string[], masterFx?: boolean, mastering?: 'live'|'pre'|'off', limiter?: boolean, tail?: number}
+ *   mastering defaults to 'live' (exactly what the studio plays: track FX + master FX + mastering when it is on) and
+ *   'off' for stems; limiter = the -0.3 dBFS safety brickwall (default on)
  */
 export async function renderMix(project, o = {}) {
   const sr = o.sampleRate || 48000;
@@ -63,11 +67,12 @@ export async function renderMix(project, o = {}) {
   const p = structuredClone(project);
   if (o.trackIds) { for (const t of p.tracks) { t.solo = false; t.mute = !o.trackIds.includes(t.id); } }
   if (o.masterFx === false) p.master.fx = [];
-  const tail = 3, ctx = new OfflineAudioContext(2, Math.ceil((dur + tail) * sr), sr);
+  const mastering = o.mastering ?? (o.trackIds ? 'off' : 'live');
+  const tail = o.tail ?? 3, ctx = new OfflineAudioContext(2, Math.ceil((dur + tail) * sr), sr);
   await ensureWorklets(ctx);
-  const graph = new MixGraph(ctx, { meters: false });
-  graph.sync(p);
   const buffers = await buffersFor(p, sr);
+  const graph = new MixGraph(ctx, { meters: false, limiter: o.limiter !== false, mastering, buffers });
+  graph.sync(p);
   scheduleClips(ctx, graph, p, buffers, 0, 0, o.trackIds ? { trackFilter: new Set(o.trackIds) } : {});
   scheduleAutomation(ctx, graph, p, 0, 0);
   const out = await ctx.startRendering();
@@ -75,33 +80,61 @@ export async function renderMix(project, o = {}) {
 }
 
 /**
- * Mastering: EQ -> glue compressor -> M/S width (Web Audio, offline) then loudness normalisation + true-peak limiter (worker).
+ * 1.6.6 freeze: one track rendered through its own FX chain only (pre-fader: no volume, pan, automation, master FX,
+ * mastering or limiter — those stay live), from song time 0, latency-compensated so it lines up with the timeline.
+ */
+export async function renderFreeze(project, trackId, { sampleRate = engine.ctx?.sampleRate || 48000 } = {}) {
+  const t0 = project.tracks.find(t => t.id === trackId); if (!t0) throw new Error('Track not found');
+  const clips = project.clips.filter(c => c.trackId === trackId);
+  if (!clips.length) throw new Error('This track has no clips to freeze.');
+  const p = structuredClone(project);
+  p.tracks = p.tracks.filter(t => t.id === trackId); p.clips = p.clips.filter(c => c.trackId === trackId);
+  const t = p.tracks[0]; t.volume = 1; t.pan = 0; t.mute = false; t.solo = false; t.auto = null; t.frozen = null;
+  p.master = { volume: 1, fx: [] }; p.mastering = { ...p.mastering, enabled: false };
+  const end = Math.max(...clips.map(c => c.start + c.duration));
+  const tail = Math.min(12, Math.max(0.25, ...t.fx.filter(f => f.enabled).map(fxTailSeconds)));
+  const ctx = new OfflineAudioContext(2, Math.ceil((end + tail) * sampleRate), sampleRate);
+  await ensureWorklets(ctx);
+  const buffers = await buffersFor(p, sampleRate);
+  const graph = new MixGraph(ctx, { meters: false, limiter: false, mastering: 'off', buffers });
+  graph.sync(p);
+  scheduleClips(ctx, graph, p, buffers, 0, 0);
+  const out = await ctx.startRendering();
+  return trimTail(out, Math.round(end * sampleRate));
+}
+
+/**
+ * Mastering of a finished mix buffer: the same EQ -> glue compressor -> M/S width chain as the live master bus
+ * (audio/mastering.js), then exact loudness normalisation + true-peak limiter on the whole song (worker).
  * @returns {{buffer: AudioBuffer, before: object, after: object, gainDb: number}}
  */
 export async function master(mixBuf, settings) {
-  const sr = mixBuf.sampleRate, s = scaledPreset(settings.preset, settings.intensity);
-  const ctx = new OfflineAudioContext(2, mixBuf.length, sr);
+  const sr = mixBuf.sampleRate, d = Math.round(COMPRESSOR_DELAY * sr);
+  const ctx = new OfflineAudioContext(2, mixBuf.length + d, sr);
+  await ensureWorklets(ctx);
   const src = ctx.createBufferSource(); src.buffer = mixBuf;
-  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 25; hp.Q.value = 0.7;
-  const lo = ctx.createBiquadFilter(); lo.type = 'lowshelf'; lo.frequency.value = s.eq.lowFreq; lo.gain.value = s.eq.low;
-  const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = s.eq.midFreq; mid.Q.value = 0.8; mid.gain.value = s.eq.mid;
-  const hi = ctx.createBiquadFilter(); hi.type = 'highshelf'; hi.frequency.value = s.eq.highFreq; hi.gain.value = s.eq.high;
-  const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = s.comp.threshold; comp.ratio.value = s.comp.ratio; comp.attack.value = s.comp.attack / 1000; comp.release.value = s.comp.release / 1000; comp.knee.value = 8;
-  // mid/side width
-  const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2), g = v => { const n = ctx.createGain(); n.gain.value = v; return n; };
-  const k = s.width / 2;
-  const LtoL = g(0.5 + k), RtoL = g(0.5 - k), LtoR = g(0.5 - k), RtoR = g(0.5 + k);
-  src.connect(hp).connect(lo).connect(mid).connect(hi).connect(comp).connect(split);
-  split.connect(LtoL, 0).connect(merge, 0, 0); split.connect(RtoL, 1).connect(merge, 0, 0);
-  split.connect(LtoR, 0).connect(merge, 0, 1); split.connect(RtoR, 1).connect(merge, 0, 1);
-  merge.connect(ctx.destination);
+  const m = buildMastering(ctx, settings, { limiter: false, makeup: false });
+  src.connect(m.input); m.output.connect(ctx.destination);
   src.start();
-  const processed = await ctx.startRendering();
+  const rendered = await ctx.startRendering();
+  // drop the compressor's fixed look-ahead so the master lines up with the mix (A/B and exports stay in sync)
+  const processed = bufferOf(chansOf(rendered).map(c => c.subarray(d, d + mixBuf.length)), sr);
   const before = await analyze(mixBuf);
   const chans = chansOf(processed);
-  const r = await workerCall(dspWorker(), { cmd: 'finish', chans, sr, target: settings.targetLufs ?? s.target, ceilingDb: settings.ceilingDb ?? -1 }, chans.map(c => c.buffer));
+  const r = await workerCall(dspWorker(), { cmd: 'finish', chans, sr, target: settings.targetLufs ?? -14, ceilingDb: settings.ceilingDb ?? -1 }, chans.map(c => c.buffer));
   return { buffer: bufferOf(r.chans, sr), before, after: r.after, gainDb: r.gainDb };
+}
+
+/**
+ * 1.6.6 live loudness: measure the song through the mastering EQ/compression (no makeup, no limiter) and return the
+ * makeup gain that brings it to the target (clamped ±12 dB). The live limiter then holds the ceiling.
+ */
+export async function measureMasteringGain(project, { sampleRate = 32000 } = {}) {
+  const mix = await renderMix(project, { sampleRate, mastering: 'pre', limiter: false, tail: 1 });
+  const st = await analyze(mix);
+  if (!Number.isFinite(st.lufs)) throw new Error('The mix is silent — nothing to master.');
+  const gainDb = Math.max(-12, Math.min(12, (project.mastering.targetLufs ?? -14) - st.lufs));
+  return { gainDb: Math.round(gainDb * 10) / 10, lufs: st.lufs };
 }
 
 /**
@@ -137,11 +170,23 @@ export async function encode(buf, { format = 'wav', bitDepth = 24, kbps = 192, c
   return new Blob([encodeWav(chans, buf.sampleRate, bitDepth)], { type: 'audio/wav' });
 }
 
-/** Full export pipeline used by the Export sheet and the track menu. */
+/** Full export pipeline used by the Export sheet and the track menu. Track FX + master FX always; mastering on top when asked. */
 export async function renderForExport(project, { sampleRate = 48000, trackIds, withMastering = false } = {}) {
-  const mix = await renderMix(project, { sampleRate, trackIds, masterFx: !trackIds });
-  if (withMastering && !trackIds) return (await master(mix, project.mastering)).buffer;
-  return mix;
+  if (withMastering && !trackIds) {
+    const mix = await renderMix(project, { sampleRate, mastering: 'off', limiter: false });
+    return (await master(mix, project.mastering)).buffer;
+  }
+  return renderMix(project, { sampleRate, trackIds, masterFx: !trackIds, mastering: 'off' });
 }
 
 export { bufferOf, chansOf };
+
+let measureTimer = null;
+/** 1.6.6: re-measure the live mastering loudness gain shortly after a mastering change (debounced, background) */
+export function autoMeasureMastering(project, onDone, delay = 600) {
+  clearTimeout(measureTimer);
+  if (!project?.mastering?.enabled || !project.clips.length) return;
+  measureTimer = setTimeout(async () => {
+    try { const { gainDb } = await measureMasteringGain(project); project.mastering.gainDb = gainDb; onDone?.(gainDb); } catch (e) { console.warn('mastering measure', e); }
+  }, delay);
+}

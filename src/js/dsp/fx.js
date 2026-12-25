@@ -2,6 +2,7 @@
 // (`process(ins, outs, key?)` with arrays of Float32Array) and takes params via set(). Run inside the 'lumalab-fx'
 // AudioWorklet (live and offline export) and unit-tested in Node. No allocation in process().
 import { prng } from './generators.js';
+import { StreamLimiter } from './dynamics.js';
 
 const dbToLin = db => Math.pow(10, db / 20);
 const linToDb = v => (v > 1e-9 ? 20 * Math.log10(v) : -180);
@@ -263,4 +264,4 @@ export class TapeStop {
   }
 }
 
-export const FX_KINDS = { tapestop: TapeStop, expander: Expander, breath: BreathControl, transient: TransientShaper, dyneq: DynamicEQ, bitcrusher: Bitcrusher, revdelay: ReverseDelay, stutter: Stutter, vinyl: VinylNoise, sidechain: SidechainComp };
+export const FX_KINDS = { brickwall: StreamLimiter, tapestop: TapeStop, expander: Expander, breath: BreathControl, transient: TransientShaper, dyneq: DynamicEQ, bitcrusher: Bitcrusher, revdelay: ReverseDelay, stutter: Stutter, vinyl: VinylNoise, sidechain: SidechainComp };

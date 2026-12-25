@@ -1,6 +1,6 @@
 // Home, Projects, Effects browser, Mastering and Settings screens.
 import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, fmtDb } from './dom.js';
-import { app, openProject, newProject, saveProject, commit, track, restoreVersion } from '../state.js';
+import { app, openProject, newProject, saveProject, commit, changed, track, restoreVersion, engineOpts } from '../state.js';
 import { store, audioRecord } from '../store/db.js';
 import { engine } from '../audio/engine.js';
 import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip, addAudioClip } from '../model/project.js';
@@ -10,7 +10,7 @@ import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, edit
 import { exportCustomFx, importCustomFx } from '../model/custom-fx.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
 import { MEDIA_ACCEPT } from '../model/media.js';
-import { renderMix, master, encode, suggestMastering } from '../audio/render.js';
+import { renderMix, master, encode, suggestMastering, autoMeasureMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
 import { Recorder, recoverableTakes } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
@@ -301,14 +301,15 @@ export function mountMastering(el) {
       <label class="ctl"><span>Intensity <b id="m-int">${m.intensity}</b></span><input type="range" min="0" max="100" step="1" value="${m.intensity}" data-int></label>
       <div class="two"><label class="ctl"><span>Loudness target</span><select class="field" data-target>${LUFS_TARGETS.map(([v, l]) => `<option value="${v}" ${m.targetLufs === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>True-peak ceiling</span><select class="field" data-ceil>${[-0.3, -0.5, -1, -1.5, -2].map(v => `<option value="${v}" ${m.ceilingDb === v ? 'selected' : ''}>${v} dBTP</option>`).join('')}</select></label></div>
-      <label class="switch"><input type="checkbox" data-enabled ${m.enabled ? 'checked' : ''}><span></span>Apply mastering when exporting the mix</label>
+      <label class="switch"><input type="checkbox" data-enabled ${m.enabled ? 'checked' : ''}><span></span>Mastering on — in the studio and in exports (your track FX stay on)</label>
+      <p class="small muted" data-mgain>${m.enabled ? (Number.isFinite(m.gainDb) ? `Live loudness gain ${m.gainDb >= 0 ? '+' : ''}${(+m.gainDb).toFixed(1)} dB (measured), limiter at ${m.ceilingDb} dB.` : 'Live loudness gain not measured yet — tap Master preview.') : 'Off: the studio plays your mix with its track and master FX only.'}</p>
       <button class="btn primary wide" data-run>${icon('wand')} Master preview</button>
       <div class="progress" hidden><i></i><span></span></div>
     </div>
     <div class="glass pad-box ${mres ? '' : 'hidden'}" id="m-result">${mres ? resultHtml(mres) : ''}</div>
-    <p class="small muted">Chain: high-pass → 3-band EQ → glue compressor → mid/side width → loudness normalisation (ITU-R BS.1770 / EBU R128 gating) → look-ahead true-peak limiter. A = your mix, B = mastered.</p>
+    <p class="small muted">Signal flow: every track's FX → track volume/pan → master FX → <b>mastering</b> (high-pass → 3-band EQ → glue compressor → mid/side width → loudness gain → look-ahead limiter) → safety limiter. Track FX and mastering always run together. Exports finish with exact loudness normalisation (ITU-R BS.1770 / EBU R128 gating) and a true-peak limiter. A/B plays the studio live: A = mastering bypassed, B = mastered.</p>
   </div>`;
-  const save = (label, fn) => { commit(label, () => fn(app.project.mastering), { render: false }); };
+  const save = (label, fn) => { commit(label, () => fn(app.project.mastering), { render: false }); remeasure(el); };
   el.oninput = e => { if (e.target.dataset.int !== undefined) $('#m-int', el).textContent = e.target.value; };
   el.onchange = e => {
     const d = e.target.dataset;
@@ -324,7 +325,7 @@ export function mountMastering(el) {
     if (b.dataset.mint) { save('Mastering intensity', ms => (ms.intensity = +b.dataset.mint)); return mountMastering(el); }
     if (b.dataset.auto !== undefined) {
       b.disabled = true; $('[data-autowhy]', el).textContent = 'Analyzing your mix…';
-      try { const mix = await renderMix(app.project, { sampleRate: 44100 }); const s = await suggestMastering(mix); save('Automatic mastering', ms => { ms.preset = s.preset; ms.intensity = s.intensity; ms.targetLufs = MASTERING_PRESETS[s.preset].target; ms.enabled = true; }); mountMastering(el); $('[data-autowhy]', el).textContent = `${s.preset} · ${s.intensity}: ${s.why}`; return runMaster(el); }
+      try { const mix = await renderMix(app.project, { sampleRate: 44100, mastering: 'off', limiter: false }); const s = await suggestMastering(mix); save('Automatic mastering', ms => { ms.preset = s.preset; ms.intensity = s.intensity; ms.targetLufs = MASTERING_PRESETS[s.preset].target; ms.enabled = true; }); mountMastering(el); $('[data-autowhy]', el).textContent = `${s.preset} · ${s.intensity}: ${s.why}`; return runMaster(el); }
       catch (err) { toast(err.message); b.disabled = false; $('[data-autowhy]', el).textContent = ''; }
       return;
     }
@@ -346,37 +347,45 @@ const resultHtml = r => `<div class="m-stats">
 async function runMaster(el) {
   const prog = $('.progress', el), bar = $('i', prog), lab = $('span', prog);
   const step = (t, x) => { prog.hidden = false; lab.textContent = t; bar.style.width = x * 100 + '%'; };
-  abStop();
   try {
     await engine.init(); await engine.resume();
-    step('Rendering your mix…', 0.15);
+    step('Rendering your mix (track FX + master FX)…', 0.15);
     const sr = engine.ctx.sampleRate;
-    const mix = await renderMix(app.project, { sampleRate: sr });
+    const mix = await renderMix(app.project, { sampleRate: sr, mastering: 'off', limiter: false });
     step('Mastering (EQ, compression, loudness, limiter)…', 0.5);
     const r = await master(mix, app.project.mastering);
-    mres = { ...r, mix, projectId: app.project.id, preset: app.project.mastering.preset, intensity: app.project.mastering.intensity };
+    mres = { ...r, projectId: app.project.id, preset: app.project.mastering.preset, intensity: app.project.mastering.intensity };
+    // 1.6.6: the measured loudness gain drives the LIVE mastering stage too, and Master preview switches mastering on
+    commit('Master preview', () => { const ms = app.project.mastering; ms.gainDb = Math.round(Math.max(-12, Math.min(12, r.gainDb)) * 10) / 10; ms.enabled = true; }, { render: false });
     step('Done', 1); setTimeout(() => (prog.hidden = true), 500);
+    const sw = $('[data-enabled]', el); if (sw) sw.checked = true; showGain(el);
     const box = $('#m-result', el); box.classList.remove('hidden'); box.innerHTML = resultHtml(mres);
   } catch (err) { console.error(err); toast(err.message || 'Mastering failed'); prog.hidden = true; }
 }
+const showGain = el => { const m = app.project?.mastering, n = $('[data-mgain]', el); if (!m || !n) return; n.textContent = m.enabled ? (Number.isFinite(m.gainDb) ? `Live loudness gain ${m.gainDb >= 0 ? '+' : ''}${(+m.gainDb).toFixed(1)} dB (measured), limiter at ${m.ceilingDb} dB.` : 'Measuring loudness…') : 'Off: the studio plays your mix with its track and master FX only.'; };
+/** 1.6.6: after a mastering change, re-measure the loudness gain for live playback in the background */
+function remeasure(el) {
+  showGain(el);
+  const p = app.project; autoMeasureMastering(p, () => { if (app.project === p) { changed({ render: false }); showGain(el); } });
+}
 
-function abStop() { try { abSrc?.a.stop(); abSrc?.b.stop(); } catch { /* */ } abSrc = null; abState.playing = false; }
-function abPlay(el) {
+/** A/B is the live studio graph: A bypasses only the mastering stage, B is mastered — the track FX play in both */
+function abStop() { if (abState.playing) engine.stop(); engine.graph?.setMasteringBypass(false, app.project); abState.playing = false; }
+async function abPlay(el) {
   if (!mres) return;
-  if (abState.playing) { abStop(); } else {
-    engine.stop();
-    const ctx = engine.ctx, a = ctx.createBufferSource(), b = ctx.createBufferSource(), ga = ctx.createGain(), gb = ctx.createGain();
-    a.buffer = mres.mix; b.buffer = mres.buffer; a.connect(ga).connect(ctx.destination); b.connect(gb).connect(ctx.destination);
-    ga.gain.value = abState.which === 'A' ? 1 : 0; gb.gain.value = abState.which === 'B' ? 1 : 0;
-    const t = ctx.currentTime + 0.05; a.start(t); b.start(t);
-    abSrc = { a, b, ga, gb }; abState.playing = true;
-    b.onended = () => { if (abSrc?.b === b) { abState.playing = false; const box = $('#m-result', el); if (box) box.innerHTML = resultHtml(mres); } };
+  if (abState.playing) abStop();
+  else {
+    await engine.init(); await engine.resume();
+    engine.graph.setMasteringBypass(abState.which === 'A', app.project);
+    await engine.play(engine.pos); abState.playing = true;
+    const h = () => { if (!engine.playing) { abState.playing = false; engine.removeEventListener('transport', h); const box = $('#m-result', el); if (box && mres) box.innerHTML = resultHtml(mres); } };
+    engine.addEventListener('transport', h);
   }
   $('#m-result', el).innerHTML = resultHtml(mres);
 }
 function abToggle(el, which) {
   abState.which = which;
-  if (abSrc) { const t = engine.ctx.currentTime; abSrc.ga.gain.setTargetAtTime(which === 'A' ? 1 : 0, t, 0.02); abSrc.gb.gain.setTargetAtTime(which === 'B' ? 1 : 0, t, 0.02); }
+  engine.graph?.setMasteringBypass(which === 'A', app.project);
   $('#m-result', el).innerHTML = resultHtml(mres);
 }
 async function exportMastered(format) {
@@ -420,7 +429,7 @@ export async function mountSettings(el) {
     </section>
     <section class="glass pad-box"><h2>${t('Audio engine')}</h2>
       <div class="two"><label class="ctl"><span>Sample rate</span><select class="field" data-sr>${['auto', 44100, 48000].map(v => `<option value="${v}" ${String(st.sampleRate) === String(v) ? 'selected' : ''}>${v === 'auto' ? 'Device default' : v / 1000 + ' kHz'}</option>`).join('')}</select></label>
-      <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
+      <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency (may crackle on slower phones)</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced (recommended)</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
       <p class="small muted" id="eng-info"></p>
     </section>
     <section class="glass pad-box"><h2>${t('Projects & export')}</h2>
@@ -472,7 +481,7 @@ export async function mountSettings(el) {
     if (d.lat !== undefined) app.saveSettings({ latencyMs: +v });
     if (d.mon !== undefined) app.saveSettings({ monitoring: e.target.checked });
     if (d.sr !== undefined) { app.saveSettings({ sampleRate: v }); toast('Restart LumaLab to apply'); }
-    if (d.lh !== undefined) { app.saveSettings({ latencyHint: v }); toast('Restart LumaLab to apply'); }
+    if (d.lh !== undefined) { app.saveSettings({ latencyHint: v }); if (engine.ctx && !engine.playing) engine.restart(engineOpts()).then(() => toast('Audio buffer applied')); else toast('Applies the next time playback stops'); }
     if (d.autosave !== undefined) app.saveSettings({ autosave: e.target.checked });
   };
 }

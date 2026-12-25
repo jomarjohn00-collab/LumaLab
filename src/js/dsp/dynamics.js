@@ -84,3 +84,58 @@ export function limit(chans, sampleRate, o = {}) {
   }
   return out;
 }
+
+/**
+ * 1.6.6 streaming look-ahead brickwall limiter (runs in the 'lumalab-fx' worklet on the master bus, live and offline).
+ * Same proof as `limit()` above, one sample at a time: required gain req = ceiling / peak, m = min(req over the last
+ * L+1 samples), r = min(m, release recovery), g = mean(r over the last L samples), out = input delayed by L samples * g.
+ * Every r averaged into the gain of a sample was computed over a window containing that sample, so |out| <= ceiling
+ * (sample peak) without a hard clip; the 4-point midpoint estimate also catches most inter-sample (true) peaks.
+ * Stereo-linked, allocation-free in process(), latency = L samples.
+ */
+export class StreamLimiter {
+  constructor(sr, p = {}) {
+    this.sr = sr; this.L = Math.max(4, Math.round(sr * (p.lookaheadMs ?? 1.5) / 1000));
+    let P = 1; while (P < this.L * 2 + 8) P <<= 1; this.P = P; this.M = P - 1;
+    this.xl = new Float32Array(P); this.xr = new Float32Array(P); this.req = new Float32Array(P).fill(1);
+    this.rr = new Float32Array(P).fill(1); this.dq = new Float64Array(P); this.h = 0; this.tl = 0; this.t = 0;
+    this.prev = 1; this.acc = this.L; this.gr = 0; this.n4 = 0;
+    this.set({ ceilingDb: -1, releaseMs: 80, gainDb: 0, ...p });
+  }
+  get latency() { return this.L; }
+  set(p) {
+    Object.assign(this, p);
+    this.ceil = dbToLin(this.ceilingDb); this.pre = dbToLin(this.gainDb || 0);
+    this.rel = 1 - Math.exp(-1 / (this.sr * Math.max(5, this.releaseMs) / 1000));
+  }
+  process(ins, outs) {
+    const n = outs[0].length, L = ins[0], R = ins[1] || ins[0], oL = outs[0], oR = outs[1], M = this.M, D = this.L, c = this.ceil, pre = this.pre;
+    let minG = 1;
+    for (let i = 0; i < n; i++) {
+      const t = this.t, a = L[i] * pre, b = R[i] * pre;
+      this.xl[t & M] = a; this.xr[t & M] = b;
+      let pk = Math.max(Math.abs(a), Math.abs(b));
+      // inter-sample peak between t-2 and t-1 (4-point midpoint): catches most true peaks above the sample peaks
+      const ml = (9 * (this.xl[(t - 1) & M] + this.xl[(t - 2) & M]) - this.xl[t & M] - this.xl[(t - 3) & M]) * 0.0625;
+      const mr = (9 * (this.xr[(t - 1) & M] + this.xr[(t - 2) & M]) - this.xr[t & M] - this.xr[(t - 3) & M]) * 0.0625;
+      const mp = Math.max(Math.abs(ml), Math.abs(mr)); if (mp > pk) pk = mp;
+      const q = pk > c ? c / pk : 1; this.req[t & M] = q;
+      // monotonic deque: minimum of req[t-D .. t]
+      while (this.tl > this.h && this.req[this.dq[(this.tl - 1) & M] & M] >= q) this.tl--;
+      this.dq[this.tl & M] = t; this.tl++;
+      while (this.dq[this.h & M] < t - D) this.h++;
+      const m = this.req[this.dq[this.h & M] & M];
+      let r = this.prev + (1 - this.prev) * this.rel; if (m < r) r = m; if (r > 0.999999) r = 1; this.prev = r;
+      this.acc += r - this.rr[(t - D) & M]; this.rr[t & M] = r;
+      if (++this.n4 >= 8192) { this.n4 = 0; let s = 0; for (let k = 0; k < D; k++) s += this.rr[(t - k) & M]; this.acc = s; } // no drift
+      let g = this.acc / D; if (g > 1) g = 1;
+      if (g < minG) minG = g;
+      let yl = this.xl[(t - D) & M] * g, yr = this.xr[(t - D) & M] * g;
+      // float rounding guard only (the gain already keeps the peak <= ceiling)
+      if (yl > c) yl = c; else if (yl < -c) yl = -c; if (yr > c) yr = c; else if (yr < -c) yr = -c;
+      oL[i] = yl; if (oR) oR[i] = yr;
+      this.t = t + 1;
+    }
+    this.gr = minG; // gain reduction of this block (for meters)
+  }
+}

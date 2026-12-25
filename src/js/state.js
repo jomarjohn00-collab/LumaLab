@@ -7,7 +7,7 @@ const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
   accent: '#f31b2c', background: 'black', lowPower: 'auto', autosave: true,
   inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
-  latencyMs: null, sampleRate: 'auto', latencyHint: 'interactive',
+  latencyMs: null, sampleRate: 'auto', latencyHint: 'balanced',
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
   userPresets: [], customFx: [], recentFx: [], styleIntensity: 0.7,
@@ -23,6 +23,8 @@ export const app = new (class extends EventTarget {
     this.readOnly = false; this.canEditTrack = () => true; this.canEditProject = true; this.route = { view: 'home' };
     this.settings = { ...DEFAULT_SETTINGS, ...safeParse(localStorage.getItem(SETTINGS_KEY)) };
     // 1.3.0: the brand accent moved from purple to the logo's red; keep any colour the user picked themselves
+    // 1.6.6: the old default 'interactive' buffer crackled on low-end Android; move everyone to 'balanced' once (it can be changed back)
+    if (!this.settings.v166) { if (this.settings.latencyHint === 'interactive') this.settings.latencyHint = 'balanced'; this.settings.v166 = true; }
     if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
     this._snapTimer = null; this._saveTimer = null;
   }

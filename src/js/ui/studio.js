@@ -16,6 +16,7 @@ import { EFFECTS, CHAIN_PRESETS, newFx, chainFromPreset } from '../model/effects
 import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
+import { autoMeasureMastering, renderFreeze } from '../audio/render.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
@@ -1182,7 +1183,7 @@ function renderInspector() {
     body = `<div class="vmixer">${p.tracks.map(strip).join('')}<div class="vstrip master" style="--c:#fff"><small class="vs-n">M</small><div class="vfader"><input type="range" min="0" max="1.5" step="0.01" value="${p.master.volume}" data-mvol2 aria-label="Master volume" orient="vertical"><div class="meter vert" data-meter="master"><i></i><i></i><b class="clipled"></b></div></div><button class="chip" data-imfx>FX</button><small class="vs-name">Master</small></div></div>`;
   } else {
     const ms = p.mastering;
-    body = `<div class="insp-master"><label class="switch"><input type="checkbox" data-mon2 ${ms.enabled ? 'checked' : ''}><span></span>Master the mix when exporting</label>
+    body = `<div class="insp-master"><label class="switch"><input type="checkbox" data-mon2 ${ms.enabled ? 'checked' : ''}><span></span>Mastering on (studio + export, FX stay on)</label>
       <div class="mtiles">${Object.keys(MASTERING_PRESETS).map(n => `<button class="mtile ${n === ms.preset ? 'on' : ''}" data-mpreset="${esc(n)}"><span>${MASTER_GLYPH[n] || '◆'}</span><small>${esc(n)}</small></button>`).join('')}</div>
       <div class="seg-tabs">${[['Light', 25], ['Normal', 50], ['Heavy', 85]].map(([l, v]) => `<button class="chip ${Math.abs(ms.intensity - v) < 13 ? 'on' : ''}" data-mint="${v}">${l}</button>`).join('')}</div>
       <p class="small muted">${esc(MASTERING_PRESETS[ms.preset]?.desc || '')} Target ${ms.targetLufs} LUFS.</p>
@@ -1213,7 +1214,7 @@ function bindInspector() {
     if (d.iname !== undefined && t && el.value.trim()) commit('Rename track', () => (t.name = el.value.trim()));
     if (d.ifx && t) { const f = t.fx.find(x => x.id === d.ifx); commit('Toggle effect', () => { f.enabled = el.checked; t.fxPreset = ''; t.style = null; }); }
     if (d.ipreset !== undefined && t && el.value) { const n = el.value; commit(`Preset ${n}`, () => { t.fx = chainFromPreset(n); t.fxPreset = n; t.style = null; t.fx.forEach(f => { if (f.type === 'autotune' || f.type === 'pitchcorrect') { f.params.key = p.key; f.params.scale = ['major', 'minor', 'chromatic'].includes(p.scale) ? p.scale : 'chromatic'; } }); }); toast(`Preset: ${n}`); }
-    if (d.mon2 !== undefined) commit(el.checked ? 'Mastering on' : 'Mastering off', () => (p.mastering.enabled = el.checked));
+    if (d.mon2 !== undefined) { commit(el.checked ? 'Mastering on' : 'Mastering off', () => (p.mastering.enabled = el.checked)); autoMeasureMastering(p, () => changed({ render: false })); }
   });
   box.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset, t = track(app.selectedTrack), p = app.project;
@@ -1226,8 +1227,8 @@ function bindInspector() {
     if (d.smute) { const x = track(d.smute); return commit('Mute', () => (x.mute = !x.mute)); }
     if (d.ssolo) { const x = track(d.ssolo); return commit('Solo', () => (x.solo = !x.solo)); }
     if (d.imfx !== undefined) return openFxPanel('master');
-    if (d.mpreset) return commit('Mastering preset', () => { p.mastering.preset = d.mpreset; p.mastering.enabled = true; });
-    if (d.mint) return commit('Mastering intensity', () => { p.mastering.intensity = +d.mint; p.mastering.enabled = true; });
+    if (d.mpreset) { commit('Mastering preset', () => { p.mastering.preset = d.mpreset; p.mastering.targetLufs = MASTERING_PRESETS[d.mpreset].target; p.mastering.enabled = true; }); return autoMeasureMastering(p, () => changed({ render: false })); }
+    if (d.mint) { commit('Mastering intensity', () => { p.mastering.intensity = +d.mint; p.mastering.enabled = true; }); return autoMeasureMastering(p, () => changed({ render: false })); }
     if (d.gomaster !== undefined) return app.emit('navigate', 'mastering');
     const led = e.target.closest('.meter'); if (led) { const id = led.dataset.meter, s = id === 'master' ? engine.graph?.master : engine.graph?.strip(id); if (s) s.clip = false; led.classList.remove('clip'); }
   });

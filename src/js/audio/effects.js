@@ -16,6 +16,7 @@ export function ensureWorklets(ctx) {
 
 const latencyCache = {};
 const autotuneLatency = sr => (latencyCache['a' + sr] ??= new Psola(sr, { minFreq: 60 }).latency / sr);
+export const limiterLatency = sr => Math.max(4, Math.round(sr * 1.5 / 1000)) / sr;
 const pitchLatency = sr => (latencyCache['p' + sr] ??= new DelayLinePitchShifter(sr, 50).latency / sr);
 
 const irCache = new Map();
@@ -155,19 +156,11 @@ const builders = {
   },
 
   limiter(ctx, p) {
-    // input gain -> 20:1 compressor (Web Audio's built-in ~6 ms look-ahead) with threshold at the ceiling -> soft clipper
-    // scaled so its knee sits just under the ceiling (guarantees no overs) -> back to unity
-    const inG = ctx.createGain(), c = ctx.createDynamicsCompressor(), up = ctx.createGain(), sh = ctx.createWaveShaper(), down = ctx.createGain();
-    c.ratio.value = 20; c.knee.value = 0; c.attack.value = 0.001;
-    const curve = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = (i / 512) - 1, a = Math.abs(x); curve[i] = Math.sign(x) * (a < 0.9 ? a : 0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1)); }
-    sh.curve = curve; sh.oversample = '4x';
-    inG.connect(c).connect(up).connect(sh).connect(down);
-    const apply = (q, live) => {
-      const fn = live ? (a, v) => set(a, v, ctx) : setNow, ceil = dbToLin(q.ceiling);
-      fn(inG.gain, dbToLin(q.gain)); fn(c.threshold, q.ceiling - 0.5); fn(c.release, q.release / 1000); fn(up.gain, 1 / ceil); fn(down.gain, ceil);
-    };
-    apply(p, false);
-    return { input: inG, output: down, node: c, update(q) { apply(q, true); return true; } };
+    // 1.6.6: true look-ahead brickwall (dsp/dynamics.js StreamLimiter in the 'lumalab-fx' worklet): gain reduction only,
+    // no clipper, so loud passages stay clean instead of fuzzy; 1.5 ms look-ahead is reported as latency and compensated
+    const map = q => ({ gainDb: q.gain, ceilingDb: q.ceiling, releaseMs: q.release });
+    const node = fxNode(ctx, 'brickwall', map(p));
+    return { input: node, output: node, node, latency: limiterLatency(ctx.sampleRate), update(q) { node.port.postMessage({ params: map(q) }); return true; }, dispose() { node.port.close?.(); } };
   },
 
   enhancer(ctx, p) {
@@ -548,7 +541,7 @@ Object.assign(builders, {
     const lim = builders.limiter(ctx, map(p)); shp.output.connect(lim.input);
     let last = -1; const curve = q => { if (q.character !== last) { shp.setCurve(driveCurve(q.character * 0.25, 'soft'), { autoGain: 1 }); last = q.character; } };
     curve(p);
-    return { input: shp.input, output: lim.output, update(q) { curve(q); return lim.update(map(q)); }, dispose() { shp.dispose(); } };
+    return { input: shp.input, output: lim.output, latency: lim.latency, update(q) { curve(q); return lim.update(map(q)); }, dispose() { shp.dispose(); lim.dispose(); } };
   },
 
   tremolo(ctx, p) {

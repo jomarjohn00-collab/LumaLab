@@ -122,7 +122,7 @@ test('Expander / breath control / transient shaper / dynamic EQ / sidechain do w
   assert.ok(rms(run(new DynamicEQ(SR, { frequency: 3000, threshold: -30, range: -12, ratio: 4 }), sine(3000, 1, 0.5))[0], SR / 2) < 0.5 / Math.SQRT2 * 0.7);
   const keyed = run(new SidechainComp(SR, { threshold: -30, ratio: 8 }), loud, loud, { key: sine(60, 1, 0.8) })[0], unkeyed = run(new SidechainComp(SR), loud)[0];
   assert.ok(rms(keyed, SR / 2) < rms(unkeyed, SR / 2) * 0.5, 'sidechain ducks only when the key is loud');
-  assert.deepEqual(Object.keys(FX_KINDS).sort(), ['bitcrusher', 'breath', 'dyneq', 'expander', 'revdelay', 'sidechain', 'stutter', 'tapestop', 'transient', 'vinyl'].sort());
+  assert.deepEqual(Object.keys(FX_KINDS).sort(), ['bitcrusher', 'breath', 'brickwall', 'dyneq', 'expander', 'revdelay', 'sidechain', 'stutter', 'tapestop', 'transient', 'vinyl'].sort());
 });
 
 test('Stutter repeats the first slice, tape stop slows to a halt and comes back, reverse delay plays segments backwards', () => {
