@@ -6,14 +6,16 @@ import { engine } from './audio/engine.js';
 import { applyTheme, VERSION } from './theme.js';
 import { mountStudio, unmountStudio, refreshStudio, updateTransport, studioKey, importAudioFile, stopAllAudio } from './ui/studio.js';
 import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, stopMasteringPreview } from './ui/views.js';
-import { isNative, onNativeInputsChanged } from './audio/native.js';
+import { isNative, onNativeInputsChanged, setAudioActive } from './audio/native.js';
 import { watchBluetooth, onBluetoothChange, bt } from './audio/bluetooth.js';
 import { recorder } from './audio/recorder.js';
 import { openCreateSheet } from './ui/views.js';
 import { t } from './i18n.js';
 import { parseRoute, storedSessionUsable } from './model/social-rules.js';
+import { parseReleaseRoute } from './model/publishing.js';
 
-// phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
+// phone: bottom bar Home · Library · (+) Create · Studio · Mastering — 1.6.9: the red (+) in the middle opens Record, Make a
+// beat, Import audio, Splitter and Publish music; tablet/desktop sidebar shows every screen
 const NAV = [
   ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
   ['effects', 'Effects', 'fx'], ['splitter', 'Splitter', 'stems'], ['mastering', 'Mastering', 'master'], ['people', 'Discover', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
@@ -107,11 +109,15 @@ async function boot() {
   } catch (e) { console.warn('could not open last project', e); }
 
   // a valid saved session (or one that just arrived from Google) opens straight into the studio — no sign-in prompt
-  const route = authInUrl ? { view: restored ? 'studio' : 'account' } : parseRoute(location.hash || (restored ? '#studio' : '#home'));
+  const relLink = parseReleaseRoute(location.hash); // 1.6.9 shared release link (#/r/<id> or #/r/t/<token> for unlisted)
+  const route = relLink ? { view: 'home' } : authInUrl ? { view: restored ? 'studio' : 'account' } : parseRoute(location.hash || (restored ? '#studio' : '#home'));
   const pendingJoin = restored && sessionStorage.getItem('lumalab.pendingJoin');
   navigate(pendingJoin ? { view: 'join', route: { view: 'join', token: pendingJoin } } : { view: route.view, route }, { push: false });
   history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route));
   if (authInUrl && restored) toast('Signed in');
+  const openRel = r => import('./ui/feed.js').then(m => m.openRelease(r)).catch(e => console.warn(e));
+  if (relLink) openRel(relLink);
+  window.addEventListener('hashchange', () => { const r = parseReleaseRoute(location.hash); if (r) { openRel(r); history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); } });
   window.addEventListener('popstate', e => { if (closeTopSheet()) { history.pushState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); return; } const r = e.state?.route || parseRoute(location.hash); navigate({ view: e.state?.view || r.view || 'home', route: r }, { push: false }); });
 
   document.addEventListener('keydown', e => { if (app.view === 'studio') studioKey(e); if (e.key === 'Escape') closeTopSheet(); });
@@ -119,6 +125,9 @@ async function boot() {
   const unlock = () => { engine.init(engineOpts()).then(() => engine.resume()); window.removeEventListener('pointerdown', unlock, true); };
   window.addEventListener('pointerdown', unlock, true);
 
+  // 1.6.9: Android keeps the screen on and the CPU at sustained performance while the studio plays or records
+  const audioBusy = () => setAudioActive(engine.playing || recorder.state !== 'idle');
+  engine.addEventListener('transport', audioBusy); recorder.addEventListener?.('state', audioBusy); setInterval(audioBusy, 2000);
   // save when the app goes to the background (Android may kill it afterwards)
   document.addEventListener('visibilitychange', () => { if (document.hidden && app.project && app.dirty) saveProject({ quiet: true }); });
   window.addEventListener('pagehide', () => { if (app.project && app.dirty) saveProject({ quiet: true }); });

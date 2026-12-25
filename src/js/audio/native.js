@@ -83,3 +83,11 @@ export async function setRecordRoute(route = 'media') {
   return last;
 }
 export async function bluetoothOutput() { const p = LumaAudio(); if (!p?.getOutputRoute) return false; try { return !!(await p.getOutputRoute()).bluetoothOutput; } catch { return false; } }
+
+/** 1.6.9 Android: keep the screen on + sustained performance mode while the studio plays or records (no-op on the web) */
+let audioActive = null;
+export async function setAudioActive(on) {
+  on = !!on; if (on === audioActive) return; audioActive = on;
+  const p = LumaAudio(); if (!p?.setAudioActive) return;
+  try { await p.setAudioActive({ active: on }); } catch { /* older shell */ }
+}

@@ -1,4 +1,5 @@
-"""v1.6.0 browser checks: volume/pan automation lanes, pinch + button zoom, track height, maximize.
+"""v1.6.0 browser checks: volume/pan automation lanes, pinch + Ctrl/Cmd+wheel zoom (no zoom buttons since 1.6.9),
+track height from the Project tab, maximize.
 Run: npm run build && python3 tests/e2e/v160.py"""
 import asyncio, http.server, threading, functools, os
 from playwright.async_api import async_playwright
@@ -62,18 +63,39 @@ async def main():
         assert await page.locator('.auto-svg').count() == 0
         # undo brings the lane back
         await page.click('[data-act=undo]'); await page.wait_for_timeout(200); assert await page.locator('.auto-svg').count() == 1; print('· lane switch / close / undo ok')
-        # zoom buttons + pinch
-        z0 = await page.evaluate(f"{A}.settings.zoom"); await page.click('[data-act=zoomin]'); z1 = await page.evaluate(f"{A}.settings.zoom"); assert z1 > z0
-        await page.evaluate(PINCH, [150, 250, 300, 2.0]); await page.wait_for_timeout(400); z2 = await page.evaluate(f"{A}.settings.zoom"); print('  zoom', z0, z1, round(z2)); assert z2 > z1 * 1.6, z2
+        # 1.6.9: no zoom buttons and no track-height buttons on the timeline
+        assert await page.locator('[data-act=zoomin]').count() == 0 and await page.locator('[data-act=zoomout]').count() == 0, 'zoom buttons are gone'
+        assert await page.locator('.studio [data-act=vzoom]').count() == 0, 'track-height button is gone from the timeline'
+        # desktop zoom: Ctrl + mouse wheel over the timeline (zooms around the pointer)
+        z0 = await page.evaluate(f"{A}.settings.zoom"); tlb = await page.locator('#tl').bounding_box()
+        await page.mouse.move(tlb['x'] + tlb['width'] * 0.6, tlb['y'] + 40)
+        await page.keyboard.down('Control'); await page.mouse.wheel(0, -240); await page.keyboard.up('Control'); await page.wait_for_timeout(500)
+        z1 = await page.evaluate(f"{A}.settings.zoom"); assert z1 > z0 * 1.5, ('ctrl+wheel zoom in', z0, z1)
+        await page.keyboard.down('Control'); await page.mouse.wheel(0, 120); await page.keyboard.up('Control'); await page.wait_for_timeout(500)
+        z1b = await page.evaluate(f"{A}.settings.zoom"); assert z1b < z1, ('ctrl+wheel zoom out', z1, z1b)
+        await page.mouse.wheel(0, -240); await page.wait_for_timeout(300)  # plain wheel scrolls, it does not zoom
+        assert abs(await page.evaluate(f"{A}.settings.zoom") - z1b) < 1e-6, 'plain wheel must not zoom'
+        z1 = z1b
+        # phone zoom: two-finger pinch
+        await page.evaluate(PINCH, [150, 250, 300, 2.0]); await page.wait_for_timeout(400); z2 = await page.evaluate(f"{A}.settings.zoom"); print('  zoom', round(z0), round(z1), round(z2)); assert z2 > z1 * 1.6, z2
         await page.evaluate(PINCH, [150, 250, 300, 0.5]); await page.wait_for_timeout(400); z3 = await page.evaluate(f"{A}.settings.zoom"); assert z3 < z2 * 0.7, z3
-        h0 = await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight"); await page.click('[data-act=vzoom]'); await page.wait_for_timeout(300)
+        # track height lives in the Project tab
+        h0 = await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight")
+        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
+        before = await page.inner_text('.project-view [data-act=vzoom]'); await page.click('.project-view [data-act=vzoom]'); await page.wait_for_timeout(300)
+        after = await page.inner_text('.project-view [data-act=vzoom]'); print('  project tab track height', before.split()[-2:], '->', after.split()[-2:]); assert before != after, (before, after)
+        await page.click('[data-mode=tracks]'); await page.wait_for_selector('.tl-row[data-track]'); await page.wait_for_timeout(300)
         h1 = await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight"); print('  track height', h0, '->', h1); assert h1 > h0
-        await page.click('[data-act=vzoom]'); await page.click('[data-act=vzoom]'); await page.wait_for_timeout(300)
+        # back to 100 % (steps 60/100/160/260/400 %)
+        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
+        for _ in range(4): await page.click('.project-view [data-act=vzoom]'); await page.wait_for_timeout(150)
+        assert abs(await page.evaluate(f"{A}.settings.trackScale") - 1) < 1e-6
+        await page.click('[data-mode=tracks]'); await page.wait_for_selector('.tl-row[data-track]'); await page.wait_for_timeout(300)
         # maximize
         await page.click('[data-act=maximize]'); await page.wait_for_timeout(500)
         assert await page.evaluate("document.body.classList.contains('studio-max')"); assert not await page.locator('#nav').is_visible()
         await page.screenshot(path=os.path.join(SHOTS, 'maximized.png'))
-        await page.click('[data-act=maximize]'); await page.wait_for_timeout(300); assert await page.locator('#nav').is_visible(); print('· zoom / pinch / height / maximize ok')
+        await page.click('[data-act=maximize]'); await page.wait_for_timeout(300); assert await page.locator('#nav').is_visible(); print('· ctrl+wheel zoom / pinch / Project-tab track height / maximize ok')
         # collapse from the menu
         await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('text=Collapse'); await page.wait_for_timeout(200)
         assert await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight") <= 44

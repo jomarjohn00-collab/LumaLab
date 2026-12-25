@@ -11,7 +11,7 @@ import { normalizeUsername, usernameError, profilePath, relTime } from '../model
 import {
   ROLE_GROUPS, roleLabel, cleanRoles, MAX_ROLES, BADGES, BADGE_CATEGORIES, badgeName, badgeCategory, badgeColor, sortBadges, canGrant,
   VERIFY_CATEGORIES, VERIFY_STATUS, verificationError, normalizeLink, SOCIAL_PLATFORMS, cleanSocial, ACCENTS, isHexColor, splitList, fmtCount,
-  imageFileError, audioFileError, CROPS, cropRect, PROFILE_TABS, ITEM_KINDS, TAB_KINDS, FOLLOW_POLICIES, followState, FOLLOW_LABEL,
+  imageFileError, CROPS, cropRect, PROFILE_TABS, ITEM_KINDS, TAB_KINDS, FOLLOW_POLICIES, followState, FOLLOW_LABEL,
   DISCOVER_FILTERS, ACTIVITY_LABEL,
 } from '../model/profile-rules.js';
 
@@ -261,14 +261,20 @@ export async function mountArtistProfile(el, username, user) {
         const spec = sortBadges(p.badges).filter(b => badgeCategory(b.badge) === 'specialty');
         panel.innerHTML = `<div class="ap-grid">
           <section class="card"><h3>About ${esc(p.artist_name || p.display_name || '@' + p.username)}</h3>${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : `<p class="muted small">${isSelf ? 'Add a short introduction in Edit profile.' : 'No introduction yet.'}</p>`}</section>
-          <section class="card"><h3>Featured music</h3>${ft ? trackRow(ft, false) : empty(isSelf ? 'Publish a song to feature it here.' : 'No music published yet.', 'track')}</section>
+          <section class="card"><h3>Featured music</h3><div class="rel-list" data-feat-rel></div>${ft ? trackRow(ft, false) : ''}<div data-feat-empty>${ft ? '' : empty(isSelf ? 'Publish music from your Studio to feature it here.' : 'No music published yet.', 'track')}</div></section>
           <section class="card"><h3>Featured project</h3>${fp ? `<button class="vrow card" data-open-public="${esc(fp.id)}"><div><b>${esc(fp.name)}</b><small class="muted">Updated ${fmtDate(Date.parse(fp.updated_at))}</small></div>${icon('chevron')}</button>` : `<p class="muted small">${isSelf ? 'Choose a public project to feature in Edit profile.' : 'No featured project.'}</p>`}</section>
           <section class="card"><h3>Musician specialties</h3>${roleTags(p.musician_roles) || '<p class="muted small">None listed.</p>'}${spec.length ? `<div class="spec-badges">${spec.map(b => `<button class="chip" data-badge-info="${b.badge}" data-uid="${esc(p.id)}">${badgeSvg(b.badge)} ${esc(badgeName(b.badge))}</button>`).join('')}</div>` : ''}</section>
           ${p.show_activity ? `<section class="card wide"><h3>Recent activity</h3>${act.length ? `<ul class="activity">${act.map(a => `<li><span class="dot"></span><div><b>${esc(ACTIVITY_LABEL[a.kind] || a.kind)}</b>${a.title ? ` · ${esc(a.title)}` : ''}<small class="muted">${a.at ? relTime(a.at) : ''}</small></div></li>`).join('')}</ul>` : '<p class="muted small">Nothing yet.</p>'}</section>` : ''}
         </div>`;
+        import('./feed.js').then(async fm => { const box = $('[data-feat-rel]', panel); if (!box) return; const n = await fm.renderArtistReleases(box, p.id).catch(() => 0); if (n) { box.innerHTML = box.firstElementChild?.outerHTML || ''; $('[data-feat-empty]', panel)?.replaceChildren(); } });
       } else if (tab === 'music') {
+        // 1.6.9: music on a profile = releases published from LumaLab Studio projects (singles, EPs, albums). Songs uploaded
+        // as audio files in 1.6.8 stay listed underneath until their owner removes them; no new uploads are possible.
         const tr = (await loadItems()).filter(t => TAB_KINDS.music.includes(t.kind));
-        panel.innerHTML = `${isSelf ? `<div class="row-end"><button class="btn sm primary" data-add="track">${icon('upload')} Publish a song</button></div>` : ''}<div class="plist">${tr.length ? tr.map(t => trackRow(t, isSelf)).join('') : empty('No songs published yet.', 'track')}</div>`;
+        panel.innerHTML = `${isSelf ? `<div class="row-end"><button class="btn sm primary" data-add="track">${icon('plus')} Publish music</button></div>` : ''}<div class="rel-grid rel-list" data-rels><p class="muted small">Loading…</p></div>
+          ${tr.length ? `<h3>Uploaded before 1.6.9</h3><div class="plist">${tr.map(t => trackRow(t, isSelf)).join('')}</div>` : ''}`;
+        const n = await (await import('./feed.js')).renderArtistReleases($('[data-rels]', panel), p.id).catch(() => 0);
+        if (!n && !tr.length) $('[data-rels]', panel).innerHTML = empty(isSelf ? 'Nothing published yet. Make something in the Studio, then Create → Publish music.' : 'No music published yet.', 'track');
       } else if (tab === 'projects') {
         const [its, pubs] = await Promise.all([loadItems(), p.show_projects ? loadPub() : []]);
         const own = pubs.filter(r => r.kind === 'own'), col = pubs.filter(r => r.kind === 'collab'), extra = its.filter(t => TAB_KINDS.projects.includes(t.kind));
@@ -326,7 +332,7 @@ export async function mountArtistProfile(el, username, user) {
     const iu = e.target.closest('[data-invite-user]'); if (iu) return pickProjectAndInvite({ id: iu.dataset.inviteUser, username: iu.dataset.uname });
     const l = e.target.closest('[data-list]'); if (l) return followList(p, l.dataset.list);
     const o = e.target.closest('[data-open-public]'); if (o) return openCloudProject(o.dataset.openPublic);
-    const a = e.target.closest('[data-add]'); if (a) return itemSheet({ kind: a.dataset.add }, () => { items = null; reload(); });
+    const a = e.target.closest('[data-add]'); if (a) return a.dataset.add === 'track' ? import('./publish.js').then(x => x.openPublish()) : itemSheet({ kind: a.dataset.add }, () => { items = null; reload(); });
     const im = e.target.closest('[data-item-menu]'); if (im) {
       const it = (items || []).find(x => x.id === im.dataset.itemMenu); if (!it) return;
       return menu(im, [
@@ -477,11 +483,12 @@ export async function privacySheet(onSaved) {
 /* =============================== music / portfolio items =============================== */
 export function itemSheet(item, onSaved) {
   const isNew = !item.id; let audioUrl = item.audio_url || null, artUrl = item.artwork_url || null, dur = item.duration_s || null;
-  const kinds = Object.entries(ITEM_KINDS);
+  // 1.6.9: songs come from LumaLab Studio only (Create → Publish music) — the portfolio can't take audio files any more
+  const kinds = Object.entries(ITEM_KINDS).filter(([k]) => k !== 'track' || item.kind === 'track' && item.id);
   const s = sheet(`<form class="dlg" data-f>
     <label class="ctl"><span>Type</span><select class="field" name="kind">${kinds.map(([k, l]) => `<option value="${k}" ${k === item.kind ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="ctl"><span>Title</span><input class="field" name="title" maxlength="120" required value="${esc(item.title || '')}"></label>
-    <div data-audio class="ctl"><span>Audio file <small class="muted">MP3, M4A, WAV, OGG or FLAC · up to 25 MB</small></span><div class="row-gap"><button type="button" class="btn sm" data-pick-audio>${icon('upload')} ${audioUrl ? 'Replace audio' : 'Choose audio'}</button><small class="muted" data-astate>${audioUrl ? 'Audio uploaded' : 'No audio yet'}</small></div></div>
+    <p class="small muted" data-audio>Music is published from your LumaLab Studio projects (Create → Publish music). Portfolio items hold artwork, text and links.</p>
     <div class="ctl"><span>Artwork <small class="muted">square, cropped before upload</small></span><div class="row-gap"><span class="art-prev" data-artprev>${artUrl ? `<img src="${esc(artUrl)}" alt="">` : ''}</span><button type="button" class="btn sm" data-pick-art>${icon('upload')} ${artUrl ? 'Replace' : 'Add artwork'}</button>${artUrl ? '<button type="button" class="btn ghost sm" data-rm-art>Remove</button>' : ''}</div></div>
     <label class="ctl"><span>Description</span><textarea class="field" name="description" rows="3" maxlength="1000">${esc(item.description || '')}</textarea></label>
     <div class="two"><label class="ctl"><span>Genre</span><input class="field" name="genre" maxlength="30" value="${esc(item.genre || '')}"></label>
@@ -491,19 +498,9 @@ export function itemSheet(item, onSaved) {
     <label class="switch-row"><span>Show on my profile</span><span class="switch"><input type="checkbox" name="is_public" ${item.is_public === false ? '' : 'checked'}><span></span></span></label>
     <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">${isNew ? 'Publish' : 'Save'}</button></div></form>`, { title: isNew ? (item.kind === 'track' ? 'Publish a song' : 'Add to profile') : 'Edit' });
   const f = $('[data-f]', s.body);
-  const sync = () => { $('[data-audio]', f).hidden = !['track', 'beat_collection', 'composition', 'production'].includes(f.kind.value); };
+  const sync = () => { $('[data-audio]', f).hidden = !['beat_collection', 'composition', 'production'].includes(f.kind.value); };
   f.kind.onchange = sync; sync();
   f.addEventListener('click', async e => {
-    if (e.target.closest('[data-pick-audio]')) {
-      const inp = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg,.flac' });
-      inp.onchange = async () => {
-        const file = inp.files[0]; const bad = audioFileError(file); if (bad) return toast(bad);
-        const st = $('[data-astate]', f); st.textContent = 'Uploading…';
-        try { dur = await new Promise(r => { const a = new Audio(); a.preload = 'metadata'; a.onloadedmetadata = () => r(Number.isFinite(a.duration) ? Math.round(a.duration) : null); a.onerror = () => r(null); a.src = URL.createObjectURL(file); }); audioUrl = await artists.uploadAudio(file); st.textContent = `Uploaded · ${file.name}`; if (!f.title.value) f.title.value = file.name.replace(/\.[^.]+$/, '').slice(0, 120); }
-        catch (err) { st.textContent = 'Upload failed'; toast(friendly(err.message)); }
-      };
-      inp.click();
-    }
     if (e.target.closest('[data-pick-art]')) { const b = await pickAndCrop('artwork'); if (!b) return; try { artUrl = await artists.uploadImage('artwork', b); $('[data-artprev]', f).innerHTML = `<img src="${esc(artUrl)}" alt="">`; } catch (err) { toast(friendly(err.message)); } }
     if (e.target.closest('[data-rm-art]')) { artUrl = null; $('[data-artprev]', f).innerHTML = ''; }
   });
@@ -511,9 +508,9 @@ export function itemSheet(item, onSaved) {
   f.onsubmit = async e => {
     e.preventDefault();
     const url = f.url.value.trim() ? normalizeLink(f.url.value) : null; if (f.url.value.trim() && !url) return toast('Links must be https://');
-    if (f.kind.value === 'track' && !audioUrl) return toast('Choose the audio file for this song');
     const row = { id: item.id, kind: f.kind.value, title: f.title.value.trim(), description: f.description.value.trim() || null, genre: f.genre.value.trim() || null,
-      released_on: f.released_on.value || null, credit_role: f.credit_role.value.trim() || null, url, audio_url: audioUrl, artwork_url: artUrl, duration_s: dur, is_public: f.is_public.checked };
+      released_on: f.released_on.value || null, credit_role: f.credit_role.value.trim() || null, url, artwork_url: artUrl, is_public: f.is_public.checked };
+    void audioUrl; void dur; // 1.6.9: audio is never set from here (the database refuses it too)
     const btn = $('button.primary', f); btn.disabled = true;
     try { await artists.saveItem(row); toast(isNew ? 'Published' : 'Saved'); s.close(); onSaved?.(); } catch (err) { btn.disabled = false; toast(friendly(err.message)); }
   };

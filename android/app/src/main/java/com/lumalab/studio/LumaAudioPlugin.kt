@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.view.WindowManager
 import android.provider.Settings
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -210,6 +212,25 @@ class LumaAudioPlugin : Plugin() {
     fun getOutputRoute(call: PluginCall) {
         val am = audioManager ?: return call.reject("AudioManager unavailable")
         val res = JSObject(); res.put("bluetoothOutput", bluetoothOut(am)); res.put("mode", am.mode); call.resolve(res)
+    }
+
+    /**
+     * 1.6.9 (crackle work): while the studio plays or records, keep the screen on and — where the phone supports it —
+     * switch the window to sustained performance mode, so the CPU isn't thermally throttled half-way through a song
+     * (a throttled CPU can't finish the WebView's audio callback in time → underruns heard as crackles).
+     */
+    @PluginMethod
+    fun setAudioActive(call: PluginCall) {
+        val on = call.getBoolean("active", false) ?: false
+        val act = activity ?: return call.reject("No activity")
+        act.runOnUiThread {
+            val w = act.window
+            if (on) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val pm = act.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val sustained = pm?.isSustainedPerformanceModeSupported == true
+            if (sustained) { try { w.setSustainedPerformanceMode(on) } catch (_: Exception) { } }
+            val res = JSObject(); res.put("active", on); res.put("sustained", sustained); call.resolve(res)
+        }
     }
 
     @PluginMethod

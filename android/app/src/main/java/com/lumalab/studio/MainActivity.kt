@@ -17,6 +17,9 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
         // 1.5.0: "Import audio or video" must show both Audio and Videos in the system picker
         bridge?.let { b -> b.webView?.setWebChromeClient(MediaPickerChromeClient(b)) }
+        // 1.6.9 (crackle work): keep the WebView's renderer process — where Web Audio runs — at "important" priority while
+        // the app is visible, so Android doesn't deprioritise it under memory/CPU pressure mid-playback (dropouts).
+        bridge?.webView?.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
     }
 }
 

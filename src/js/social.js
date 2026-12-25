@@ -188,7 +188,7 @@ export const artists = {
   async syncOwner() { try { const r = await (await sb()).rpc('sync_owner_privileges'); return !r.error && r.data === true; } catch { return false; } },
   async update(patch) { const u = await me(); const r = ok(await (await sb()).from('profiles').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', u.id).select('*').maybeSingle()); forgetVerified(u.id); forgetBadges(u.id); return r; },
   async uploadImage(kind, blob) { const u = await me(); return upload('avatars', u.id, `${kind}-${Date.now()}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`, blob, blob.type); },
-  async uploadAudio(file) { const u = await me(); const ext = (String(file.name).split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp3'; return upload('tracks', u.id, `track-${Date.now()}.${ext}`, file, file.type || 'audio/mpeg'); },
+  // 1.6.9: no audio-file uploads — music is published from LumaLab Studio renders only (releases.js)
   // settings
   async settings() { const u = await me(); return ok(await (await sb()).from('profile_settings').select('*').eq('user_id', u.id).maybeSingle()) || { user_id: u.id, follow_policy: 'everyone', show_projects: true, show_followers: true, show_activity: true }; },
   async saveSettings(s) { const u = await me(); return ok(await (await sb()).from('profile_settings').upsert({ ...s, user_id: u.id, updated_at: new Date().toISOString() })); },

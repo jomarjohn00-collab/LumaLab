@@ -40,11 +40,13 @@ class GateProcessor extends AudioWorkletProcessor {
     super();
     this.gate = new NoiseGate(sampleRate, options.processorOptions?.params || {});
     this.port.onmessage = e => { if (e.data?.params) this.gate.set(e.data.params); };
+    this.ins = []; // 1.6.9: reused every block (out.map() allocated a new array 375×/s per gate → GC pauses → clicks)
   }
   process(inputs, outputs) {
     const inp = inputs[0], out = outputs[0];
     if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
-    const ins = out.map((_, c) => inp[Math.min(c, inp.length - 1)]);
+    const ins = this.ins; ins.length = out.length;
+    for (let c = 0; c < out.length; c++) ins[c] = inp[c < inp.length ? c : inp.length - 1];
     this.gate.process(ins, out);
     return true;
   }
@@ -137,6 +139,7 @@ class FxProcessor extends AudioWorkletProcessor {
     const o = options.processorOptions || {}, K = FX_KINDS[o.kind];
     this.fx = K ? new K(sampleRate, o.params || {}) : null;
     this.silent = [new Float32Array(128), new Float32Array(128)];
+    this.ins = [null, null];
     this.sync = null;
     this.port.onmessage = e => {
       if (e.data?.params && this.fx) this.fx.set(e.data.params);
@@ -150,7 +153,8 @@ class FxProcessor extends AudioWorkletProcessor {
     const inp = inputs[0]?.length ? inputs[0] : null;
     if (!this.fx) { for (let c = 0; c < out.length; c++) out[c].set(inp ? inp[Math.min(c, inp.length - 1)] : this.silent[0]); return true; }
     const n = out[0].length; if (this.silent[0].length !== n) this.silent = [new Float32Array(n), new Float32Array(n)];
-    const ins = inp ? [inp[0], inp[1] || inp[0]] : this.silent;
+    let ins = this.silent;
+    if (inp) { ins = this.ins; ins[0] = inp[0]; ins[1] = inp[1] || inp[0]; } // 1.6.9: no per-block array allocation
     this.fx.process(ins, out, inputs[1]?.length ? inputs[1] : null);
     return true;
   }

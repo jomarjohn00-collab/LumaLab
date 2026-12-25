@@ -3,6 +3,9 @@ import { drumEvents, noteEvents, DRUM_ROWS } from '../dsp/music.js';
 
 const peakCache = new Map(); // audioId -> {rate, min: Float32Array, max: Float32Array}
 const PEAK_RATE = 200; // peaks per second
+// 1.6.9: a long clip zoomed in used to get a canvas as wide as the clip (100 000+ px: over the browser's canvas limit,
+// tens of MB of pixels and a long main-thread paint). The bitmap is capped; CSS stretches it across the clip.
+export const MAX_CANVAS_W = 8192;
 
 export function peaksFor(id, buffer) {
   let p = peakCache.get(id);
@@ -36,7 +39,7 @@ export class LivePeaks {
 
 export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,255,255,.85)', gain = 1, loopLen = 0, loopPhase = 0) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  const w = Math.max(1, Math.min(MAX_CANVAS_W, Math.round(canvas.clientWidth * dpr))), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== w) canvas.width = w; if (canvas.height !== hgt) canvas.height = hgt;
   const g = canvas.getContext('2d'); g.clearRect(0, 0, w, hgt); g.fillStyle = color;
   const mid = hgt / 2, n = peaks.min.length;
@@ -53,7 +56,7 @@ export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,25
 
 export function drawPattern(canvas, clip, bpm, color = 'rgba(255,255,255,.85)') {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  const w = Math.max(1, Math.min(MAX_CANVAS_W, Math.round(canvas.clientWidth * dpr))), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   canvas.width = w; canvas.height = hgt;
   const g = canvas.getContext('2d'); g.fillStyle = color;
   const pxs = w / clip.duration;

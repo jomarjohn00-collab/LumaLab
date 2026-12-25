@@ -236,6 +236,8 @@ export class History {
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
   }
+  /** 1.6.9: forget the last snapshot (an edit that was cancelled before it changed anything, e.g. a pinch landing on a clip drag) */
+  discardLast(label) { const e = this.undoStack[this.undoStack.length - 1]; if (e && (!label || e.label === label)) this.undoStack.pop(); }
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
   undo(current) {

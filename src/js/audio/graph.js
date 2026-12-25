@@ -248,25 +248,45 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
     const s = graph.strip(c.trackId); if (!s) continue;
     const buf = buffers.get(c.kind === 'audio' ? c.audioId : c.id); if (!buf) continue;
     const lat = graph.trackLatency(c.trackId);
-    const L = c.loopLen && c.loopLen > 0.01 ? Math.min(c.loopLen, buf.duration - c.offset) : 0; // 1.6.6 looped clip
-    let start = when + (c.start - fromSec) / rate - lat, offset = c.offset, dur = L ? c.duration : Math.min(c.duration, buf.duration - c.offset), skip = 0;
-    if (start + dur / rate <= when) continue;
-    if (start < when) { skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
-    if (dur <= 0.001) continue;
-    const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
-    if (L) { src.loop = true; src.loopStart = c.offset; src.loopEnd = c.offset + L; offset = c.offset + (((c.loopPhase || 0) + skip) % L); }
-    const len = dur / rate;
-    const g = ctx.createGain(); g.gain.value = 0;
-    // 3 ms fades at clip edges avoid clicks at split/trim points; 1.6.6 clip fade in/out (seconds) on top
-    const f = Math.min(0.003, len / 4);
-    for (const [at, v] of clipGainPoints(c, c.start + skip, c.start + skip + dur, f * rate)) {
-      if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
+    // 1.6.9: a looped clip is played as one source per repetition, each with its own micro-fades. A single looping
+    // source (1.6.6) jumped from the loop end straight back to the loop start — a click at every seam unless both
+    // happened to be zero crossings.
+    for (const seg of clipSegments(c, buf.duration)) {
+      let start = when + (seg.t0 - fromSec) / rate - lat, offset = seg.offset, dur = seg.t1 - seg.t0, skip = 0;
+      if (start + dur / rate <= when) continue;
+      if (start < when) { skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
+      if (dur <= 0.001) continue;
+      const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
+      const len = dur / rate;
+      const g = ctx.createGain(); g.gain.value = 0;
+      // 3 ms fades at clip / segment edges avoid clicks at split, trim and loop points; 1.6.6 clip fade in/out on top
+      const f = Math.min(0.003, len / 4);
+      for (const [at, v] of clipGainPoints(c, seg.t0 + skip, seg.t0 + skip + dur, f * rate)) {
+        if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
+      }
+      src.connect(g).connect(s.input);
+      src.start(start, offset, dur);
+      src.fadeGain = g; sources.push(src);
     }
-    src.connect(g).connect(s.input);
-    if (L) { src.start(start, offset); src.stop(start + len); } else src.start(start, offset, dur);
-    src.fadeGain = g; sources.push(src);
   }
   return sources;
+}
+
+/**
+ * 1.6.9: the pieces of a clip as [{t0, t1, offset}] — timeline seconds and the buffer offset each starts at. A normal clip
+ * is one piece; a looped clip (loopLen) is one piece per repetition, split at the loop seams.
+ */
+export function clipSegments(c, bufDuration = Infinity) {
+  const L = c.loopLen && c.loopLen > 0.01 ? Math.min(c.loopLen, bufDuration - c.offset) : 0;
+  if (!L) return [{ t0: c.start, t1: c.start + Math.min(c.duration, bufDuration - c.offset), offset: c.offset }];
+  const out = [], ph = ((c.loopPhase || 0) % L + L) % L;
+  let u = 0;
+  while (u < c.duration - 1e-6 && out.length < 4096) {
+    const into = (u + ph) % L, next = Math.min(c.duration, u + (L - into));
+    out.push({ t0: c.start + u, t1: c.start + next, offset: c.offset + into });
+    u = next;
+  }
+  return out;
 }
 
 /**

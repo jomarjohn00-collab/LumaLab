@@ -1,5 +1,5 @@
-// Interface language. English is complete; Filipino (Tagalog) covers navigation, the home screen, Create sheet and
-// Settings headings — remaining screens fall back to English (stated in Settings).
+// Interface language. English is complete; Filipino (Tagalog) covers navigation, the home screen, Create sheet, the 1.6.9
+// music feed / Library / publishing headings and Settings headings — remaining screens fall back to English (stated in Settings).
 const DICT = {
   fil: {
     Home: 'Home', Library: 'Library', Create: 'Gumawa', Studio: 'Studio', Effects: 'Effects', Mastering: 'Mastering', Account: 'Account', Settings: 'Settings',
@@ -10,6 +10,16 @@ const DICT = {
     'Projects & export': 'Mga proyekto at export', Theme: 'Tema', 'Font size': 'Laki ng font', Language: 'Wika', 'Reduced motion': 'Bawasan ang galaw',
     'Studio layout': 'Layout ng studio', 'Accent color': 'Kulay ng accent', Background: 'Background', 'Performance mode': 'Performance mode',
     'Nothing yet — your sessions will appear here.': 'Wala pa — lalabas dito ang mga session mo.',
+    // 1.6.9: Create button, publishing, music feed, Library
+    Record: 'Mag-record', 'New vocal session': 'Bagong session ng boses', 'Audio or video sound': 'Tunog ng audio o video', Splitter: 'Splitter',
+    'Vocals / instrumental': 'Boses / instrumental', 'Publish music': 'I-publish ang musika', 'Release a Studio project as a single, EP or album': 'I-release ang Studio project bilang single, EP o album',
+    More: 'Iba pa', Music: 'Musika', 'For You': 'Para sa Iyo', Latest: 'Pinakabago', 'New Releases': 'Mga Bagong Release', 'Trending Music': 'Trending na Musika',
+    'Latest Albums': 'Mga Bagong Album', 'New Artists': 'Mga Bagong Artist', 'Featured Artists': 'Mga Tampok na Artist', 'Recommended Producers': 'Mga Inirerekomendang Producer',
+    'Recently Published': 'Kakapublish Lang', 'Popular Beats': 'Mga Sikat na Beat', 'Community Posts': 'Mga Post ng Komunidad', 'All Music': 'Lahat ng Musika',
+    Singles: 'Mga Single', Albums: 'Mga Album', EPs: 'Mga EP', Beats: 'Mga Beat', Vocals: 'Boses', Instrumentals: 'Mga Instrumental', Artists: 'Mga Artist', Producers: 'Mga Producer',
+    'My Studio Projects': 'Aking mga Studio Project', 'Published Singles': 'Mga Na-publish na Single', 'My Albums': 'Aking mga Album', 'My EPs': 'Aking mga EP',
+    'Draft Releases': 'Mga Draft na Release', Collaborations: 'Mga Collaboration', 'Liked Music': 'Mga Nagustuhang Musika', Invitations: 'Mga Imbitasyon', Recent: 'Kamakailan', Archived: 'Naka-archive',
+    'Select a project from your LumaLab Studio.': 'Pumili ng project mula sa iyong LumaLab Studio.', Public: 'Publiko', 'Followers only': 'Mga follower lang', Private: 'Pribado', Unlisted: 'Hindi nakalista', 'Save as draft': 'I-save bilang draft', Publish: 'I-publish',
   },
 };
 export const LANGS = [['en', 'English'], ['fil', 'Filipino (partial)']];

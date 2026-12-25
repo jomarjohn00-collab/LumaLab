@@ -1,5 +1,5 @@
 """1.6.8 artist profiles in the real UI against an in-memory fake Supabase (window.LUMALAB_TEST_CLOUD): sign-up role
-question, owner profile with badges, badge information, tabs, publishing a song, edit profile with image cropping and
+question, owner profile with badges, badge information, tabs, no audio-file upload (1.6.9: only Studio renders are published), edit profile with image cropping and
 link validation, privacy / private account, follow requests, Discover filters, verification application, admin review
 and badge management, report, and phone / tablet / desktop layouts without horizontal overflow.
 The SQL rules themselves (owner by verified e-mail, who may grant badges, RLS) are tested in tests/sql/v168_profiles.test.sql.
@@ -137,14 +137,17 @@ async def main():
         for tab, want in (('overview', 'Liwanag'), ('music', 'First single'), ('projects', 'Demo session'), ('portfolio', 'Album X'), ('about', 'Music genres')):
             await page.click(f'.ap-tabs [data-tab={tab}]'); await page.wait_for_function(f"document.querySelector('[data-panel]').innerText.includes({want!r})", timeout=4000); ok(True, f'{tab} tab shows its content')
         await page.click('.ap-tabs [data-tab=overview]'); await page.wait_for_selector('.activity li'); ok('Published a song' in await page.inner_text('[data-panel]'), 'recent activity')
-        # publish a song (audio upload) from the Music tab
-        await page.click('.ap-tabs [data-tab=music]'); await page.wait_for_selector('[data-add=track]'); await page.click('[data-add=track]'); await page.wait_for_selector('[data-pick-audio]')
-        open('/tmp/v168.mp3', 'wb').write(b'\xff\xfb\x90\x00' + b'\x00' * 2000)
-        async with page.expect_file_chooser() as fc: await page.click('[data-pick-audio]')
-        await (await fc.value).set_files('/tmp/v168.mp3'); await page.wait_for_function("document.querySelector('[data-astate]').textContent.startsWith('Uploaded')")
-        await page.fill('.sheet [name=title]', 'Bagong Kanta'); await page.click('.sheet button.primary:has-text("Publish")'); await page.wait_for_timeout(400)
-        item = await page.evaluate("window.LUMALAB_TEST_CLOUD._db.profile_projects.find(t => t.title === 'Bagong Kanta')")
-        ok(item and item['kind'] == 'track' and item['audio_url'].startswith('https://example.invalid/tracks/u1/'), 'song published with its uploaded audio')
+        # 1.6.9: the profile "Publish a song" audio-file upload is gone; only Studio renders can be published
+        n_before = await page.evaluate("window.LUMALAB_TEST_CLOUD._db.profile_projects.length")
+        await page.click('.ap-tabs [data-tab=music]'); await page.wait_for_selector('[data-add=track]')
+        ok('Publish music' in await page.inner_text('[data-add=track]'), 'Music tab offers "Publish music" (from the Studio)')
+        await page.click('[data-add=track]'); await page.wait_for_selector('.sheet'); await page.wait_for_timeout(400)
+        sheet_txt = await page.inner_text('.sheet')
+        ok(await page.locator('[data-pick-audio]').count() == 0 and await page.locator('[data-astate]').count() == 0, 'no audio-file picker on the profile')
+        ok(await page.locator('.sheet input[type=file]').evaluate_all("els => els.filter(e => /audio|mp3|wav/i.test(e.accept || '')).length") == 0, 'no audio file input in the publish sheet')
+        ok('Publish a song' not in sheet_txt, 'no "Publish a song" upload sheet')
+        await page.click('.sheet-close'); await page.wait_for_timeout(250)
+        ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._db.profile_projects.length") == n_before and not any(k.startswith('tracks/') for k in await page.evaluate("Object.keys(window.LUMALAB_TEST_CLOUD._files)")), 'nothing uploaded or published from the profile')
         # ---- edit profile: crop, links, roles, accent
         await page.click('.ap-head [data-edit]'); await page.wait_for_selector('.edit-prof')
         async with page.expect_file_chooser() as fc: await page.click('.edit-prof [data-pick=cover]')
