@@ -18,19 +18,25 @@ export const AUTOTUNE_DEFAULTS = {
 };
 
 export class AutoTuneCore {
+  static instances = 0;
   constructor(sampleRate, params = {}) {
     this.sr = sampleRate;
     this.p = { ...AUTOTUNE_DEFAULTS, ...params };
     this.minFreq = 70; this.maxFreq = 1000;
     this.psola = new Psola(sampleRate, { minFreq: this.minFreq - 10 });
-    // detection runs at sr/2
-    this.dsr = sampleRate / 2;
-    this.detLen = 1 << Math.ceil(Math.log2(Math.round(this.dsr * 0.045)));  // ~45 ms window
+    // 1.6.6 (crackle fix): detection runs at ~16 kHz (decimate by D with a D-sample box filter) on a 40 ms window.
+    // 1.6.5 used sr/2 and a window rounded up to 2048 samples (~85 ms): ~580k multiply-adds in ONE 128-frame audio
+    // block every 10.7 ms per instance, phase-aligned across AutoPitch + harmony voices — enough to overrun the audio
+    // callback on low-end phones (heard as crackle at the buffer rate). Now ~6x cheaper, and instances are staggered.
+    this.decim = Math.max(2, Math.round(sampleRate / 16000));
+    this.dsr = sampleRate / this.decim;
+    this.detLen = Math.round(this.dsr * 0.04);
     this.det = new Float32Array(this.detLen);
     this.detWin = new Float32Array(this.detLen);
     this.detScratch = new Float32Array(this.detLen);
-    this.detPos = 0; this.decimPhase = 0; this.decimPrev = 0;
-    this.hop = Math.round(sampleRate * 0.0107); this.sinceDet = 0;
+    this.detPos = 0; this.decimPhase = 0; this.decimAcc = 0;
+    this.hop = Math.round(sampleRate * 0.0107);
+    this.sinceDet = Math.round(this.hop * ((AutoTuneCore.instances++ * 0.37) % 1)); // stagger detections between instances
     this.period = 0; this.freq = 0; this.targetMidi = -1; this.detMidi = 0;
     this.curShift = 0;  // semitones currently applied by correction
     this.dry = new Float32Array(8192); this.dryW = 0; this.dryMask = 8191;
@@ -50,10 +56,11 @@ export class AutoTuneCore {
 
   process(input, output) {
     const n = input.length, p = this.p;
-    // decimate by 2 into the detection ring (2-tap average as anti-alias)
+    // decimate by D into the detection ring (D-sample average as anti-alias)
+    const DF = this.decim, inv = 1 / DF;
     for (let i = 0; i < n; i++) {
-      if (this.decimPhase) { this.det[this.detPos] = 0.5 * (input[i] + this.decimPrev); this.detPos = (this.detPos + 1) % this.detLen; }
-      this.decimPrev = input[i]; this.decimPhase ^= 1;
+      this.decimAcc += input[i];
+      if (++this.decimPhase >= DF) { this.det[this.detPos] = this.decimAcc * inv; this.detPos = (this.detPos + 1) % this.detLen; this.decimAcc = 0; this.decimPhase = 0; }
     }
     this.sinceDet += n;
     if (this.sinceDet >= this.hop) { this.sinceDet = 0; this._detect(); }
@@ -86,7 +93,7 @@ export class AutoTuneCore {
     const wet = this.wet.length === n ? this.wet : this.wet.subarray(0, n);
     // unvoiced segments still go through the shifter so latency stays constant
     // align pitch data with the grains PSOLA is synthesising (they lag the detector by ~latency - window/2)
-    if (this.qDelay < 0) this.qDelay = Math.max(0, Math.min(63, Math.round((this.psola.latency - this.detLen) / n)));
+    if (this.qDelay < 0) this.qDelay = Math.max(0, Math.min(63, Math.round((this.psola.latency - this.detLen * this.decim / 2) / n)));
     this.qP[this.qW & 63] = this.period; this.qR[this.qW & 63] = ratio;
     const qi = (this.qW - this.qDelay) & 63; this.qW++;
     this.psola.process(input, wet, this.qP[qi], this.qR[qi], formant);

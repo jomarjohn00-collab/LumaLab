@@ -102,8 +102,15 @@ const builders = {
     conv[0].buffer = impulse(ctx, p); w.mix(p.mix, false);
     let active = 0, ringing = -1, last = { ...p }, timer = null, lastLoad = 0, want = null;
     const ramp = (prm, v, t, tc) => { prm.cancelScheduledValues(t); prm.setTargetAtTime(v, t, tc); };
+    // 1.6.6 CPU: a parked convolver is disconnected from the input, so it stops convolving silence (three long
+    // impulses running at once was one of the overloads that crackled on low-end phones)
+    const plugged = [true, false, false]; [1, 2].forEach(i => { try { w.input.disconnect(gin[i]); } catch { /* */ } });
+    const park = i => { if (i < 0 || i === active || i === ringing || !plugged[i]) return; try { w.input.disconnect(gin[i]); } catch { /* */ } plugged[i] = false; };
     const load = q => {
       const t = when(ctx), parked = [0, 1, 2].find(i => i !== active && i !== ringing);
+      if (!plugged[parked]) { w.input.connect(gin[parked]); plugged[parked] = true; }
+      const wasRinging = ringing;
+      if (wasRinging >= 0 && isLive(ctx)) setTimeout(() => park(wasRinging), 250);
       conv[parked].buffer = impulse(ctx, q);
       ramp(gout[parked].gain, 1, t, 0.005); ramp(gin[parked].gain, 1, t, 0.01);
       ramp(gin[active].gain, 0, t, 0.01);
