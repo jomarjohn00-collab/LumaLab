@@ -40,7 +40,7 @@ export const ICONS = {
   reverse: P('<path d="M4 8h16M16 4l4 4-4 4M20 16H4M8 12l-4 4 4 4"/>'),
   ai: P('<rect x="3" y="4" width="15" height="16" rx="3"/><path d="M7 16l2.5-7 2.5 7M8 13.5h3M15 9v7"/><path d="M20 3v4M18 5h4"/>'),
   dots: P('<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>'),
-  snow: P('<path d="M12 2v20M4.9 6.5l14.2 11M19.1 6.5L4.9 17.5"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>'),
+  snow: P('<path d="M12 2v20M3.3 7l17.4 10M3.3 17l17.4-10"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5M3.9 10.3l3.4-.9-.9-3.4M20.1 13.7l-3.4.9.9 3.4M6.4 18l.9-3.4-3.4-.9M17.6 6l-.9 3.4 3.4.9"/>'),
   split: P('<path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/>'),
   drums: P('<ellipse cx="12" cy="9" rx="8" ry="3"/><path d="M4 9v6c0 1.7 3.6 3 8 3s8-1.3 8-3V9"/><path d="M17 3l-3 5M7 3l3 5"/>'),
   keys: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v10M13 4v10M18 4v10M8 14v6M13 14v6"/>'),

@@ -417,7 +417,8 @@ function placeClipbar() {
   const bw = bar.offsetWidth || 280, bh = bar.offsetHeight || 48;
   const visL = Math.max(r.left, box.left), visR = Math.min(r.right, box.right);
   let x = (visL < visR ? (visL + visR) / 2 : r.left + r.width / 2) - bw / 2;
-  x = Math.max(box.left + 4, Math.min(box.right - bw - 4, x));
+  const lanesL = box.left + Math.min(headW(), Math.max(0, box.width - bw - 8)); // keep clear of the track headers
+  x = Math.max(lanesL + 4, Math.min(box.right - bw - 4, x));
   let y = r.top - bh - 8; if (y < box.top + 2) y = Math.min(r.bottom + 8, box.bottom - bh - 4);
   bar.style.left = x + 'px'; bar.style.top = y + 'px'; // position: fixed (viewport coordinates)
 }
@@ -1159,7 +1160,7 @@ function renderMixer(main) {
       <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, m.volume))).toFixed(1)}</span></div>
       <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
       <div class="small mono mx-lufs" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div></div>
-    <button class="mx-row mastering-row" data-go="mastering"><span>${icon('master')}</span><div><b>Mastering</b><small>${ms.enabled ? `${esc(ms.preset)} · ${ms.intensity}` : 'Off — tap to master your mix'}</small></div>${icon('chevron')}</button>
+    <button class="mx-row mastering-row" data-go="mastering"><span>${icon('master')}</span><div><b>Mastering</b><small>${ms.enabled ? `On · ${esc(ms.preset)} · ${ms.intensity} — after your FX` : 'Off — tap to master your mix'}</small></div>${icon('chevron')}</button>
     <button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Add track</button></div>`;
   let pushed = null;
   main.oninput = e => {
