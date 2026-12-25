@@ -63,7 +63,7 @@ async def main():
         method = await page.evaluate("""(async () => { const r = await fetch('data:video/mp4;base64,""" + base64.b64encode(open(media['mp4'], 'rb').read()).decode() + """'); const f = new File([await r.blob()], 'x.mp4', { type: 'video/mp4' }); const { decodeMediaFile } = await import('./js/audio/media-import.js'); const x = await decodeMediaFile(f, window.__lumalab.engine.ctx, { deviceMemory: 1 }); return [x.method, x.codec, +x.buffer.duration.toFixed(2)]; })()""")
         ok(method[0] == 'demux' and method[1] == 'AAC', f'MP4 audio read by extracting only the audio track (low-memory path) {method}')
         # +Fx / AutoPitch on the imported track, then play it
-        await page.click('.st-tools [data-act=autopitch]')
+        await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.ap-sheet')
         ok(await page.evaluate(f"{J}.app.project.tracks.at(-1).fx.some(f => f.type === 'autotune' && f.enabled)"), 'AutoPitch works on the imported track')
         await page.click('.ap-sheet .sheet-close'); await page.wait_for_timeout(250)
         await page.evaluate(f'{J}.engine.seek(1.5)'); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)
