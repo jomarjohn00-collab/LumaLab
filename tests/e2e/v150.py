@@ -106,7 +106,7 @@ async def main():
         # ---- library: tabs, search, archive
         await page.goto(f'http://127.0.0.1:{PORT}/#projects'); await page.wait_for_selector('.lib-tabs')
         tabs = await page.eval_on_selector_all('.lib-tabs [data-tab]', 'b => b.map(x => x.dataset.tab)')
-        ok(tabs == ['mine', 'shared', 'invites', 'recent', 'archived'], f'library tabs {tabs}')
+        ok(tabs == ['mine', 'singles', 'albums', 'eps', 'drafts', 'shared', 'liked', 'invites', 'recent', 'archived'], f'library tabs {tabs}')  # 1.6.9 adds the release sections
         await page.click('.prow [data-menu]'); await page.click('.popmenu button:has-text("Archive")'); await page.wait_for_timeout(300)
         ok(await page.locator('.prow').count() == 0, 'archived project leaves My Projects')
         await page.click('[data-tab=archived]'); await page.wait_for_selector('.prow'); ok(True, 'and shows under Archived')

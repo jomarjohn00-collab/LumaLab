@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.6.9 — 2026-12-26
+
+LumaLab Studio 1.6.9 — Studio-only publishing, the Home music feed, pinch / Ctrl+wheel timeline zoom, the Create button and crackle fixes.
+
+### Changed — publishing
+- **Only Studio renders can be published.** The new Publish music wizard (Create → Publish music, the Project tab, or the profile Music tab) selects a Studio project, Single / EP / Album, information and credits, artwork, preview, and visibility (Public · Followers only · Private · Unlisted · Save as draft). Tracks are rendered by the Studio export pipeline and validated by the server (`begin_render` / `complete_render` / `publish_release`) before release.
+- **Removed: the 1.6.8 profile "Publish a song" audio-file upload.** No new `track` items or `audio_url` values in `profile_projects` and no more uploads to the public `tracks` bucket. Existing 1.6.8 uploads stay on their owner's profile (under "Uploaded before 1.6.9", never in the Home feed) until deleted.
+- **Import audio stays a Studio creation tool**: audio files and the sound of MP4/MOV/WebM videos still import onto a new track at the playhead; they can be published only as part of a rendered Studio project.
+
+### Added
+- Home music feed (For You, latest, artists; Singles / Albums / EPs / Beats / Vocals / Instrumentals / Artists / Producers filters), release pages and shareable links (`#/r/<id>`, `#/r/t/<token>` for unlisted), likes, saves, comments + replies, shares, plays and reports, with counts always counted in the database; lazy, paginated loading for low-end Android.
+- Library sections: My Studio Projects, Published Singles, My Albums, My EPs, Draft Releases, Collaborations, Liked Music (plus Invitations, Recent, Archived).
+- Create (+) button in the phone bar: Record, Make a beat, Import audio, Splitter, Publish music.
+- Collaborators can be allowed to publish a shared project (`project_collaborators.can_publish`).
+
+### Changed — studio
+- Timeline zoom is two-finger pinch (phones/tablets) and Ctrl/⌘ + wheel or trackpad pinch (desktop), anchored at the fingers / pointer. The zoom buttons were removed; track height moved to the Project tab (Ctrl+Shift+wheel also changes it on desktop).
+- Fixed DAW layout: the track-header column stays on the left and goes compact while scrolling on phones (Project tab → Track headers).
+
+### Fixed — crackles and glitches
+- Buffers at a different sample rate are converted once with a windowed-sinc resampler (cached) instead of linear interpolation on every playback.
+- Looped clips play one source per repetition with micro-fades; worklets reuse their input arrays (no per-block allocation / GC pauses); the recording waveform redraws ~8×/s.
+- Android: screen kept on, sustained performance and an important-priority WebView renderer while the studio plays or records.
+- New click/discontinuity detector used by the offline "no crackle" render test and Audio diagnostics.
+
+### Database — `supabase/migrations/20261226120000_v169_releases.sql`
+- **Run it after the 1.5.0, 1.6.5 and 1.6.8 migrations** (`supabase/schema.sql` includes all of them). Additive and re-runnable. New: `studio_renders`, `releases`, `release_tracks`, `release_likes`, `release_saves`, `release_link_grants`, `release_comments`, `release_plays`, `release_shares`, the private `studio-renders` bucket, and the RPCs for rendering, publishing, visibility, feeds, library, likes/saves/comments/plays/shares. Releases can't be written except through the checked functions.
+
+### Tests
+- `tests/sql/v169_releases.test.sql`, `tests/v169.test.mjs` (publishing model, artwork, resampler, click detector, zoom maths).
+- `tests/e2e/v160.py` now zooms with Ctrl+wheel and pinch, asserts the zoom / track-height buttons are gone, and sets track height from the Project tab.
+- `tests/e2e/v168.py` now asserts the profile audio-file upload is gone (no picker, no audio file input, nothing uploaded) instead of publishing an uploaded song.
+- `tests/e2e/v150.py` expects the 1.6.9 Library tabs.
+
 ## 1.6.8 — 2026-12-25
 
 LumaLab Studio 1.6.8 — a complete artist profile system on top of the existing accounts, follows and collaboration. Nothing was removed.
