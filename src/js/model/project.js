@@ -85,6 +85,13 @@ export function moveClip(project, clipId, newStart, newTrackId) {
 export function trimClip(project, clipId, edge, time, minLen = 0.05) {
   const c = getClip(project, clipId); if (!c) return null;
   const srcLen = sourceLength(project, c);
+  if (edge === 'left' && c.loopLen) {
+    // looped clip: the left edge trims the loop's start (keeps the loop length in step with the new content)
+    const end = c.start + c.duration, first = c.start + c.loopLen;
+    let newStart = Math.max(Math.min(time, first - minLen), c.start - c.offset, 0);
+    const delta = newStart - c.start; c.offset += delta; c.loopLen -= delta; c.start = newStart; c.duration = end - newStart;
+    return c;
+  }
   if (edge === 'left') {
     const end = c.start + c.duration;
     let newStart = Math.min(time, end - minLen);
@@ -93,7 +100,8 @@ export function trimClip(project, clipId, edge, time, minLen = 0.05) {
     c.offset += delta; c.start = newStart; c.duration = end - newStart;
   } else {
     let newEnd = Math.max(time, c.start + minLen);
-    newEnd = Math.min(newEnd, c.start + (srcLen - c.offset));
+    // 1.6.6 looped clip: the right edge can be dragged out to repeat the loop (up to 64 repeats)
+    newEnd = Math.min(newEnd, c.start + (c.loopLen ? c.loopLen * 64 : srcLen - c.offset));
     c.duration = newEnd - c.start;
   }
   return c;
@@ -105,6 +113,8 @@ export function splitClip(project, clipId, time) {
   if (time <= c.start + 0.01 || time >= c.start + c.duration - 0.01) return null;
   const leftLen = time - c.start;
   const right = { ...structuredClone(c), id: uid('clp'), start: time, offset: c.offset + leftLen, duration: c.duration - leftLen };
+  if (c.loopLen) { right.offset = c.offset; right.loopPhase = ((c.loopPhase || 0) + leftLen) % c.loopLen; } // looped clip: same loop, later phase
+  if (c.fadeOut) { right.fadeOut = Math.min(c.fadeOut, right.duration); c.fadeOut = 0; } if (c.fadeIn) { right.fadeIn = 0; c.fadeIn = Math.min(c.fadeIn, leftLen); }
   c.duration = leftLen;
   project.clips.push(right);
   return right;
@@ -114,6 +124,40 @@ export function duplicateClip(project, clipId) {
   const c = getClip(project, clipId); if (!c) return null;
   const d = { ...structuredClone(c), id: uid('clp'), start: c.start + c.duration };
   project.clips.push(d); return d;
+}
+
+/* ---------- 1.6.6 clip tools (BandLab-style clip menu) — pure, undoable through commit() ---------- */
+export const MAX_FADE = 30;
+/** fade in / out in seconds; together they never exceed the clip length */
+export function setClipFades(project, clipId, { fadeIn, fadeOut } = {}) {
+  const c = getClip(project, clipId); if (!c) return null;
+  if (fadeIn != null) c.fadeIn = Math.max(0, Math.min(MAX_FADE, +fadeIn, c.duration - (c.fadeOut || 0)));
+  if (fadeOut != null) c.fadeOut = Math.max(0, Math.min(MAX_FADE, +fadeOut, c.duration - (c.fadeIn || 0)));
+  return c;
+}
+/** Shift: move the clip on the timeline by `dt` seconds (never before 0) */
+export function nudgeClip(project, clipId, dt) { const c = getClip(project, clipId); if (!c) return null; c.start = Math.max(0, c.start + dt); return c; }
+/** Shift (slip): move the audio inside the clip by `dt` seconds; the clip keeps its place and length */
+export function slipClip(project, clipId, dt, audioDurations = {}) {
+  const c = getClip(project, clipId); if (!c) return null;
+  const src = c.loopLen ? c.offset + c.loopLen : sourceLength(project, c, audioDurations), room = src - (c.loopLen || c.duration);
+  c.offset = Math.max(0, Math.min(Math.max(0, room), c.offset - dt));
+  return c;
+}
+/** Loop / repeat: turn the clip into a loop of its current content (shown twice), or back into a single pass */
+export function toggleClipLoop(project, clipId) {
+  const c = getClip(project, clipId); if (!c) return null;
+  if (c.loopLen) { c.duration = Math.min(c.duration, c.loopLen); delete c.loopLen; }
+  else { c.loopLen = c.duration; c.duration = c.loopLen * 2; }
+  return c;
+}
+/** point a clip at processed audio (reverse / transpose / time-stretch / denoise output of exactly its region) */
+export function replaceClipAudio(project, clipId, audioId, seconds, suffix = '') {
+  const c = getClip(project, clipId); if (!c) return null;
+  c.audioId = audioId; c.offset = 0; c.duration = seconds; c.sourceDuration = seconds; delete c.loopLen;
+  if (suffix && !(c.name || '').endsWith(suffix)) c.name = `${c.name || 'Audio'} ${suffix}`.trim();
+  setClipFades(project, clipId, { fadeIn: c.fadeIn || 0, fadeOut: c.fadeOut || 0 });
+  return c;
 }
 
 export function deleteClip(project, clipId) {
@@ -157,7 +201,30 @@ export function audibleTrackIds(project) {
 export const barsOf = (project, seconds) => seconds / secPerBar(project.bpm, project.beatsPerBar, project.beatUnit);
 
 /** audio ids referenced by a project */
-export const audioIdsOf = project => [...new Set(project.clips.filter(c => c.kind === 'audio').map(c => c.audioId))];
+export const audioIdsOf = project => [...new Set([...project.clips.filter(c => c.kind === 'audio').map(c => c.audioId), ...project.tracks.filter(t => t.frozen?.audioId).map(t => t.frozen.audioId)])];
+
+/* ---------- 1.6.6 freeze ---------- */
+/** a track can be frozen when it has clips; frozen tracks keep volume/pan/mute/solo/automation live */
+export const canFreeze = (project, trackId) => project.clips.some(c => c.trackId === trackId);
+/** freeze a track onto a rendered audio asset (clips + FX baked in) */
+export function freezeTrack(project, trackId, audioId, info = {}) {
+  const t = project.tracks.find(x => x.id === trackId); if (!t) return null;
+  t.frozen = { audioId, at: Date.now(), ...info }; return t;
+}
+export function unfreezeTrack(project, trackId) { const t = project.tracks.find(x => x.id === trackId); if (t) t.frozen = null; return t; }
+/**
+ * Freeze & flatten: the track's clips are replaced by ONE audio clip of the rendered audio (leading silence trimmed)
+ * and its FX are cleared (they are in the audio now). Undo restores everything.
+ */
+export function flattenTrack(project, trackId, audioId, renderedSeconds, firstSoundSec = 0, name) {
+  const t = project.tracks.find(x => x.id === trackId); if (!t || t.type !== 'audio') return null;
+  project.clips = project.clips.filter(c => c.trackId !== trackId);
+  const start = Math.max(0, Math.min(firstSoundSec, renderedSeconds - 0.05));
+  const c = { id: uid('clp'), trackId, kind: 'audio', audioId, name: name || `${t.name} (flattened)`, start, offset: start, duration: renderedSeconds - start, sourceDuration: renderedSeconds, gain: 1 };
+  project.clips.push(c);
+  t.fx = []; t.fxPreset = ''; t.style = null; t.fxBlend = 1; t.frozen = null;
+  return c;
+}
 
 /** Snapshot-based undo/redo (projects are small JSON; audio lives in IndexedDB and is immutable). */
 export class History {

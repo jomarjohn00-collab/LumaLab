@@ -248,20 +248,22 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
     const s = graph.strip(c.trackId); if (!s) continue;
     const buf = buffers.get(c.kind === 'audio' ? c.audioId : c.id); if (!buf) continue;
     const lat = graph.trackLatency(c.trackId);
-    let start = when + (c.start - fromSec) / rate - lat, offset = c.offset, dur = Math.min(c.duration, buf.duration - c.offset);
+    const L = c.loopLen && c.loopLen > 0.01 ? Math.min(c.loopLen, buf.duration - c.offset) : 0; // 1.6.6 looped clip
+    let start = when + (c.start - fromSec) / rate - lat, offset = c.offset, dur = L ? c.duration : Math.min(c.duration, buf.duration - c.offset), skip = 0;
     if (start + dur / rate <= when) continue;
-    if (start < when) { const skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
+    if (start < when) { skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
     if (dur <= 0.001) continue;
     const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
+    if (L) { src.loop = true; src.loopStart = c.offset; src.loopEnd = c.offset + L; offset = c.offset + (((c.loopPhase || 0) + skip) % L); }
     const len = dur / rate;
     const g = ctx.createGain(); g.gain.value = 0;
     // 3 ms fades at clip edges avoid clicks at split/trim points; 1.6.6 clip fade in/out (seconds) on top
     const f = Math.min(0.003, len / 4);
-    for (const [at, v] of clipGainPoints(c, c.start + (offset - c.offset), c.start + (offset - c.offset) + dur, f * rate)) {
+    for (const [at, v] of clipGainPoints(c, c.start + skip, c.start + skip + dur, f * rate)) {
       if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
     }
     src.connect(g).connect(s.input);
-    src.start(start, offset, dur);
+    if (L) { src.start(start, offset); src.stop(start + len); } else src.start(start, offset, dur);
     src.fadeGain = g; sources.push(src);
   }
   return sources;

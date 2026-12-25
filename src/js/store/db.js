@@ -90,7 +90,7 @@ export const store = {
     const projects = await this.listProjects(), rec = await this.listRecovery(), vers = await this.allVersions();
     const used = new Set();
     for (const sp of await this.listSplits()) for (const id of Object.values(sp.audio || {})) used.add(id);
-    for (const p of [...projects, ...rec.map(r => r.project), ...vers.map(v => v.project)]) for (const c of p.clips) if (c.audioId) used.add(c.audioId);
+    for (const p of [...projects, ...rec.map(r => r.project), ...vers.map(v => v.project)]) { for (const c of p.clips) if (c.audioId) used.add(c.audioId); for (const t of p.tracks || []) if (t.frozen?.audioId) used.add(t.frozen.audioId); }
     for (const id of await this.allAudioIds()) if (!used.has(id)) await this.deleteAudio(id);
   },
 

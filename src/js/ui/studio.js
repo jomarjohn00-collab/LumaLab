@@ -7,7 +7,7 @@ import { HowlDetector, headroomAdvice } from '../dsp/recdiag.js';
 import { openDiagnostics } from './diagnostics.js';
 import { store, audioRecord } from '../store/db.js';
 import { playNoteLive } from '../audio/instruments.js';
-import { createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
+import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
 import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
@@ -174,12 +174,12 @@ function rowHtml(t, W) {
   const fxCount = t.fx.filter(f => f.enabled).length;
   const fxLabel = t.fxPreset ? `Fx ${esc(t.fxPreset)}` : fxCount ? `Fx ${fxCount} effect${fxCount > 1 ? 's' : ''}` : '+ Fx';
   const sel = app.selectedTrack === t.id;
-  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH(t)}px">
+  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
       <button class="trk-icon" data-act="arm" title="${t.type === 'audio' ? 'Input & record settings' : 'Edit pattern'}" aria-label="Track input">${icon(typeIcon(t.type))}</button>
       <div class="trk-meta">
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
-        ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
+        ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
       <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
     </div>
@@ -335,6 +335,7 @@ function onClipPointer(e) {
   // touch: first tap selects, drag only once selected (so the timeline can still be scrolled); mouse drags right away
   if (!wasSelected && e.pointerType !== 'mouse') return;
   if (app.readOnly || !app.canEditTrack(track(c.trackId))) return; // shared project: Viewer / another person's track
+  if (track(c.trackId)?.frozen) return; // 1.6.6 frozen track: clips are locked (the clip toolbar offers Unfreeze)
   const edge = e.target.classList.contains('edge') ? (e.target.classList.contains('l') ? 'left' : 'right') : null;
   const startX = e.clientX, orig = { start: c.start, duration: c.duration, offset: c.offset, trackId: c.trackId };
   let moved = false;
@@ -432,7 +433,7 @@ async function onClick(e) {
     case 'import': return pickMedia();
     case 'mute': return commit(t.mute ? 'Unmute' : 'Mute', () => (t.mute = !t.mute));
     case 'solo': return commit(t.solo ? 'Unsolo' : 'Solo', () => (t.solo = !t.solo));
-    case 'fx': selectTrack(t.id, false); return openFxPanel(t.id);
+    case 'fx': selectTrack(t.id, false); if (t.frozen) { if (await frozenGuard(t, 'edit its effects')) openFxPanel(t.id); return; } return openFxPanel(t.id);
     case 'arm': selectTrack(t.id, false); return t.type === 'audio' ? openInputSheet() : editTrackPattern(t);
     case 'trackmenu': selectTrack(t.id, false); return trackMenu(b, t);
     case 'masterfx': return openFxPanel('master');
@@ -443,6 +444,7 @@ function clipAction(a) {
   const p = app.project, c = p.clips.find(x => x.id === app.selectedClip); if (!c) return;
   if (app.readOnly) return toast('You are a Viewer on this project');
   if (!app.canEditTrack(track(c.trackId))) return toast('As a Contributor you can only edit clips on tracks you added');
+  if (track(c.trackId)?.frozen && a !== 'unfreeze') return frozenGuard(track(c.trackId), 'edit its clips');
   if (a === 'split') {
     const at = engine.position;
     if (at <= c.start || at >= c.start + c.duration) return toast('Move the playhead inside the clip to split it');
@@ -714,6 +716,9 @@ function trackMenu(anchor, t) {
   const items = [
     { label: 'Effects', icon: 'fx', action: () => openFxPanel(t.id) },
     ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
+    ...(t.frozen ? [{ label: 'Unfreeze (edit FX and clips again)', icon: 'snow', action: () => unfreeze(t) }]
+      : canFreeze(app.project, t.id) ? [{ label: 'Freeze track (render FX, saves CPU)', icon: 'snow', action: () => freeze(t) }] : []),
+    ...(t.type === 'audio' && canFreeze(app.project, t.id) ? [{ label: 'Freeze & flatten (commit FX to audio)', icon: 'snow', action: () => freeze(t, { flatten: true }) }] : []),
     { label: 'Duplicate', icon: 'copy', action: () => { commit('Duplicate track', p => duplicateTrack(p, t.id)); } },
     { label: t.autoLane ? 'Hide automation' : 'Volume automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = t.autoLane ? null : 'volume'; }) },
     ...(t.autoLane ? [] : [{ label: 'Pan automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = 'pan'; }) }]),
@@ -727,6 +732,45 @@ function trackMenu(anchor, t) {
     { label: 'Delete track', icon: 'trash', danger: true, action: async () => { if (await confirmDlg('Delete track?', `“${t.name}” and its clips will be removed. You can undo this.`, { ok: 'Delete', danger: true })) commit('Delete track', p => deleteTrack(p, t.id)); } },
   ];
   menu(anchor, items);
+}
+
+/* ---------- 1.6.6 freeze ---------- */
+let freezing = null;
+/**
+ * Freeze: render the track through its FX chain offline (OfflineAudioContext, same graph as live) into a clean audio
+ * buffer, store it with the project and play it instead of the live FX (no FX CPU, no crackle on slow phones).
+ * Volume, pan, mute/solo and automation stay live. flatten: replace the clips with the rendered audio and clear the FX.
+ */
+export async function freeze(t, { flatten = false } = {}) {
+  if (freezing) return toast('Already freezing a track…');
+  if (app.readOnly || !app.canEditTrack(t)) return toast('You cannot edit this track');
+  freezing = t.id; toast(flatten ? `Flattening “${t.name}”…` : `Freezing “${t.name}”…`, 60000);
+  try {
+    await engine.init();
+    const was = engine.playing, at = engine.position; if (was) engine.stop();
+    const sr = engine.ctx.sampleRate, buf = await renderFreeze(app.project, t.id, { sampleRate: sr });
+    const chans = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i).slice());
+    const id = uid('frz');
+    await store.putAudio(audioRecord(id, `${t.name} (${flatten ? 'flattened' : 'frozen'})`, sr, chans));
+    engine.cacheBuffer(id, buf);
+    if (flatten) {
+      let first = buf.length; for (const c of chans) { for (let i = 0; i < Math.min(first, c.length); i++) if (Math.abs(c[i]) > 1e-5) { first = i; break; } }
+      commit('Freeze & flatten', p => flattenTrack(p, t.id, id, buf.duration, Math.max(0, first / sr - 0.01)));
+      toast(`“${t.name}” flattened — the FX are now part of the audio (Undo brings them back)`);
+    } else {
+      commit('Freeze track', p => freezeModel(p, t.id, id, { sampleRate: sr, fxCount: t.fx.filter(f => f.enabled).length }));
+      toast(`“${t.name}” frozen — FX rendered, CPU freed. Unfreeze to edit.`);
+    }
+    if (was) engine.play(at);
+  } catch (e) { console.error(e); toast(e.message || 'Freeze failed'); }
+  finally { freezing = null; }
+}
+export function unfreeze(t) { commit('Unfreeze track', p => unfreezeTrack(p, t.id)); toast(`“${t.name}” unfrozen — effects are live again`); }
+/** frozen tracks ask before an edit that the frozen audio would not contain */
+async function frozenGuard(t, what = 'edit it') {
+  if (!t?.frozen) return true;
+  if (await confirmDlg('Track is frozen', `“${t.name}” plays its frozen (rendered) audio. Unfreeze it to ${what}?`, { ok: 'Unfreeze' })) { unfreeze(t); return true; }
+  return false;
 }
 
 function colorSheet(t) {
@@ -842,6 +886,7 @@ async function toggleRecord() {
   if (engine.rate !== 1 || engine.pitch) { engine.setRate(1); engine.setPitch(0); toast('Speed and key shift reset for recording'); }
   if (app.project.loop?.on) { app.project.loop.on = false; toast('Loop turned off for recording'); }
   const t = recordTarget();
+  if (t?.frozen && !(await frozenGuard(t, 'record on it'))) return;
   refreshStudio();
   const strip = engine.graph.strip(t.id);
   recorder.setMonitoring(app.settings.monitoring, strip, monOpts());
@@ -1130,8 +1175,9 @@ export function studioKey(e) {
 }
 
 /* ---------- AutoPitch quick toggle (tool-row chip) ---------- */
-function toggleAutoPitch() {
+async function toggleAutoPitch() {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
+  if (t.frozen && !(await frozenGuard(t, 'change AutoPitch'))) return;
   const f = t.fx.find(x => x.type === 'autotune');
   if (f) { commit(f.enabled ? 'AutoPitch off' : 'AutoPitch on', () => { f.enabled = !f.enabled; t.fxPreset = ''; t.style = null; }); toast(f.enabled ? 'AutoPitch on' : 'AutoPitch off', 1200); return; }
   const p = app.project;

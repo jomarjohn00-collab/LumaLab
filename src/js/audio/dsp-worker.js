@@ -1,6 +1,7 @@
 // Module worker: loudness analysis and the final mastering stage, off the UI thread.
 import { finishMaster, loudnessStats } from '../dsp/finish.js';
 import { encodeFlac } from '../dsp/flac.js';
+import { runClipOp } from '../dsp/clipops.js';
 
 self.onmessage = e => {
   const { id, cmd, chans, sr } = e.data;
@@ -11,6 +12,7 @@ self.onmessage = e => {
       self.postMessage({ id, result: r }, r.chans.map(c => c.buffer));
       return;
     }
+    if (cmd === 'clipop') { const out = runClipOp(e.data.op, chans, sr, e.data.params || {}); self.postMessage({ id, result: out }, out.map(c => c.buffer)); return; }
     if (cmd === 'flac') {
       const bytes = encodeFlac(chans, sr, e.data.bitDepth, { onProgress: x => self.postMessage({ id, progress: x }) });
       self.postMessage({ id, result: new Blob([bytes], { type: 'audio/flac' }) }); return;

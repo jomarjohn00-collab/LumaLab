@@ -31,6 +31,7 @@ export const ICONS = {
   upload: P('<path d="M12 16V3M7 8l5-5 5 5"/><path d="M5 21h14"/>'),
   trash: P('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
   copy: P('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
+  snow: P('<path d="M12 2v20M4.9 6.5l14.2 11M19.1 6.5L4.9 17.5"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>'),
   split: P('<path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/>'),
   drums: P('<ellipse cx="12" cy="9" rx="8" ry="3"/><path d="M4 9v6c0 1.7 3.6 3 8 3s8-1.3 8-3V9"/><path d="M17 3l-3 5M7 3l3 5"/>'),
   keys: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v10M13 4v10M18 4v10M8 14v6M13 14v6"/>'),
