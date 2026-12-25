@@ -72,6 +72,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v167.py
       - name: v1.6.8 checks (artist profiles, badges, cropping, privacy, follow requests, Discover, verification, phone/tablet/desktop)
         run: SHOTS=shots python tests/e2e/v168.py
+      - name: v1.7.0 checks (account card + Project tab layout, clip labels, effects sheet + meters + ducking, picture uploads, bug report)
+        run: SHOTS=shots python tests/e2e/v170.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

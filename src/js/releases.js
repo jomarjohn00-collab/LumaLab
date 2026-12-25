@@ -94,7 +94,7 @@ export async function deleteRelease(id) { return ok(await (await client()).from(
 export async function uploadArtwork(blob) {
   const u = await auth.user(); if (!u) throw new Error('Sign in to publish music');
   const c = await client(), path = `${u.id}/release-art-${Date.now()}.jpg`;
-  ok(await c.storage.from('avatars').upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' }));
+  ok(await c.storage.from('avatars').upload(path, blob, { upsert: false, contentType: blob.type || 'image/jpeg' })); // 1.7.0: plain insert (see social.js uploadPublicImage)
   return c.storage.from('avatars').getPublicUrl(path).data.publicUrl;
 }
 export const setCollaboratorPublish = (projectId, userId, allow) => rpc('set_collaborator_publish', { p_project: projectId, p_user: userId, p_allow: !!allow });

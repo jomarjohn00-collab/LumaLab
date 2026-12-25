@@ -114,7 +114,9 @@ export const AUDIO_TYPES = ['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/aac
 export const AUDIO_MAX_BYTES = 25 * 1024 * 1024;
 export function imageFileError(f) {
   if (!f) return 'No file chosen';
-  if (!IMAGE_TYPES.includes(f.type)) return 'Use a JPG, PNG or WebP image';
+  // 1.7.0: some Android galleries / file providers hand over a picture without a MIME type — use its extension then
+  const t = f.type || ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[String(f.name || '').split('.').pop().toLowerCase()] || '');
+  if (!IMAGE_TYPES.includes(t)) return 'Use a JPG, PNG or WebP image';
   if (f.size > IMAGE_MAX_BYTES) return 'Pick an image under 10 MB';
   return '';
 }

@@ -53,6 +53,7 @@ async def main():
         n = await page.evaluate("window.__lumalab.app.project.clips.length"); assert n == 2, n
         # effects: apply preset with autotune
         await step('open fx', page.click('.tl-row[data-track] [data-act=fx]'))
+        await step('fx sheet → all settings', page.click('.fxs [data-all]'))  # 1.7.0: the chip opens the effects sheet
         await page.select_option('[data-preset]', 'Modern Pop')
         await page.wait_for_timeout(300)
         await page.screenshot(path=os.path.join(SHOTS, 'fx.png'))

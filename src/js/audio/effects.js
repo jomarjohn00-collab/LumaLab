@@ -5,7 +5,7 @@ import { generateImpulse, driveCurve, shaperGain } from '../dsp/generators.js';
 import { Psola } from '../dsp/psola.js';
 import { DelayLinePitchShifter } from '../dsp/pitchshift.js';
 import { dbToLin } from '../dsp/dynamics.js';
-import { HARMONY_VOICES, EFFECTS } from '../model/effects-def.js';
+import { HARMONY_VOICES, EFFECTS, tuneStyle } from '../model/effects-def.js';
 import { resolveSlots, parallelWeights, rackLatency } from '../model/custom-fx.js';
 
 const workletReady = new WeakMap();
@@ -304,7 +304,7 @@ const builders = {
       fn(c.threshold, q.threshold); fn(c.ratio, q.ratio); fn(c.attack, q.attack / 1000); fn(c.release, q.release / 1000); fn(c.knee, q.knee); fn(mk.gain, dbToLin(q.makeup));
     };
     apply(p, false);
-    return { input: c, output: mk, node: c, update(q) { apply(q, true); return true; } };
+    return { input: c, output: mk, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
   },
 
   eq3(ctx, p) {
@@ -333,7 +333,7 @@ const builders = {
       [lp1, lp2, hp1, hp2].forEach(f => fn(f.frequency, q.frequency)); fn(comp.threshold, q.threshold); fn(comp.ratio, q.amount);
     };
     apply(p, false);
-    return { input, output, update(q) { apply(q, true); return true; } };
+    return { input, output, reduction: () => comp.reduction, update(q) { apply(q, true); return true; } };
   },
 
   highpass(ctx, p) { return filter(ctx, 'highpass', p); },
@@ -685,6 +685,91 @@ Object.assign(builders, {
     let last = {}; const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.fuzz !== last.fuzz || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.3 + q.fuzz * 0.7, 'fuzz'), { pre: 2 + q.fuzz * 10, autoGain: q.autoGain ?? 1 }); last = { ...q }; } fn(pre.gain, 2 + q.fuzz * 10); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); };
     apply(p, false);
     return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+  },
+});
+
+/* ======================= 1.7.0 Studio rack builders ======================= */
+// Each maps its 0..1 knobs onto one of the engines above; nothing here is a fake control.
+/** wrap an inner builder whose parameters are derived from the knobs */
+function mapped(inner, map) {
+  return { ...inner, update(q, item) { return inner.update(map(q), item); }, dispose() { inner.dispose?.(); } };
+}
+const HARMONY_OFF = Object.fromEntries(HARMONY_VOICES.map(([k]) => [k, 0]));
+const rackMaps = {
+  deEsser: q => ({ frequency: 4000 + q.tone * 6000, threshold: -12 - q.amount * 36, amount: 1.5 + q.amount * 14.5 }),
+  chorusPro: q => ({ rate: 0.15 + q.speed * 3.85, depth: q.depth, delay: 14, mix: 0.5 }),
+  eqTone: q => ({ low: q.low, lowFreq: 120, mid: q.mid, midFreq: 1500, midQ: 0.8, high: q.high, highFreq: 6000 }),
+  roomVerb: q => ({ mix: q.amount * 0.75, decay: 0.3 + q.length * 5.7, preDelay: 0.008 + q.length * 0.03, damping: q.darkness, size: 0.15 + q.length * 0.85 }),
+  mDelay: q => ({ time: 0.04 + q.time * 0.96, feedback: q.feedback * 0.85, tone: 7500 - q.feedback * 3500, mix: q.amount, pingpong: 1 }),
+};
+/** Filter knob: 0 = low-pass at 200 Hz … 0.5 = open … 1 = high-pass at 4 kHz */
+export function sweepFilterSettings(cutoff, resonance) {
+  const c = Math.max(0, Math.min(1, cutoff)), Q = 0.707 + Math.max(0, Math.min(1, resonance)) * 7, dead = Math.abs(c - 0.5) < 0.03;
+  if (dead) return { lp: 20000, hp: 10, lpQ: 0.707, hpQ: 0.707 };
+  return c < 0.5 ? { lp: 200 * Math.pow(100, c / 0.5), hp: 10, lpQ: Q, hpQ: 0.707 } : { lp: 20000, hp: 10 * Math.pow(400, (c - 0.5) / 0.5), lpQ: 0.707, hpQ: Q };
+}
+/** Balancer: threshold / ratio from Amount, automatic make-up + Volume trim */
+export function balancerSettings(amount, volume) {
+  const threshold = -8 - amount * 30, ratio = 1.5 + amount * 6;
+  return { threshold, ratio, makeupDb: -threshold * (1 - 1 / ratio) * 0.35 + (volume - 0.5) * 24 };
+}
+/** Punch grit curve: exactly linear at 0, blends into an asymmetric tube curve */
+function gritCurve(g, n = 2048) {
+  const c = new Float32Array(n), t = driveCurve(0.12 + g * 0.6, 'tube', n);
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = (1 - g) * x + g * t[i]; }
+  return c;
+}
+Object.assign(builders, {
+  deEsser(ctx, p) { return mapped(builders.deesser(ctx, rackMaps.deEsser(p)), rackMaps.deEsser); },
+  chorusPro(ctx, p) { return mapped(builders.chorus(ctx, rackMaps.chorusPro(p)), rackMaps.chorusPro); },
+  eqTone(ctx, p) { return mapped(builders.eq3(ctx, rackMaps.eqTone(p)), rackMaps.eqTone); },
+  roomVerb(ctx, p) { return mapped(builders.reverb(ctx, rackMaps.roomVerb(p)), rackMaps.roomVerb); },
+  mDelay(ctx, p) { return mapped(builders.delay(ctx, rackMaps.mDelay(p)), rackMaps.mDelay); },
+  noiseRemover(ctx, p) {
+    const hp = biquad(ctx, 'highpass', 70, 0.6);
+    const map = q => ({ threshold: -72 + q.amount * 40, ratio: 1.5 + q.amount * 3, attack: 2, release: 40 + q.fade * 600, range: -(4 + q.amount * 40) });
+    const node = fxNode(ctx, 'expander', map(p)); hp.connect(node);
+    const apply = (q, live) => liveSet(ctx, live)(hp.frequency, 40 + q.amount * 50);
+    apply(p, false);
+    return { input: hp, output: node, node, update(q) { apply(q, true); node.port.postMessage({ params: map(q) }); return true; }, dispose() { node.port.close?.(); } };
+  },
+  sweepFilter(ctx, p) {
+    const lp = biquad(ctx, 'lowpass', 20000), hp = biquad(ctx, 'highpass', 10); lp.connect(hp);
+    const apply = (q, live) => { const fn = liveSet(ctx, live), st = sweepFilterSettings(q.cutoff, q.resonance); fn(lp.frequency, st.lp); fn(hp.frequency, st.hp); fn(lp.Q, st.lpQ); fn(hp.Q, st.hpQ); };
+    apply(p, false);
+    return { input: lp, output: hp, update(q) { apply(q, true); return true; } };
+  },
+  balancer(ctx, p) {
+    const c = ctx.createDynamicsCompressor(), mk = ctx.createGain(); c.knee.value = 10; c.attack.value = 0.008; c.release.value = 0.2; c.connect(mk);
+    const apply = (q, live) => { const fn = liveSet(ctx, live), st = balancerSettings(q.amount, q.volume); fn(c.threshold, st.threshold); fn(c.ratio, st.ratio); fn(mk.gain, dbToLin(st.makeupDb)); };
+    apply(p, false);
+    return { input: c, output: mk, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
+  },
+  punch(ctx, p) {
+    const map = q => ({ attack: q.punch * 0.9, sustain: -q.punch * 0.25, speed: 0.4 });
+    const tr = fxNode(ctx, 'transient', map(p)), shp = cleanShaper(ctx), out = ctx.createGain();
+    tr.connect(shp.input); shp.output.connect(out);
+    let lastGrit = -1;
+    const apply = (q, live) => {
+      if (Math.abs(q.grit - lastGrit) > 1e-4) { shp.setCurve(gritCurve(q.grit), { autoGain: 1 }); lastGrit = q.grit; }
+      liveSet(ctx, live)(out.gain, dbToLin((q.volume - 0.5) * 24));
+    };
+    apply(p, false);
+    return { input: tr, output: out, node: tr, update(q) { tr.port.postMessage({ params: map(q) }); apply(q, true); return true; }, dispose() { shp.dispose(); tr.port.close?.(); } };
+  },
+  tunePro(ctx, p) {
+    const sig = q => { const st = tuneStyle(q.style); return `${st.harmony ? q.style : ''}|${st.highpass ? 'hp' : ''}`; };
+    const atP = q => { const st = tuneStyle(q.style, q.strength); return { key: Number(q.key), scale: q.scale, strength: st.strength, speed: st.speed, humanize: st.humanize, formant: st.formant, shift: 0, mix: 1 }; };
+    const hP = q => { const st = tuneStyle(q.style, q.strength); return { ...HARMONY_OFF, ...st.harmony, lead: 1, blend: 1, inKey: 1, key: Number(q.key), scale: q.scale }; };
+    const at = builders.autotune(ctx, atP(p)), st = tuneStyle(p.style, p.strength), s0 = sig(p);
+    let output = at.output, latency = at.latency, harm = null;
+    if (st.harmony) { harm = builders.harmony(ctx, hP(p)); at.output.connect(harm.input); output = harm.output; latency += harm.latency; }
+    if (st.highpass) { const hp = biquad(ctx, 'highpass', st.highpass, 0.707); output.connect(hp); output = hp; }
+    const inst = { input: at.input, output, latency, node: at.node,
+      update(q) { if (sig(q) !== s0) return false; at.update(atP(q)); if (harm && harm.update(hP(q)) === false) return false; return true; },
+      dispose() { harm?.dispose?.(); } };
+    Object.defineProperty(inst, 'onPitch', { get: () => at.onPitch, set: v => { at.onPitch = v; } });
+    return inst;
   },
 });
 

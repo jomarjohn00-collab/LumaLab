@@ -50,7 +50,7 @@ async def main():
         n = await page.evaluate(f"{J}.app.project.clips.filter(c=>c.kind==='notes').reduce((a,c)=>a+c.pattern.notes.length,0)"); ok(n >= 2, f'keyboard recorded {n} notes')
         await page.click('.sheet-close')
         # chain blend + preset preview + edit
-        await page.click('.tl-row[data-track] [data-act=fx]'); await page.select_option('[data-preset]', 'Studio'); await page.wait_for_timeout(200)
+        await page.click('.tl-row[data-track] [data-act=fx]'); await page.click('.fxs [data-all]'); await page.select_option('[data-preset]', 'Studio'); await page.wait_for_timeout(200)
         await page.evaluate("(()=>{const r=document.querySelector('[data-blend]'); r.value=40; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
         bl = await page.evaluate(f'{J}.app.project.tracks[0].fxBlend'); ok(abs(bl - 0.4) < 1e-9, 'chain blend 40%')
         await page.click('[data-savepreset]'); await page.fill('.dlg input', 'Mine'); await page.click('.dlg .btn.primary'); await page.wait_for_timeout(200); await page.click('.sheet-close')

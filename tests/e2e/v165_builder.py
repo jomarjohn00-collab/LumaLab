@@ -20,7 +20,7 @@ async def main():
         await pg.goto(f'http://127.0.0.1:{PORT}/#home'); await pg.wait_for_selector('.hero')
         await pg.click('[data-q=beat]'); await pg.wait_for_selector('.studio'); await pg.wait_for_timeout(600)
         while await pg.locator('.sheet-close').count(): await pg.locator('.sheet-close').last.click(); await pg.wait_for_timeout(250)
-        await pg.get_by_text('+ Fx').first.click(); await pg.wait_for_selector('.fxpanel')
+        await pg.click('.st-tools [data-act=selfx]'); await pg.wait_for_selector('.fxpanel')
         await pg.click('[data-build]'); await pg.wait_for_selector('.fxb')
         ok(await pg.locator('.fxb [data-meta=name]').count() == 1, 'builder opened')
         for t in ['plateReverb', 'distortion', 'pingpong']:

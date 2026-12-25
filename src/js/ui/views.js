@@ -458,6 +458,10 @@ export async function mountSettings(el) {
       <p class="small muted">Storage used: ${est ? `${(est.usage / 1048576).toFixed(1)} MB of ${(est.quota / 1073741824).toFixed(1)} GB available` : 'unknown'}.</p>
       <button class="btn ghost sm" data-gc>Clean up unused recordings</button>
     </section>
+    <section class="glass pad-box" id="set-bug"><h2>Help & feedback</h2>
+      <p class="small muted">Found something broken? Send a bug report with an optional screenshot — the app version and device details are added automatically.</p>
+      <button class="btn primary sm" data-bug>${icon('flag')} Report a bug</button>
+    </section>
     <section class="glass pad-box"><h2>About LumaLab ${VERSION}</h2>
       <p>LumaLab Studio — record, mix, master. Your voice deserves a studio.</p>
       <p class="small muted">Free and private: recording, effects, mastering and export all run on your device. An account is optional and only needed for cloud projects, sharing and the AI assistant. MP3 encoding by lamejs (LGPL); FLAC encoder built in.</p>
@@ -483,6 +487,7 @@ export async function mountSettings(el) {
     if (b.dataset.perm !== undefined) { if ((await micPermission()) === 'denied' && isNative()) openAppSettings(); else { const r = await requestMic(); toast(r === 'granted' ? 'Microphone allowed' : 'Permission not granted'); mountSettings(el); } }
     if (b.dataset.latauto !== undefined) { app.saveSettings({ latencyMs: null }); mountSettings(el); }
     if (b.dataset.gc !== undefined) { await store.garbageCollect(); toast('Unused recordings removed'); mountSettings(el); }
+    if (b.dataset.bug !== undefined) (await import('./bugreport.js')).openBugReport(); // 1.7.0
   };
   el.oninput = e => { const d = e.target.dataset; if (d.lat !== undefined) $('#lat-v', el).textContent = e.target.value + ' ms'; if (d.accentCustom !== undefined) { app.saveSettings({ accent: e.target.value }); applyTheme(); } };
   el.onchange = e => {

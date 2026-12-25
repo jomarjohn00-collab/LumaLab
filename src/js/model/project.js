@@ -1,7 +1,8 @@
 // Project model + pure edit operations (clips, tracks) + undo/redo history. No DOM, no Web Audio: unit-tested in Node.
 import { secPerBar, drumPatternLength, notePatternLength, defaultBeat, emptyNotePattern } from '../dsp/music.js';
 
-export const TRACK_COLORS = ['#ff4d5e', '#2bd98f', '#22c3e6', '#ffc23d', '#b45cff', '#ff7a3d', '#3d8bff', '#ff5cc8', '#9be15d', '#e0e0e0'];
+// 1.7.0: purple, pink, cyan first so neighbouring tracks are clearly different
+export const TRACK_COLORS = ['#a35bff', '#ff3d8b', '#22d3ee', '#ffc23d', '#2bd98f', '#ff7a3d', '#3d8bff', '#ff4d5e', '#9be15d', '#e0e0e0'];
 let counter = 0;
 export const uid = (p = 'id') => `${p}_${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 

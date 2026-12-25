@@ -12,6 +12,7 @@ import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS, tunerScale } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
 import { openFxPanel } from './fxpanel.js';
+import { openFxSheet } from './fxsheet.js';
 import { EFFECTS, CHAIN_PRESETS, newFx, chainFromPreset } from '../model/effects-def.js';
 import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
@@ -187,7 +188,7 @@ function rulerHtml(p, dur) {
 
 function rowHtml(t, W) {
   const fxCount = t.fx.filter(f => f.enabled).length;
-  const fxLabel = t.fxPreset ? `Fx ${esc(t.fxPreset)}` : fxCount ? `Fx ${fxCount} effect${fxCount > 1 ? 's' : ''}` : '+ Fx';
+  const fxLabel = fxCount ? `FX ${fxCount}` : '+ FX'; // 1.7.0: count chip; opens the track effects sheet
   const sel = app.selectedTrack === t.id;
   return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
@@ -196,7 +197,7 @@ function rowHtml(t, W) {
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
-      <button class="fx-mini ${fxCount || t.frozen ? 'has' : ''}" data-act="fx" aria-label="Effects: ${esc(fxLabel)}" title="${esc(t.frozen ? 'Frozen' : fxLabel)}">${t.frozen ? icon('snow') : 'Fx'}</button>
+      <button class="fx-mini ${fxCount || t.frozen ? 'has' : ''}" data-act="fx" aria-label="Effects: ${esc(fxLabel)}" title="${esc(t.frozen ? 'Frozen' : fxLabel)}">${t.frozen ? icon('snow') : fxCount ? `FX ${fxCount}` : 'FX'}</button>
       <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
@@ -214,9 +215,13 @@ function drawClips() {
   placeClipbar();
 }
 
+/** 1.7.0: audio clips no longer show the imported file's name ("song - 1797987 (denoised)"): only a name the user typed
+ *  in the Clip sheet (c.userNamed), pattern clips keep "Beat" / "Notes". Clips without a label give the waveform the full height. */
+export const clipLabel = c => (c.kind !== 'audio' || c.userNamed ? String(c.name || '') : '');
 function clipEl(c, t) {
-  const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''} ${c.loopLen ? 'looped' : ''}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
-    <div class="clip-name">${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(c.name || '')}</div><canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div></div>`);
+  const label = `${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(clipLabel(c))}`.trim();
+  const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''} ${c.loopLen ? 'looped' : ''} ${label ? '' : 'nolabel'}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
+    ${label ? `<div class="clip-name">${label}</div>` : ''}<canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div></div>`);
   requestAnimationFrame(() => paintClip(el, c));
   return el;
 }
@@ -570,7 +575,7 @@ async function onClick(e) {
     case 'import': return pickMedia();
     case 'mute': return commit(t.mute ? 'Unmute' : 'Mute', () => (t.mute = !t.mute));
     case 'solo': return commit(t.solo ? 'Unsolo' : 'Solo', () => (t.solo = !t.solo));
-    case 'fx': selectTrack(t.id, false); if (t.frozen) { if (await frozenGuard(t, 'edit its effects')) openFxPanel(t.id); return; } return openFxPanel(t.id);
+    case 'fx': selectTrack(t.id, false); if (t.frozen) { if (await frozenGuard(t, 'edit its effects')) openFxSheet(t.id); return; } return openFxSheet(t.id);
     case 'arm': selectTrack(t.id, false); return t.type === 'audio' ? openInputSheet() : editTrackPattern(t);
     case 'trackmenu': selectTrack(t.id, false); return trackMenu(b, t);
     case 'masterfx': return openFxPanel('master');
@@ -602,7 +607,7 @@ function clipGainSheet(c) {
     <label class="ctl"><span>Name</span><input class="field" id="cg-name" value="${esc(c.name || '')}" maxlength="40"></label></div>`, { title: 'Clip' });
   let pushed = false;
   $('#cg', s.body).oninput = e => { if (!pushed) { snapshotForUndo('Clip gain'); pushed = true; } c.gain = Math.pow(10, e.target.value / 20); $('#cg-v', s.body).textContent = `${(+e.target.value).toFixed(1)} dB`; changed(); };
-  $('#cg-name', s.body).onchange = e => commit('Rename clip', () => (c.name = e.target.value.trim()));
+  $('#cg-name', s.body).onchange = e => commit('Rename clip', () => { c.name = e.target.value.trim(); c.userNamed = !!c.name; });
 }
 
 function editClip(c) {
@@ -829,9 +834,10 @@ async function importOne(file, { newTrack = false } = {}) {
     let t = !newTrack && v.kind !== 'video' && track(app.selectedTrack);
     const at = engine.position;
     commit(v.kind === 'video' ? 'Import video audio' : 'Import audio', p => {
+      // 1.7.0: the imported file's name is not shown on the clip (no label; it stays in the audio record / clip source)
       if (!t || t.type !== 'audio') t = createTrack(p, 'audio', name.slice(0, 28));
-      const c = addAudioClip(p, t.id, id, at, buf.duration, name.slice(0, 28));
-      if (c && v.kind === 'video') c.source = { kind: 'video', name: file.name, size: file.size };
+      const c = addAudioClip(p, t.id, id, at, buf.duration, '');
+      if (c) c.source = { kind: v.kind, name: file.name, size: file.size };
     });
     app.selectedTrack = t.id; refreshStudio();
     const msg = `${v.kind === 'video' ? 'Audio imported from video' : 'Imported'} · ${formatDuration(buf.duration)} · ${formatBytes(file.size)}`;
@@ -855,7 +861,8 @@ function pickMedia() {
 
 function trackMenu(anchor, t) {
   const items = [
-    { label: 'Effects', icon: 'fx', action: () => openFxPanel(t.id) },
+    { label: 'Effects', icon: 'fx', action: () => openFxSheet(t.id) },
+    { label: 'All effect settings', icon: 'fx', action: () => openFxPanel(t.id) },
     ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
     ...(t.frozen ? [{ label: 'Unfreeze (edit FX and clips again)', icon: 'snow', action: () => unfreeze(t) }]
       : canFreeze(app.project, t.id) ? [{ label: 'Freeze track (render FX, saves CPU)', icon: 'snow', action: () => freeze(t) }] : []),

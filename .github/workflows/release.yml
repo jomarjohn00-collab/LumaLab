@@ -29,19 +29,36 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Create release and attach APK/AAB
+      - name: Create a public release (Latest) with the installable APK and the AAB
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          V="${TAG#v}"
           ls -la artifacts
-          (cd artifacts && sha256sum * > SHA256SUMS.txt)
-          NOTES=$(awk '/^## /{n++} n==1' CHANGELOG.md)
-          [ -z "$NOTES" ] && NOTES="LumaLab $TAG"
+          mkdir -p publish
+          # the one APK anyone can install (signed release APK, or the debug-signed APK when no keystore is configured) + the AAB
+          cp "artifacts/LumaLab-$V.apk" publish/
+          cp artifacts/*.aab publish/
+          SIGNED=$(ls artifacts/*-release.apk >/dev/null 2>&1 && echo yes || echo no)
+          (cd publish && sha256sum * > SHA256SUMS.txt)
+          awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "LumaLab $TAG" > notes.md
+          {
+            echo ""
+            echo "### Download"
+            if [ "$SIGNED" = "yes" ]; then
+              echo "- **LumaLab-$V.apk** — install on any Android 8.0+ phone (signed release build)."
+            else
+              echo "- **LumaLab-$V.apk** — install on any Android 8.0+ phone (debug-signed: allow installs from your browser / files app when Android asks)."
+            fi
+            echo "- **LumaLab-$V-release*.aab** — Android App Bundle for Google Play$([ "$SIGNED" = "yes" ] || echo ' (unsigned until the KEYSTORE_* secrets are set)')."
+            echo "- Web app: https://jomarjohn00-collab.github.io/LumaLab/"
+          } >> notes.md
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/* --clobber
+            gh release upload "$TAG" publish/* --clobber
+            gh release edit "$TAG" --title "LumaLab Studio $TAG" --notes-file notes.md --draft=false --prerelease=false --latest
           else
-            gh release create "$TAG" artifacts/* --title "LumaLab Studio $TAG" --notes "$NOTES
-
-          **Downloads:** \`LumaLab-*-debug.apk\` installs directly on Android 8.0+. Release APK/AAB are signed only when the repository signing secrets are configured (otherwise their names end in \`-unsigned\`)."
+            gh release create "$TAG" publish/* --title "LumaLab Studio $TAG" --notes-file notes.md --latest
           fi
+          gh release view "$TAG" --json isDraft,isPrerelease,url,assets --jq '{url, isDraft, isPrerelease, assets: [.assets[].name]}'

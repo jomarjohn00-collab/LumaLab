@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.7.0 — 2026-12-26
+
+LumaLab Studio 1.7.0 — a new track effects sheet with ten big-knob effects, live meters and ducking; bug reports from Settings; and fixes for the Account card, the Project settings sheet, profile-picture uploads and imported clip names.
+
+### Added — track effects sheet
+- Tapping a track's **FX n** chip (the header chip now shows the count) slides the effects sheet up over the timeline; the transport stays usable. Header: track selector (switch tracks without closing) and close. Preset-pack row: "N presets" (vocal styles + chain presets) and the applied preset. Slot tiles in chain order (icon + name) with a **+** tile.
+- Slot panel: on/off switch, slot number, move earlier / later, remove (Undo brings it back), a **live meter** fed by AnalyserNodes tapped onto that effect only while its panel is open (~30 fps, nothing runs when closed): output spectrum with the output level in dBFS, or a scrolling gain-change meter in dB (compressor-based effects report the compressor's own reduction). Preset dropdown ("Custom" + the effect's presets), ducking dropdown, 2–3 rotary knobs (drag up/right, keyboard-accessible, double-tap = default). "All settings" opens the full effects panel.
+- **Ten new effects** (`noiseRemover`, `deEsser`, `chorusPro`, `eqTone`, `sweepFilter`, `balancer`, `roomVerb`, `mDelay`, `punch`, `tunePro`), each mapping its knobs onto existing engines: rumble cut + downward expander; split-band compressor with a 4–10 kHz band; two modulated delays; 3-band shelf/bell EQ; DJ low-pass ↔ high-pass with resonance; vocal compressor with automatic make-up; convolution reverb (wet, decay + size, damping); stereo ping-pong delay with darkening repeats; transient shaper + level-matched oversampled saturation + trim; YIN/PSOLA pitch correction.
+- **Pitch correction**: style tabs Classic (hard, fast retune), Duet (+ an in-key harmony a third above), Choir (stacked in-key harmonies), Natural (slow retune + humanize) and Thin (formant up + low cut); big Strength knob; key and Major/Minor; piano-key picker that lights the scale notes, sets the key and highlights the detected note while you sing or play.
+- **Track ducking** (`track.duck = { source, amount }`): the track's post-FX signal runs through the sidechain compressor worklet keyed by the other track's post-fader signal; crossfaded in/out, loops refused, applied in exports too.
+- Tracks are coloured purple, pink, cyan, amber, green, … (new tracks).
+
+### Added — bug reports
+- Settings → **Help & feedback → Report a bug**: description, optional e-mail for a reply, optional screenshot (pick an image, or **Capture app screen** — the Android app draws its WebView into a JPEG through the new `LumaAudio.captureScreen()`, browsers redraw the page from its DOM), and app version / device / audio details added automatically.
+- Delivered to the LumaLab inbox with a multipart POST to FormSubmit (`https://formsubmit.co/ajax/<inbox>`, free, no API key; the screenshot is an attachment). If that fails (offline, or before the inbox confirmed FormSubmit's one-time activation e-mail) the form offers **Send with e-mail app** — Android opens an e-mail intent with the address, subject, text and the screenshot attached (`LumaAudio.emailReport()` via the app's FileProvider); browsers use the share sheet or `mailto:` — and **Copy report**.
+
+### Fixed
+- **Account card**: the name, @username and e-mail were squeezed beside the avatar and buttons until they rendered one character per line; they are now one ellipsised line each and the buttons wrap below on phones.
+- **Studio → Project settings**: values (Name, Tempo, Key, Count-in, Input & recording…) were cut off past the screen edge — the list's grid column could grow to the longest value. Rows now always fit (also with large system font sizes); long values are ellipsised.
+- **Profile picture / cover / release artwork uploads** failed with "You don't have permission to do that": they used `upsert: true`, which Supabase Storage runs as INSERT … ON CONFLICT DO UPDATE … RETURNING — that needs a SELECT policy on `storage.objects`, and the `avatars` bucket had none, so Row Level Security refused every upload. Uploads are now plain inserts with a fresh file name (retried once on a name clash). The picture picker accepts any image type (some Android galleries send no MIME type; the extension is used then) and the input stays in the document while the picker is open.
+- **Imported clips** showed the raw file name ("song - 1797987 (denoised)") as their label; audio clips now show only the waveform (a name typed in the Clip sheet is still shown). The file name is kept in the clip's source info.
+- The maximized studio no longer slides under the status bar.
+
+### Database — `supabase/migrations/20261227120000_v170_storage.sql` (optional)
+- Adds the owner SELECT policy "avatars: read own" and a WITH CHECK on "avatars: update own". Not needed by 1.7.0 (plain inserts work without it); it lets older app versions replace pictures. Additive and re-runnable; `supabase/schema.sql` includes it.
+
+### Tests
+- `tests/v170.test.mjs` (rack catalogue + knob maths, pitch styles, ducking settings, FormSubmit multipart + activation/offline handling, no-upsert uploads, layout/clip source checks), `tests/sql/v170_storage.test.sql` (reproduces the RLS failure of upsert uploads, proves plain inserts and the migration, folders stay private), `tests/e2e/v170.py` (412×915 phone: account card, Project tab at two font scales, clip labels, effects sheet with knobs / meters while playing / reorder / undo / ducking in the graph / pitch-correction piano, picture uploads against a Storage that refuses upserts, bug report capture + multipart POST + fallback).
+- The effects-catalogue count test is now 83; existing e2e tests open the full panel through the sheet's All settings.
+
 ## 1.6.9 — 2026-12-26
 
 LumaLab Studio 1.6.9 — Studio-only publishing, the Home music feed, pinch / Ctrl+wheel timeline zoom, the Create button and crackle fixes.

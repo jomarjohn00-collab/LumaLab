@@ -100,9 +100,9 @@ async function renderSignedIn(el, body, user) {
   const verified = !!user.email_confirmed_at;
   const has15 = prof && 'visibility' in prof; // the 1.5 database migration adds bio / visibility / invite settings
   body.innerHTML = `${prof && !prof.username ? `<section class="card banner-note"><b>Choose a username</b><p class="small muted">People find and invite you by your @username. Your e-mail is never shown to anyone.</p></section>` : ''}<section class="card glass profile">
-      <div class="prof-top"><label class="avatar" title="Change profile picture">${prof?.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="">` : icon('user')}<input type="file" accept="image/png,image/jpeg,image/webp" hidden data-avatar></label>
-        <div><b>${esc(prof?.display_name || prof?.username || user.email)}</b><small class="muted">${prof?.username ? '@' + esc(prof.username) + ' · ' : ''}${esc(user.email)} (only you see this) · ${verified ? 'verified' : '<span class="warn">not verified</span>'}</small></div>
-        ${prof?.username ? `<button class="btn ghost sm" data-viewprofile>View profile</button>` : ''}${prof && 'musician_roles' in prof ? `<button class="btn primary sm" data-artist-edit>Edit artist profile</button>` : ''}</div>
+      <div class="prof-top"><label class="avatar" title="Change profile picture">${prof?.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="">` : icon('user')}<input type="file" accept="image/*" hidden data-avatar></label>
+        <div class="prof-id"><b class="one-line" title="${esc(prof?.display_name || prof?.username || user.email)}">${esc(prof?.display_name || prof?.username || user.email)}</b>${prof?.username ? `<small class="muted one-line">@${esc(prof.username)}</small>` : ''}<small class="muted one-line" title="${esc(user.email)}">${esc(user.email)}</small><small class="muted one-line">Only you see your e-mail · ${verified ? 'verified' : '<span class="warn">not verified</span>'}</small></div>
+        ${prof?.username || (prof && 'musician_roles' in prof) ? `<div class="prof-btns">${prof?.username ? `<button class="btn ghost sm" data-viewprofile>View profile</button>` : ''}${prof && 'musician_roles' in prof ? `<button class="btn primary sm" data-artist-edit>Edit artist profile</button>` : ''}</div>` : ''}</div>
       <form class="dlg" data-prof>
         <div class="two"><label class="ctl"><span>Username <small data-uhint class="muted">3–20 · a–z 0–9 _ .</small></span><input class="field" name="username" value="${esc(prof?.username || '')}" maxlength="21" autocapitalize="off" autocomplete="username" spellcheck="false" placeholder="yourname"></label>
         <label class="ctl"><span>Display name</span><input class="field" name="display_name" value="${esc(prof?.display_name || '')}" maxlength="60"></label></div>
@@ -138,7 +138,16 @@ async function renderSignedIn(el, body, user) {
     catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}</p>`; }
   };
   loadCloud(); loadInv();
-  $('[data-avatar]', body).onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const url = await profiles.uploadAvatar(user.id, f); await profiles.save(user.id, { ...prof, avatar_url: url }); toast('Profile picture updated'); mountAccount(el); } catch (err) { toast(err.message); } };
+  // 1.7.0: the account picture goes through the same crop + plain-insert upload as the artist profile
+  $('[data-avatar]', body).onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const { cropSheet } = await import('./artist.js'), { imageFileError } = await import('../model/profile-rules.js');
+      const bad = imageFileError(f); if (bad) return toast(bad);
+      const blob = await cropSheet(f, 'avatar'); if (!blob) return;
+      const url = await profiles.uploadAvatar(user.id, blob); await profiles.save(user.id, { ...prof, avatar_url: url }); toast('Profile picture updated'); mountAccount(el);
+    } catch (err) { toast(err.message); }
+  };
   // live username validation + availability (the database checks again on save)
   const uf = $('[data-prof] [name=username]', body), hint = $('[data-uhint]', body); let ut = 0, utok = 0;
   const setHint = (t, cls = 'muted') => { hint.textContent = t; hint.className = cls; };

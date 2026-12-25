@@ -181,7 +181,7 @@ async def main():
         await page.click('.popmenu >> text=Unfreeze'); await page.wait_for_timeout(300)
         assert not await page.evaluate(f"{A}.project.tracks[0].frozen")
         # Auto Vocal button in the FX panel (measures the track)
-        await page.click('.tl-row[data-track] [data-act=fx]'); await page.wait_for_selector('[data-autovocal]'); await page.click('[data-autovocal]')
+        await page.click('.tl-row[data-track] [data-act=fx]'); await page.click('.fxs [data-all]'); await page.wait_for_selector('[data-autovocal]'); await page.click('[data-autovocal]')
         await page.wait_for_selector('.clip-ai', timeout=15000); txt = await page.inner_text('.clip-ai'); assert 'Measured' in txt, txt
         await page.screenshot(path=os.path.join(SHOTS, 'v166-auto-vocal.png'))
         await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)

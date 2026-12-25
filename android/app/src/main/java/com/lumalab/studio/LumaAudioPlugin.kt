@@ -2,9 +2,13 @@ package com.lumalab.studio
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.Base64
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -24,6 +28,9 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
+import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * LumaAudio — native audio helpers for the LumaLab web studio.
@@ -230,6 +237,81 @@ class LumaAudioPlugin : Plugin() {
             val sustained = pm?.isSustainedPerformanceModeSupported == true
             if (sustained) { try { w.setSustainedPerformanceMode(on) } catch (_: Exception) { } }
             val res = JSObject(); res.put("active", on); res.put("sustained", sustained); call.resolve(res)
+        }
+    }
+
+    /**
+     * 1.7.0 bug reports: draw what the WebView shows right now into a JPEG (≤ 1080 px wide), returned as base64.
+     * Nothing is saved or sent; the report form decides what to do with it.
+     */
+    @PluginMethod
+    fun captureScreen(call: PluginCall) {
+        val act = activity ?: return call.reject("No activity")
+        act.runOnUiThread {
+            try {
+                val v = bridge.webView
+                val w = v.width
+                val h = v.height
+                if (w <= 0 || h <= 0) {
+                    call.reject("Nothing to capture")
+                    return@runOnUiThread
+                }
+                val scale = minOf(1f, 1080f / w)
+                val bw = maxOf(1, (w * scale).toInt())
+                val bh = maxOf(1, (h * scale).toInt())
+                val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                canvas.scale(scale, scale)
+                v.draw(canvas)
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                bmp.recycle()
+                val res = JSObject()
+                res.put("data", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                res.put("mime", "image/jpeg")
+                res.put("width", bw)
+                res.put("height", bh)
+                call.resolve(res)
+            } catch (e: Exception) {
+                call.reject("Capture failed: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * 1.7.0 bug-report fallback: opens the e-mail app (chooser) with the address, subject, text and — when given —
+     * the screenshot attached through the app's FileProvider (cache/bugreports/).
+     */
+    @PluginMethod
+    fun emailReport(call: PluginCall) {
+        val to = call.getString("to") ?: return call.reject("Missing address")
+        val subject = call.getString("subject") ?: ""
+        val text = call.getString("text") ?: ""
+        val image = call.getString("image") ?: ""
+        try {
+            val intent = Intent(Intent.ACTION_SEND)
+            intent.putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+            intent.putExtra(Intent.EXTRA_SUBJECT, subject)
+            intent.putExtra(Intent.EXTRA_TEXT, text)
+            if (image.isNotEmpty()) {
+                val dir = File(context.cacheDir, "bugreports")
+                dir.mkdirs()
+                val file = File(dir, "lumalab-screenshot.jpg")
+                file.writeBytes(Base64.decode(image, Base64.DEFAULT))
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                intent.type = "image/jpeg"
+                intent.putExtra(Intent.EXTRA_STREAM, uri)
+                intent.clipData = ClipData.newRawUri("screenshot", uri)
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else {
+                intent.type = "message/rfc822"
+            }
+            val chooser = Intent.createChooser(intent, "Send bug report")
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(chooser)
+            call.resolve()
+        } catch (e: Exception) {
+            call.reject("Could not open an e-mail app: ${e.message}")
         }
     }
 

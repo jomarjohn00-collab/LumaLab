@@ -100,8 +100,13 @@ const canvasBlob = (c, type, q) => new Promise(res => c.toBlob(b => res(b), type
 /** pick + crop an image; resolves to a Blob (WebP, or JPEG where WebP encoding isn't available) or null */
 export function pickAndCrop(kind) {
   return new Promise(resolve => {
-    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/jpeg,image/png,image/webp' });
-    inp.onchange = async () => { const f = inp.files[0]; if (!f) return resolve(null); const bad = imageFileError(f); if (bad) { toast(bad); return resolve(null); } resolve(await cropSheet(f, kind)); };
+    // 1.7.0: the input lives in the document while the picker is open (some Android WebViews drop a detached input's
+    // change event); `image/*` lets the Android photo picker / gallery / files app all offer pictures
+    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
+    inp.hidden = true; document.body.appendChild(inp);
+    const done = () => setTimeout(() => inp.remove(), 0);
+    inp.onchange = async () => { const f = inp.files[0]; done(); if (!f) return resolve(null); const bad = imageFileError(f); if (bad) { toast(bad); return resolve(null); } resolve(await cropSheet(f, kind)); };
+    inp.addEventListener('cancel', () => { done(); resolve(null); });
     inp.click();
   });
 }

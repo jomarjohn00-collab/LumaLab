@@ -17,6 +17,9 @@ export const SAFETY_CEILING_DB = -0.3;
 export const safetyLatency = sr => Math.max(4, Math.round(sr * 0.001)) / sr;
 export { fxSignature };
 
+/** 1.7.0 ducking amount 0..1 -> sidechain compressor settings (deeper and faster to react as the amount rises) */
+export const duckParams = d => { const a = Math.max(0, Math.min(1, d?.amount ?? 0.6)); return { threshold: -36 - a * 6, ratio: 2 + a * 14, attack: 6, release: 260 - a * 80 }; };
+
 export class MixGraph {
   /**
    * @param {object} o
@@ -108,7 +111,8 @@ export class MixGraph {
   _createStrip(track) {
     const ctx = this.ctx, s = { id: track.id };
     s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
-    s.post.connect(s.volume).connect(s.pan).connect(s.mute).connect(this.master.input);
+    // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
+    s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
     const fx = this.isFrozen(track) ? [] : track.fx; this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.latency;
     this.strips.set(track.id, s);
@@ -169,8 +173,9 @@ export class MixGraph {
       set(s.mute.gain, audible.has(t.id) ? 1 : 0);
     }
     for (const [id, s] of this.strips) if (!project.tracks.some(t => t.id === id)) {
-      disposeChain(s.chain); for (const c of s.retired || []) { clearTimeout(c.timer); disposeChain(c); } try { s.mute.disconnect(); s.input.disconnect(); } catch { /* */ }
+      disposeChain(s.chain); for (const c of s.retired || []) { clearTimeout(c.timer); disposeChain(c); } try { s.mute.disconnect(); s.input.disconnect(); s.ducker?.port.close?.(); s.ducker?.disconnect(); } catch { /* */ }
       this.strips.delete(id);
+      for (const o of this.strips.values()) if (o.duckKey === s.mute) { try { s.mute.disconnect(o.ducker, 0, 1); } catch { /* */ } o.duckKey = null; }
     }
     const m = this.master;
     if (m.sig !== fxSignature(project.master.fx)) this._rebuild(m, project.master.fx);
@@ -179,7 +184,40 @@ export class MixGraph {
     set(m.volume.gain, project.master.volume);
     this._syncMastering(project.mastering);
     this._wireSidechains();
+    this._syncDucking(project);
   }
+
+  /**
+   * 1.7.0 track ducking ("Duck under …" in the effects sheet): the track's post-FX signal runs through a sidechain
+   * compressor whose key is the other track's post-fader signal, so it dips whenever that track plays (real sidechain
+   * ducking, also in exports). The ducker is created the first time it is needed and crossfaded in/out (no click).
+   */
+  _syncDucking(project) {
+    const ctx = this.ctx, live = ctx instanceof AudioContext, t0 = when(ctx);
+    const ramp = (g, v) => { if (!live) { g.gain.value = v; return; } g.gain.cancelScheduledValues(t0); g.gain.setValueAtTime(g.gain.value, t0); g.gain.linearRampToValueAtTime(v, t0 + XFADE); };
+    const byId = new Map(project.tracks.map(t => [t.id, t]));
+    for (const t of project.tracks) {
+      const s = this.strips.get(t.id); if (!s) continue;
+      const src = t.duck?.source && t.duck.source !== t.id ? byId.get(t.duck.source) : null;
+      // refuse a loop (the key track is itself ducked under this one): Web Audio would silence the cycle
+      const want = src && src.duck?.source !== t.id ? this.strips.get(src.id) : null;
+      if (want && !s.ducker) {
+        s.ducker = new AudioWorkletNode(ctx, 'lumalab-fx', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { kind: 'sidechain', params: duckParams(t.duck) } });
+        s.duckG = ctx.createGain(); s.duckG.gain.value = 0; s.post.connect(s.ducker).connect(s.duckG).connect(s.volume);
+      }
+      if (s.ducker) {
+        s.ducker.port.postMessage({ params: duckParams(t.duck || {}) });
+        if (s.duckKey !== (want?.mute || null)) {
+          if (s.duckKey) { try { s.duckKey.disconnect(s.ducker, 0, 1); } catch { /* */ } }
+          s.duckKey = want?.mute || null; if (s.duckKey) s.duckKey.connect(s.ducker, 0, 1);
+        }
+        const on = !!want;
+        if (on !== !!s.duckOn) { s.duckOn = on; ramp(s.duckG, on ? 1 : 0); ramp(s.direct, on ? 0 : 1); }
+      }
+    }
+  }
+  /** is the track currently ducked under another track? (for tests / UI) */
+  duckingOf(trackId) { const s = this.strips.get(trackId); return s?.duckOn ? s.duckKey : null; }
 
   /** every effect instance (unwrapping auto-mix wrappers) with the strip it lives on */
   *instances() {

@@ -4,10 +4,20 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.6.8** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.7.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.7.0
+
+- **New track effects sheet**: tap a track's **FX n** chip and the effects slide up over the timeline (the transport keeps working, so you can play while you tweak). Track selector and close at the top, a preset-pack row (vocal styles + chains) and the effect slots in chain order with a **+** tile. Tapping a slot opens its panel: on/off, slot number, move / remove, a **live meter** (output spectrum, or gain reduction in dB, read from real AnalyserNodes on that effect while the song plays), a preset dropdown, a **ducking** dropdown and 2–3 big knobs (drag up/right, double-tap to reset).
+- **Ten new big-knob effects (all real DSP)**: Noise remover (Amount, Fade), De-esser (Amount, Tone), Chorus (Depth, Speed), EQ (Low, Mid, High), Filter (DJ cutoff, Resonance), Balancer (Amount, Volume), Reverb (Amount, Length, Darkness), M-Delay (Amount, Time, Feedback), Punch (Punch, Grit, Volume) and **Pitch correction** with Classic / Duet / Choir / Natural / Thin styles, a Strength knob, key + Major/Minor and a piano note picker that lights the scale and shows the note you sing. Every other effect in the library also opens in the sheet (first three settings as knobs, the rest under All settings).
+- **Ducking**: "Duck under <track>" runs the track through a sidechain compressor keyed by the other track's signal — real ducking, also in exports.
+- **Tracks get distinct colours** (purple, pink, cyan, …) and clips **no longer show the imported file's name** — just the waveform (a name you type in the Clip sheet still shows).
+- **Report a bug** (Settings → Help & feedback): describe the problem, add a picture or capture the app screen; the app version and device details are attached automatically and the report goes straight to the LumaLab inbox (falls back to your e-mail app with the screenshot attached when offline).
+- **Fixes**: the Account card no longer stacks your name and e-mail one letter per line; the Project settings rows always fit the screen (also with large system fonts); profile picture and cover uploads no longer fail with "You don't have permission to do that"; the maximized studio no longer slides under the status bar.
+- Database (optional): `supabase/migrations/20261227120000_v170_storage.sql` adds the missing owner read policy on the `avatars` bucket so older app versions can replace pictures too. 1.7.0 uploads work without it.
 
 ## What's new in 1.6.9
 

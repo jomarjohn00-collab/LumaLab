@@ -89,12 +89,16 @@ jobs:
           REL=$(ls android/app/build/outputs/apk/release/*.apk | head -n1)
           cp "$REL" "out/LumaLab-$V-release$SUFFIX.apk"
           cp android/app/build/outputs/bundle/release/app-release.aab "out/LumaLab-$V-release$SUFFIX.aab"
-          ls -la out
+          # 1.7.0: one clearly named APK anyone can install — the signed release APK when the keystore secrets exist,
+          # otherwise the debug-signed APK (installs on any Android 8.0+ phone; "unsigned" release APKs can't be installed)
+          mkdir -p out/install
+          if [ "$HAS_KEYSTORE" = "true" ]; then cp "$REL" "out/install/LumaLab-$V.apk"; else cp android/app/build/outputs/apk/debug/app-debug.apk "out/install/LumaLab-$V.apk"; fi
+          ls -la out out/install
           {
             echo "### LumaLab $V Android build"
             echo ""
             echo "| File | Size |"; echo "|---|---|"
-            for f in out/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+            for f in out/*.apk out/*.aab out/install/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
             echo ""
             [ "$HAS_KEYSTORE" = "true" ] && echo "Release APK/AAB are **signed** with the repository keystore." || echo "Release APK/AAB are **unsigned** (add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD secrets to sign). Install the debug APK for testing."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -102,6 +106,12 @@ jobs:
       - name: Remove keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/lumalab-release.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumalab-installable-apk
+          path: out/install/*.apk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:

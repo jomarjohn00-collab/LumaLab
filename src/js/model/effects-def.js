@@ -278,6 +278,55 @@ Object.assign(EFFECTS, {
   fuzz: { name: 'Fuzz', category: 'creative', tag: 'Drive', desc: 'Square-ish, buzzing fuzz.', params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), fuzz: P('Fuzz', 0, 1, 0.7, 0.01, '%', { pct: true }), tone: P('Tone', 500, 10000, 3000, 50, 'Hz', { log: true }), output: P('Output', -24, 6, 0, 0.5, 'dB'), mix: MIXP(1) } },
 });
 
+/* ======================= 1.7.0 Studio rack (the per-track effects sheet) ======================= */
+// Ten "big knob" effects for the track effects sheet: each shows 2-3 knobs (`knobs`) that drive real DSP built from the
+// existing engines (expander, split-band compressor, modulated delays, biquads, convolution reverb, transient shaper,
+// oversampled shaper, YIN/PSOLA auto-tune and harmony). `visual` picks the live meter in the sheet: 'spectrum' (output
+// spectrum from an AnalyserNode) or 'gr' (gain change, dB, measured from the effect's input and output).
+const K = (label, def) => P(label, 0, 1, def, 0.01, '', { knob: true });
+export const RACK_TYPES = ['noiseRemover', 'deEsser', 'chorusPro', 'eqTone', 'sweepFilter', 'balancer', 'roomVerb', 'mDelay', 'punch', 'tunePro'];
+export const TUNE_STYLES = [['classic', 'Classic'], ['duet', 'Duet'], ['choir', 'Choir'], ['natural', 'Natural'], ['thin', 'Thin']];
+Object.assign(EFFECTS, {
+  noiseRemover: { name: 'Noise remover', category: 'vocal', tag: 'Noise', worklet: true, rack: true, icon: 'noise', visual: 'gr', knobs: ['amount', 'fade'],
+    desc: 'Turns background noise down between phrases: a rumble cut plus a downward expander whose threshold and depth follow Amount; Fade sets how gently the noise fades out.',
+    params: { amount: K('Amount', 0.5), fade: K('Fade', 0.48) } },
+  deEsser: { name: 'De-esser', category: 'vocal', tag: 'De-esser', rack: true, icon: 'deess', visual: 'gr', knobs: ['amount', 'tone'],
+    desc: 'Split-band de-esser: only the sibilant band is compressed. Tone moves the band from 4 kHz (lisps, dark voices) to 10 kHz (airy "s").',
+    params: { amount: K('Amount', 0.5), tone: K('Tone', 0.5) } },
+  chorusPro: { name: 'Chorus', category: 'modulation', tag: 'Chorus', rack: true, icon: 'chorus', visual: 'spectrum', knobs: ['depth', 'speed'],
+    desc: 'Two modulated voices left and right for a wide, thick sound.',
+    params: { depth: K('Depth', 0.48), speed: K('Speed', 0.66) } },
+  eqTone: { name: 'EQ', category: 'eq', tag: 'EQ', rack: true, icon: 'eq', visual: 'spectrum', knobs: ['low', 'mid', 'high'],
+    desc: 'Three-band tone control: low shelf (120 Hz), mid bell (1.5 kHz) and high shelf (6 kHz).',
+    params: { low: P('Low', -12, 12, 0, 0.5, 'dB', { knob: true }), mid: P('Mid', -12, 12, 0, 0.5, 'dB', { knob: true }), high: P('High', -12, 12, 0, 0.5, 'dB', { knob: true }) } },
+  sweepFilter: { name: 'Filter', category: 'eq', tag: 'Filter', rack: true, icon: 'filter', visual: 'spectrum', knobs: ['cutoff', 'resonance'],
+    desc: 'DJ-style filter: centre = open, left = low-pass (darker), right = high-pass (thinner). Resonance adds a peak at the cutoff.',
+    params: { cutoff: K('Cutoff', 0.5), resonance: K('Resonance', 0.2) } },
+  balancer: { name: 'Balancer', category: 'dynamics', tag: 'Leveler', rack: true, icon: 'balancer', visual: 'gr', knobs: ['amount', 'volume'],
+    desc: 'Smooth vocal compressor that evens out loud and quiet words; the lost level is made up automatically. Volume trims the output (50 = 0 dB).',
+    params: { amount: K('Amount', 0.5), volume: K('Volume', 0.5) } },
+  roomVerb: { name: 'Reverb', category: 'reverb', tag: 'Reverb', rack: true, icon: 'reverb', visual: 'spectrum', knobs: ['amount', 'length', 'darkness'],
+    desc: 'Convolution reverb: Amount is the wet level, Length the decay and room size, Darkness rolls off the bright tail.',
+    params: { amount: K('Amount', 0.3), length: K('Length', 0.3), darkness: K('Darkness', 0.24) } },
+  mDelay: { name: 'M-Delay', category: 'delay', tag: 'Delay', rack: true, icon: 'delay', visual: 'spectrum', knobs: ['amount', 'time', 'feedback'],
+    desc: 'Stereo multi-echo that bounces left and right; the repeats get darker as they fade.',
+    params: { amount: K('Amount', 0.25), time: K('Time', 0.35), feedback: K('Feedback', 0.35) } },
+  punch: { name: 'Punch', category: 'dynamics', tag: 'Punch', worklet: true, rack: true, icon: 'punch', visual: 'gr', knobs: ['punch', 'grit', 'volume'],
+    desc: 'Transient shaper for more attack, plus level-matched saturation (Grit) and an output trim (Volume, 50 = 0 dB).',
+    params: { punch: K('Punch', 0.39), grit: K('Grit', 0), volume: K('Volume', 0.54) } },
+  tunePro: { name: 'Pitch correction', category: 'vocal', tag: 'Auto-tune', worklet: true, rack: true, icon: 'tune', visual: 'pitch', knobs: ['strength'],
+    desc: 'Real-time pitch correction to a key and scale. Classic = hard, modern tune; Natural = slow and transparent; Duet adds a harmony a third above; Choir stacks harmonies; Thin = brighter, smaller voice.',
+    params: { style: CHOICE('Style', TUNE_STYLES, 'classic'), strength: K('Strength', 0.8), key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0), scale: CHOICE('Scale', [['major', 'Major'], ['minor', 'Minor']], 'major') } },
+});
+/** pitch-correction style -> the real engine settings (auto-tune + harmony + tone) */
+export function tuneStyle(style, strength = 0.8) {
+  const s = Math.max(0, Math.min(1, strength));
+  const base = { classic: { speed: 4 + (1 - s) * 30, humanize: 0, formant: 0 }, natural: { speed: 70 + (1 - s) * 110, humanize: 0.55, formant: 0 },
+    duet: { speed: 18, humanize: 0.2, formant: 0 }, choir: { speed: 18, humanize: 0.25, formant: 0 }, thin: { speed: 24, humanize: 0.1, formant: 2.6 } }[style] || { speed: 20, humanize: 0, formant: 0 };
+  const harmony = style === 'duet' ? { thirdUp: 0.55, width: 0.7 } : style === 'choir' ? { thirdUp: 0.42, fifthUp: 0.34, octaveDown: 0.32, octaveUp: 0.16, width: 1 } : null;
+  return { ...base, strength: s, harmony, highpass: style === 'thin' ? 260 : 0 };
+}
+
 // Every effect gets a wet/dry Mix. Effects that have no mix of their own get one that the engine applies around them
 // (dry path delayed by the effect's latency) — `autoMix`.
 for (const d of Object.values(EFFECTS)) if (!d.params.mix) { d.params.mix = MIXP(1); d.autoMix = true; }
@@ -358,6 +407,18 @@ const PRE = {
   fuzz: { Vintage: { fuzz: 0.6, tone: 2500 }, Buzz: { fuzz: 0.95, tone: 5000 } },
 };
 function AUTOTUNE_PRESETS_REF() { return null; } // filled after AUTOTUNE_PRESETS is defined (below)
+Object.assign(PRE, {
+  noiseRemover: { Light: { amount: 0.3, fade: 0.6 }, Studio: { amount: 0.5, fade: 0.48 }, 'Noisy room': { amount: 0.8, fade: 0.3 } },
+  deEsser: { Soft: { amount: 0.3, tone: 0.55 }, Standard: { amount: 0.55, tone: 0.5 }, 'Bright voice': { amount: 0.7, tone: 0.75 } },
+  chorusPro: { Subtle: { depth: 0.25, speed: 0.3 }, Wide: { depth: 0.6, speed: 0.45 }, Wobble: { depth: 0.85, speed: 0.85 } },
+  eqTone: { 'Vocal presence': { low: -2, mid: 1.5, high: 3 }, Warm: { low: 3, mid: 0, high: -2 }, 'Thin out': { low: -8, mid: 1, high: 2 } },
+  sweepFilter: { 'Low-pass': { cutoff: 0.25, resonance: 0.3 }, 'High-pass': { cutoff: 0.72, resonance: 0.2 }, Telephone: { cutoff: 0.78, resonance: 0.6 } },
+  balancer: { Gentle: { amount: 0.3, volume: 0.5 }, Vocal: { amount: 0.55, volume: 0.5 }, Upfront: { amount: 0.85, volume: 0.55 } },
+  roomVerb: { Room: { amount: 0.22, length: 0.18, darkness: 0.3 }, Hall: { amount: 0.32, length: 0.6, darkness: 0.25 }, Dark: { amount: 0.38, length: 0.45, darkness: 0.8 } },
+  mDelay: { Slap: { amount: 0.2, time: 0.08, feedback: 0 }, Eighth: { amount: 0.25, time: 0.26, feedback: 0.35 }, Dreamy: { amount: 0.35, time: 0.55, feedback: 0.6 } },
+  punch: { Tight: { punch: 0.6, grit: 0.1, volume: 0.5 }, Grit: { punch: 0.4, grit: 0.6, volume: 0.5 }, Smash: { punch: 0.8, grit: 0.45, volume: 0.48 } },
+  tunePro: { 'Hard tune': { style: 'classic', strength: 1 }, Natural: { style: 'natural', strength: 0.6 }, Duet: { style: 'duet', strength: 0.8 }, Choir: { style: 'choir', strength: 0.8 } },
+});
 export const FX_PRESETS = PRE;
 
 export function defaultParams(type) {

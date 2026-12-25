@@ -58,7 +58,7 @@ export const profiles = {
   async uploadAvatar(uid, file) {
     if (file.size > 2 * 1024 * 1024) throw new Error('Pick an image under 2 MB');
     const c = await client(), path = `${uid}/avatar-${Date.now()}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
-    ok(await c.storage.from('avatars').upload(path, file, { upsert: true, contentType: file.type }));
+    ok(await c.storage.from('avatars').upload(path, file, { upsert: false, contentType: file.type })); // 1.7.0: upsert needs a SELECT policy the bucket doesn't have
     return c.storage.from('avatars').getPublicUrl(path).data.publicUrl;
   },
 };

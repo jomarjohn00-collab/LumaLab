@@ -177,11 +177,26 @@ export async function withBadges(rows, idKey = 'id') {
 }
 export const forgetBadges = id => bcache.delete(id);
 const sb = async () => client();
-const upload = async (bucket, uid, name, blob, type) => {
-  const c = await sb(), path = `${uid}/${name}`;
-  ok(await c.storage.from(bucket).upload(path, blob, { upsert: true, contentType: type }));
-  return c.storage.from(bucket).getPublicUrl(path).data.publicUrl;
-};
+/**
+ * 1.7.0 fix for "You don't have permission to do that" on profile picture / cover uploads: `upsert: true` makes Supabase
+ * Storage write with INSERT … ON CONFLICT DO UPDATE, which also needs SELECT + UPDATE rights on storage.objects — the
+ * avatars bucket only had INSERT/UPDATE policies for the owner's folder and no SELECT policy, so every upsert upload was
+ * refused by Row Level Security. Every upload already gets a fresh file name, so it is a plain INSERT now (allowed by
+ * "avatars: write own"); a name clash retries once with another name. (supabase/migrations/…_v170_storage.sql also adds
+ * the missing owner SELECT policy, for older app versions that still upsert.)
+ */
+export async function uploadPublicImage(bucket, uid, name, blob, type) {
+  const c = await sb();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const path = `${uid}/${attempt ? name.replace(/(\.[a-z0-9]+)$/i, `-${Math.random().toString(36).slice(2, 7)}$1`) : name}`;
+    const r = await c.storage.from(bucket).upload(path, blob, { upsert: false, contentType: type || blob.type || 'image/jpeg', cacheControl: '31536000' });
+    if (r.error && attempt === 0 && /already exists|duplicate|409/i.test(`${r.error.message} ${r.error.statusCode || r.error.status || ''}`)) continue;
+    ok(r);
+    return c.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+  }
+  throw new Error('Upload failed');
+}
+const upload = (bucket, uid, name, blob, type) => uploadPublicImage(bucket, uid, name, blob, type);
 export const artists = {
   async privileges() { try { const r = await (await sb()).rpc('my_privileges'); return r.error ? {} : r.data || {}; } catch { return {}; } },
   /** asks the database to apply the owner's privileges; it only does anything for the owner's verified account */
