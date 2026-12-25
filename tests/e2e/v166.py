@@ -184,6 +184,36 @@ async def main():
         await page.click('.tl-row[data-track] [data-act=fx]'); await page.wait_for_selector('[data-autovocal]'); await page.click('[data-autovocal]')
         await page.wait_for_selector('.clip-ai', timeout=15000); txt = await page.inner_text('.clip-ai'); assert 'Measured' in txt, txt
         await page.screenshot(path=os.path.join(SHOTS, 'v166-auto-vocal.png'))
+        await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
+        while await page.locator('.sheet-close').count(): await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(250)
+        # ---- Lyrics tab: full-screen editor, ruler + transport stay, autosaves in the project, assistant (offline rhymes + honest AI state)
+        tabs = await page.evaluate("[...document.querySelectorAll('.st-top [data-mode]')].map(b => b.dataset.mode)"); assert tabs == ['tracks', 'lyrics', 'project'], tabs
+        await page.click('[data-mode=lyrics]'); await page.wait_for_selector('.ly-text')
+        ph = await page.get_attribute('.ly-text', 'placeholder'); assert ph == 'Add lyrics/notes here...', ph
+        await page.screenshot(path=os.path.join(SHOTS, 'v166-lyrics-empty.png'))
+        for sel in ['.ly-ruler canvas', '[data-act=rec]', '[data-act=play]', '[data-act=undo]', '[data-act=redo]', '.ly-assist']: assert await page.locator(sel).first.is_visible(), sel
+        await page.fill('.ly-text', ''); await page.type('.ly-text', 'Sa ilalim ng buwan\nWalking alone tonight')
+        ly = await page.evaluate(f"{A}.project.lyrics"); assert ly == 'Sa ilalim ng buwan\nWalking alone tonight', ly
+        await page.evaluate("window.__lumalab.engine.seek(4)"); await page.wait_for_timeout(200)
+        await page.click('.ly-assist'); await page.wait_for_selector('.lyas [data-rhymes] .chip')
+        w = await page.input_value('.lyas [data-word]'); chips = await page.evaluate("[...document.querySelectorAll('.lyas [data-rhymes] .chip')].map(b => b.textContent)"); print('  rhymes for', w, chips[:8])
+        assert w == 'tonight' and 'light' in chips, chips
+        await page.wait_for_function("!/Checking/.test(document.querySelector('[data-aistate]').textContent)", timeout=10000)
+        ai = await page.inner_text('[data-aistate]'); print('  AI state:', ai); assert 'not configured' in ai or 'Sign in' in ai or 'Connected' in ai
+        if 'Connected' not in ai: assert await page.locator('[data-ai=next]').is_disabled()
+        await page.screenshot(path=os.path.join(SHOTS, 'v166-lyrics-assistant.png'))
+        await page.click('.lyas [data-ins=light]'); await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
+        ly = await page.evaluate(f"{A}.project.lyrics"); assert ly.endswith('light'), ly
+        await page.screenshot(path=os.path.join(SHOTS, 'v166-lyrics.png'))
+        await page.click('[data-act=undo]'); await page.wait_for_timeout(300); assert not (await page.evaluate(f"{A}.project.lyrics")).endswith('light')
+        # saved with the project (autosave path)
+        saved = await page.evaluate(f"(async () => {{ const st = await import('./js/state.js'); await st.saveProject(); const all = await window.__lumalab.store.listProjects(); return all.find(x => x.id === {A}.project.id)?.lyrics; }})()"); assert saved and saved.startswith('Sa ilalim'), saved
+        # ---- Project tab
+        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view')
+        rows = await page.evaluate("[...document.querySelectorAll('.pj-row span')].map(s => s.textContent)"); print('  project rows', rows); assert 'Tempo' in rows and 'Mastering' in rows and 'Lyrics' in rows
+        await page.screenshot(path=os.path.join(SHOTS, 'v166-project-tab.png'))
+        m0 = await page.evaluate("window.__lumalab.engine.metronome"); await page.click('.pj-row[data-act=metro]'); assert await page.evaluate("window.__lumalab.engine.metronome") != m0
+        await page.click('[data-mode=tracks]'); await page.wait_for_selector('.tl-row[data-track]')
         errs = [e for e in errors if 'favicon' not in e]
         print('errors:', errs); assert not errs, errs
         await b.close()

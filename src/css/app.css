@@ -703,3 +703,21 @@ body.studio-max .st-body { flex: 1; min-height: 0; }
 .fx-chip.frozen svg { width: 13px; height: 13px; }
 .clip-ai { display: grid; gap: 12px; } .clip-ai ul { margin: 8px 0; padding-left: 18px; display: grid; gap: 4px; }
 .clip.sel .clip-name { max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- v1.6.6 studio tabs: Lyrics + Project ---- */
+.st-main.alt-view { overflow: hidden; }
+.lyrics-view { position: relative; display: flex; flex-direction: column; height: 100%; background: #000; }
+.ly-ruler { position: relative; height: 30px; flex: none; border-bottom: 1px solid #1c1c1c; touch-action: none; cursor: ew-resize; }
+.ly-ruler canvas { width: 100%; height: 100%; display: block; }
+.ly-ruler .ly-dot { position: absolute; left: 50%; bottom: -4px; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: #fff; }
+.ly-text { flex: 1; width: 100%; resize: none; border: 0; outline: none; background: #000; color: #f2f2f2; padding: 22px 20px 90px; font: 500 calc(18px * var(--fs, 1))/1.6 inherit; font-family: inherit; }
+.ly-text::placeholder { color: #8a8f98; text-align: center; }
+.ly-text:placeholder-shown { padding-top: 40vh; }
+.ly-assist { position: absolute; left: 14px; bottom: 14px; display: inline-flex; align-items: center; gap: 10px; padding: 11px 18px; border-radius: 999px; background: #1a1a1d; border: 1px solid #2a2a2e; color: #fff; font-weight: 700; font-size: calc(15px * var(--fs, 1)); box-shadow: 0 6px 20px rgba(0,0,0,.6); }
+.ly-assist svg { width: 20px; height: 20px; color: var(--accent, #f31b2c); }
+.lyas { display: grid; gap: 12px; } .lyas .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .lyas b svg { width: 16px; height: 16px; vertical-align: -3px; }
+.ly-ai { white-space: pre-wrap; font: inherit; font-size: 14px; background: #0c0c0c; border: 1px solid #222; border-radius: 12px; padding: 10px; max-height: 40vh; overflow: auto; }
+.project-view { height: 100%; overflow: auto; padding: 14px 16px 40px; display: grid; align-content: start; gap: 6px; background: #000; }
+.project-view h2 { margin: 4px 0 8px; }
+.pj-row { display: flex; align-items: center; gap: 10px; padding: 14px 14px; border-radius: 14px; background: #111; border: 1px solid #1f1f1f; color: #fff; text-align: left; }
+.pj-row span { flex: 1; font-weight: 600; } .pj-row b { color: #bdbdbd; font-weight: 600; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pj-row svg { width: 16px; height: 16px; opacity: .6; }

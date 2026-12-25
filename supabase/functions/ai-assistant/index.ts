@@ -15,6 +15,8 @@ const TASKS: Record<string, string> = {
   explain: 'Explain the named audio effect or term simply, what its parameters do, and typical vocal settings.',
   organize: 'Suggest how to organize this project: track names, colours, order, grouping and a session checklist.',
   free: 'Answer the user\'s music-production question.',
+  // 1.6.6 Lyrics Assistant (studio Lyrics tab)
+  lyrics: 'Help write song lyrics: suggest rhymes, next lines or rewrites exactly as asked, in the same language as the user\'s lyrics (English, Filipino or Taglish). Reply with the lyric lines only, no commentary.',
   // 1.6.5 LUMA FX AI: machine-readable chain; the app validates every type/param against its own catalogue
   fxchain: 'Design a LumaLab effect chain for the requested sound. Reply with ONLY minified JSON, no prose, shaped {"chain":[{"type":"<effect id>","params":{"<param>":<number|string>},"why":"<one sentence>"}],"notes":"<optional one sentence>"}. Use only effect ids and parameter names listed in context.effects, at most 8 effects, in signal-flow order (cleanup, pitch, EQ/dynamics, character, modulation, delay, reverb, limiter). If context.analysis exists it holds real measurements of the track (dBFS, Hz); use them, otherwise do not claim anything about the audio.',
 };

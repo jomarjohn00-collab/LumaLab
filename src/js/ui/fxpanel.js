@@ -228,7 +228,7 @@ export { $$ };
 /** 1.6.6 Auto Vocal: measure the track's recording (up to 60 s), build the chain from the numbers, show why, apply */
 async function autoVocal(targetId, onDone) {
   const t = targetOf(targetId); if (!t) return;
-  toast('Analyzing the recording…', 8000);
+  toast('Analyzing the recording…', 2500);
   try {
     const { measureTrack } = await import('./fxai.js'), { autoVocalChain } = await import('../model/autovocal.js');
     const a = await measureTrack(targetId); if (!a) return toast('Record or import audio on this track first');

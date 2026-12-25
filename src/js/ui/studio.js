@@ -18,6 +18,7 @@ import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { autoMeasureMastering, renderFreeze } from '../audio/render.js';
 import { openClipMore, openClipAI } from './cliptools.js';
+import { renderLyrics, renderProjectPanel, drawLyricsRuler } from './lyrics.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
@@ -47,8 +48,9 @@ export function mountStudio(container) {
       <button class="icon-btn" data-act="save" title="Save project" aria-label="Save">${icon('check')}</button>
       <button class="st-title" data-act="rename" title="Rename project"></button>
       <div class="seg glass" role="tablist">
-        <button data-mode="tracks" role="tab" aria-label="Tracks">${icon('studio')}</button>
-        <button data-mode="mixer" role="tab" aria-label="Mixer">${icon('mixer')}</button>
+        <button data-mode="tracks" role="tab" aria-label="Tracks" title="Tracks">${icon('wave')}</button>
+        <button data-mode="lyrics" role="tab" aria-label="Lyrics" title="Lyrics & notes">${icon('feather')}</button>
+        <button data-mode="project" role="tab" aria-label="Project settings" title="Project settings">${icon('hexagon')}</button>
       </div>
       <div class="collab" data-collab hidden></div>
       <button class="icon-btn" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}</button>
@@ -144,7 +146,10 @@ export function refreshStudio() {
 
 function renderMain() {
   const main = $('#st-main', root);
+  main.classList.toggle('alt-view', mode === 'lyrics' || mode === 'project');
   if (mode === 'mixer') return renderMixer(main);
+  if (mode === 'lyrics') return renderLyrics(main);
+  if (mode === 'project') return renderProjectPanel(main);
   const p = app.project, HW = headW();
   const dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
@@ -230,6 +235,7 @@ function drawClipOverlay(cv, c) {
 }
 
 function placePlayhead() {
+  if (mode === 'lyrics') { drawLyricsRuler(); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(engine.position); }
   const ph = $('#playhead', root); if (!ph) return;
   if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
@@ -440,7 +446,7 @@ async function onClick(e) {
     case 'start': followScroll = true; engine.seek(0); placePlayhead(); $('#tl', root) && ($('#tl', root).scrollLeft = 0); return;
     case 'undo': { const l = undo(); if (l) toast(`Undo: ${l}`); return; }
     case 'redo': { const l = redo(); if (l) toast(`Redo: ${l}`); return; }
-    case 'metro': engine.setMetronome(!engine.metronome); renderHeader(); toast(engine.metronome ? 'Metronome on' : 'Metronome off', 1200); return;
+    case 'metro': engine.setMetronome(!engine.metronome); renderHeader(); if (mode === 'project') renderMain(); toast(engine.metronome ? 'Metronome on' : 'Metronome off', 1200); return;
     case 'mixer': mode = mode === 'mixer' ? 'tracks' : 'mixer'; renderHeader(); renderMain(); updateClipbar(); return;
     case 'save': await saveProject(); toast('Project saved'); return;
     case 'rename': { const n = await prompt('Rename project', app.project.name); if (n) commit('Rename project', p => (p.name = n)); return; }
@@ -450,8 +456,8 @@ async function onClick(e) {
     case 'bpm': return editTempo();
     case 'sig': return editSignature();
     case 'key': return editKey();
-    case 'countin': app.saveSettings({ countIn: (app.settings.countIn + 1) % 3 }); renderHeader(); return;
-    case 'snap': app.saveSettings({ snap: !app.settings.snap }); renderHeader(); return;
+    case 'countin': app.saveSettings({ countIn: (app.settings.countIn + 1) % 3 }); renderHeader(); if (mode === 'project') renderMain(); return;
+    case 'snap': app.saveSettings({ snap: !app.settings.snap }); renderHeader(); if (mode === 'project') renderMain(); return;
     case 'loop': return toggleLoop();
     case 'input': return openInputSheet();
     case 'selfx': return app.selectedTrack && openFxPanel(app.selectedTrack);
@@ -474,6 +480,7 @@ async function onClick(e) {
     case 'arm': selectTrack(t.id, false); return t.type === 'audio' ? openInputSheet() : editTrackPattern(t);
     case 'trackmenu': selectTrack(t.id, false); return trackMenu(b, t);
     case 'masterfx': return openFxPanel('master');
+    case 'lyricstab': mode = 'lyrics'; renderHeader(); renderMain(); updateClipbar(); return;
   }
 }
 

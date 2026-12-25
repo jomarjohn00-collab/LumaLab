@@ -60,7 +60,7 @@ async def main():
             await page.click('.tl-row[data-track] [data-act=fx]'); await page.wait_for_timeout(500)
             await shot('fx')
             await page.click('.sheet-close'); await page.wait_for_timeout(200)
-            await page.click('[data-mode=mixer]'); await page.wait_for_timeout(500)
+            await page.click('[data-act=mixer]'); await page.wait_for_timeout(500)
             await shot('mixer')
             await page.click('[data-mode=tracks]')
             for v in ['projects', 'effects', 'mastering', 'settings']:

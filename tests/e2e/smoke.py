@@ -89,7 +89,7 @@ async def main():
         # playback with all fx
         await step('play', page.click('[data-act=play]')); await page.wait_for_timeout(1500)
         pos = await page.evaluate("window.__lumalab.engine.position"); assert pos > 0.5, pos
-        await page.click('[data-mode=mixer]'); await page.wait_for_timeout(600)
+        await page.click('[data-act=mixer]'); await page.wait_for_timeout(600)
         await page.screenshot(path=os.path.join(SHOTS, 'mixer.png'))
         await page.click('[data-act=play]')
         await page.click('[data-mode=tracks]')

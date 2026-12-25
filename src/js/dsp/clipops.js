@@ -136,7 +136,8 @@ export function clipStats(chans, sr) {
 /** "AI" auto-clean decision from the measurements: denoise only when the noise is audible, then peak-normalise */
 export function autoCleanPlan(st) {
   const plan = [], why = [];
-  if (st.noiseFloorDb > -62 && st.snrDb < 45) {
+  // a floor above -25 dBFS is the music itself (sustained sound), not background noise
+  if (st.noiseFloorDb > -62 && st.noiseFloorDb < -25 && st.snrDb < 45) {
     const amount = Math.max(0.3, Math.min(1, (45 - st.snrDb) / 25));
     plan.push(['denoise', { amount, reductionDb: st.snrDb < 25 ? -22 : -16 }]);
     why.push(`Background noise measured at ${st.noiseFloorDb.toFixed(0)} dBFS (${st.snrDb.toFixed(0)} dB below the voice) — noise reduction ${Math.round(amount * 100)} %.`);
