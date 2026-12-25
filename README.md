@@ -4,10 +4,20 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.6.7** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.6.8** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.6.8
+
+- **Artist profiles**: cover image and profile picture (cropped and previewed before upload), display name, @username, artist name, location, bio, accent colour, joined date and real follower / following / published counts, with **Overview, Music, Projects, Portfolio and About** tabs. Publish songs (audio + artwork + description) that play right on the profile, and add releases, production credits, compositions, beat collections and links.
+- **"What do you do in music?"** at sign-up (and once after sign-in for existing accounts): 25 roles from Singer and Rapper to Mixing Engineer and DJ, shown as tags and editable any time. These are self-descriptions, not verification.
+- **Official badges** beside names everywhere — Founder / Owner, Administrator, Moderator, Official Staff, seven verified identities, eight community awards and eight music specialties — each with its own colour and shape. Tap one for its category, who issued it, when, and its status.
+- **Verification**: apply as an Artist, Producer, Musician, Vocalist, Songwriter or Audio Engineer; LumaLab administrators approve or reject, and approval issues the badge. Admins manage badges from a profile's ⋮ menu; only the owner can appoint administrators, moderators and staff, and only the owner's verified account can hold the Founder badge.
+- **Followers**: private accounts with follow requests to approve, "who can follow me", hidden follower lists, projects or activity, blocked accounts list. Counts always come straight from the database.
+- **Discover Artists** (the Discover tab): filter Singers, Rappers, Guitarists, Drummers, Pianists, Producers, Beatmakers, DJs, Verified Artists and Rising Stars, and search by @username, artist name, specialty or genre.
+- Database update: run `supabase/migrations/20261225120000_v168_profiles.sql` (after the 1.5.0 and 1.6.5 migrations) in the Supabase SQL editor.
 
 ## What's new in 1.6.7
 

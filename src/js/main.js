@@ -16,7 +16,7 @@ import { parseRoute, storedSessionUsable } from './model/social-rules.js';
 // phone: bottom bar Home · Library · (+) Create · Studio · Mastering; tablet/desktop sidebar shows every screen
 const NAV = [
   ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
-  ['effects', 'Effects', 'fx'], ['splitter', 'Splitter', 'stems'], ['mastering', 'Mastering', 'master'], ['people', 'Search', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
+  ['effects', 'Effects', 'fx'], ['splitter', 'Splitter', 'stems'], ['mastering', 'Mastering', 'master'], ['people', 'Discover', 'search'], ['inbox', 'Inbox', 'bell'], ['account', 'Account', 'user'], ['settings', 'Settings', 'settings'],
 ];
 const social = () => import('./ui/social.js'); // social/cloud screens load only when opened
 const splitterUi = () => import('./ui/splitter.js'); // Splitter (and its worker/model) loads only when opened
@@ -73,11 +73,11 @@ async function boot() {
     if (authInUrl) { try { const { auth } = await import('./cloud.js'); restored = !!(await auth.session()); } catch (e) { console.warn('sign-in from URL failed', e); } }
     else restored = hasStoredSession();
     import('./ui/account.js').then(m => m.initAuthListener());
-    if (restored) social().then(m => m.startBadge()).catch(() => { });
+    if (restored) { social().then(m => m.startBadge()).catch(() => { }); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); } // 1.6.8: owner privileges are applied by the database; roles asked once
   }
   app.addEventListener('navigate', e => navigate(e.detail));
   app.addEventListener('readonly', () => toast('You are a Viewer on this project — duplicate it from the Library to edit a copy'));
-  app.addEventListener('signedin', () => social().then(m => m.startBadge()));
+  app.addEventListener('signedin', () => { social().then(m => m.startBadge()); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); });
   app.addEventListener('signedout', () => social().then(m => m.stopBadge()));
   app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });

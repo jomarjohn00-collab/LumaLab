@@ -16,3 +16,4 @@ for f in supabase/migrations/*.sql supabase/migrations/*.sql; do psql -f "$f" 2>
 psql -f supabase/schema.sql 2>&1 | grep -v NOTICE || true   # the combined schema must also apply on top
 psql -f tests/sql/v150_social.test.sql
 psql -f tests/sql/v165_verified.test.sql
+psql -f tests/sql/v168_profiles.test.sql

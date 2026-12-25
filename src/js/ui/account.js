@@ -62,6 +62,7 @@ async function renderSignedOut(el, body) {
     up: `<label class="ctl"><span>Username</span><input class="field" name="username" pattern="[A-Za-z0-9_.]{3,24}" title="3–24 letters, numbers, _ or ." autocomplete="username" required></label>
       <label class="ctl"><span>Email</span><input class="field" type="email" name="email" autocomplete="email" required></label>
       <label class="ctl"><span>Password (8+ characters)</span><input class="field" type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+      <h4 class="rp-title">What do you do in music?</h4><div data-roles></div>
       <div class="row-end"><button class="btn primary">Create account</button></div>`,
     reset: `<p class="small muted">We'll email you a link to set a new password.</p><label class="ctl"><span>Email</span><input class="field" type="email" name="email" autocomplete="email" required></label>
       <div class="row-end"><button class="btn primary">Send reset link</button></div>`,
@@ -72,6 +73,8 @@ async function renderSignedOut(el, body) {
     <form class="dlg" data-f>${f[mode]}</form><div data-msg></div>
     <p class="small muted">An account lets you keep projects in the cloud, open them on other devices, invite collaborators and use the AI assistant. Recording and editing never need an account.</p></section>${aiCard()}`;
   bindAi(body);
+  let roleMod = null;
+  if (mode === 'up') { roleMod = await import('./artist.js'); const r = $('[data-roles]', body); if (r) { r.innerHTML = roleMod.rolePickerHtml([]); roleMod.bindRolePicker(r); } }
   body.onclick = async e => {
     const m = e.target.closest('[data-mode]'); if (m) { el.dataset.authmode = m.dataset.mode; return renderSignedOut(el, body); }
     if (e.target.closest('[data-google]')) { try { await auth.google(); } catch (err) { toast(err.message); } }
@@ -82,7 +85,7 @@ async function renderSignedOut(el, body) {
     try {
       if (mode === 'in') { await auth.signIn(fm.email.value.trim(), fm.password.value); toast('Signed in'); return mountAccount(el); }
       if (mode === 'up') {
-        const r = await auth.signUp(fm.email.value.trim(), fm.password.value, fm.username.value.trim());
+        const r = await auth.signUp(fm.email.value.trim(), fm.password.value, fm.username.value.trim(), roleMod ? roleMod.pickedRoles(body) : []);
         if (r.session) { toast('Account created'); return mountAccount(el); }
         msg.innerHTML = `<p class="ok">Check <b>${esc(fm.email.value)}</b> for a verification link, then sign in. <button class="btn ghost sm" data-resend="${esc(fm.email.value.trim())}">Resend email</button></p>`;
       }
@@ -99,7 +102,7 @@ async function renderSignedIn(el, body, user) {
   body.innerHTML = `${prof && !prof.username ? `<section class="card banner-note"><b>Choose a username</b><p class="small muted">People find and invite you by your @username. Your e-mail is never shown to anyone.</p></section>` : ''}<section class="card glass profile">
       <div class="prof-top"><label class="avatar" title="Change profile picture">${prof?.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="">` : icon('user')}<input type="file" accept="image/png,image/jpeg,image/webp" hidden data-avatar></label>
         <div><b>${esc(prof?.display_name || prof?.username || user.email)}</b><small class="muted">${prof?.username ? '@' + esc(prof.username) + ' · ' : ''}${esc(user.email)} (only you see this) · ${verified ? 'verified' : '<span class="warn">not verified</span>'}</small></div>
-        ${prof?.username ? `<button class="btn ghost sm" data-viewprofile>View profile</button>` : ''}</div>
+        ${prof?.username ? `<button class="btn ghost sm" data-viewprofile>View profile</button>` : ''}${prof && 'musician_roles' in prof ? `<button class="btn primary sm" data-artist-edit>Edit artist profile</button>` : ''}</div>
       <form class="dlg" data-prof>
         <div class="two"><label class="ctl"><span>Username <small data-uhint class="muted">3–20 · a–z 0–9 _ .</small></span><input class="field" name="username" value="${esc(prof?.username || '')}" maxlength="21" autocapitalize="off" autocomplete="username" spellcheck="false" placeholder="yourname"></label>
         <label class="ctl"><span>Display name</span><input class="field" name="display_name" value="${esc(prof?.display_name || '')}" maxlength="60"></label></div>
@@ -148,6 +151,7 @@ async function renderSignedIn(el, body, user) {
   };
   const bio = $('[data-prof] [name=bio]', body); if (bio) bio.oninput = () => { $('[data-biocount]', body).textContent = `${bio.value.length}/300`; };
   $('[data-viewprofile]', body)?.addEventListener('click', () => app.emit('navigate', { view: 'profile', route: { view: 'profile', username: prof.username } }));
+  $('[data-artist-edit]', body)?.addEventListener('click', async () => (await import('./artist.js')).editProfileSheet(() => mountAccount(el))); // 1.6.8
   $('[data-prof]', body).onsubmit = async e => {
     e.preventDefault(); const f = e.target, un = normalizeUsername(f.username.value);
     if (un && un !== (prof?.username || '').toLowerCase()) { const bad = usernameError(un); if (bad) return toast(bad); }

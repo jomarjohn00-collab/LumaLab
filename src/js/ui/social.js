@@ -35,8 +35,18 @@ const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT) || '
 const saveRecent = q => localStorage.setItem(RECENT, JSON.stringify(pushRecent(recent(), q)));
 
 export async function mountPeople(el) {
-  el.innerHTML = `<div class="people"><div class="sec-head"><h1>People</h1></div><div data-body><p class="muted">Loading…</p></div></div>`;
-  const body = $('[data-body]', el), u = await gate(body, 'Finding people'); if (!u) return;
+  el.innerHTML = `<div class="people"><div class="sec-head"><h1>Discover Artists</h1><button class="btn ghost sm" data-ppl-search>${icon('search')} People search</button></div><div data-body><p class="muted">Loading…</p></div></div>`;
+  const body = $('[data-body]', el), u = await gate(body, 'Discover Artists'); if (!u) return;
+  $('[data-ppl-search]', el).onclick = () => mountPeopleSearch(el);
+  const m = await import('./artist.js'); // 1.6.8
+  return m.mountDiscover(el, body, u);
+}
+
+/** the 1.5 people search (by @username or name), still one tap away from Discover */
+async function mountPeopleSearch(el) {
+  el.innerHTML = `<div class="people"><div class="sec-head"><h1>People</h1><button class="btn ghost sm" data-disc>Discover artists</button></div><div data-body></div></div>`;
+  $('[data-disc]', el).onclick = () => mountPeople(el);
+  const body = $('[data-body]', el);
   body.innerHTML = `<label class="searchbar">${icon('search')}<input class="field" type="search" data-q placeholder="Search by @username or name" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>
     <div data-recent></div><div class="plist" data-results></div><div class="row-center"><button class="btn ghost sm" data-more hidden>Load more</button></div>`;
   const inp = $('[data-q]', body), res = $('[data-results]', body), more = $('[data-more]', body), rec = $('[data-recent]', body);
@@ -76,7 +86,7 @@ async function personAction(e, refresh) {
   const f = e.target.closest('[data-follow]');
   if (f) {
     e.stopPropagation(); f.disabled = true;
-    try { if (f.dataset.on === '1') await people.unfollow(f.dataset.follow); else await people.follow(f.dataset.follow); const on = f.dataset.on !== '1'; f.dataset.on = on ? 1 : 0; f.textContent = on ? 'Following' : 'Follow'; f.className = `btn sm ${on ? 'ghost' : 'primary'}`; }
+    try { if (f.dataset.on === '1') await people.unfollow(f.dataset.follow); else if ((await people.follow(f.dataset.follow)) === 'requested') { f.textContent = 'Requested'; f.className = 'btn sm ghost'; toast('Follow request sent'); return true; } const on = f.dataset.on !== '1'; f.dataset.on = on ? 1 : 0; f.textContent = on ? 'Following' : 'Follow'; f.className = `btn sm ${on ? 'ghost' : 'primary'}`; }
     catch (err) { toast(friendly(err.message)); } finally { f.disabled = false; }
     return true;
   }
@@ -86,7 +96,7 @@ async function personAction(e, refresh) {
 }
 
 /** "Invite to collaborate" from a profile or search result: choose one of my cloud projects, then the invite sheet */
-async function pickProjectAndInvite(person) {
+export async function pickProjectAndInvite(person) {
   let own = [];
   try { own = (await cloudProjects.list()).filter(r => r.role === 'owner'); } catch (e) { return toast(friendly(e.message)); }
   const cur = app.project && !own.some(r => r.id === app.project.id) ? [{ id: app.project.id, name: app.project.name, local: true }] : [];
@@ -106,59 +116,8 @@ async function pickProjectAndInvite(person) {
 export async function mountProfile(el, username) {
   el.innerHTML = `<div class="profile-page" data-body><p class="muted pad">Loading…</p></div>`;
   const body = $('[data-body]', el), u = await gate(body, 'Profiles'); if (!u) return;
-  let p;
-  try { p = await people.byUsername(username); } catch (e) { body.innerHTML = `<section class="card">${errBox(e)}</section>`; return; }
-  if (!p) { body.innerHTML = `<section class="card empty-state"><h2>Profile not found</h2><p class="muted">There's no one called @${esc(username)} — or you can't see them.</p><button class="btn" data-search>Search people</button></section>`; $('[data-search]', body).onclick = () => go('people'); return; }
-  let tab = 'own';
-  const isAdmin = await admin.isAdmin(); // 1.6.5: LumaLab admins (public.app_admins) can verify profiles
-  const render = async () => {
-    const joined = p.created_at ? new Date(p.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '';
-    body.innerHTML = `<section class="card prof-head">
-        ${avatar(p, 'xl')}
-        <div class="prof-id"><h1>${display(p)}</h1><p class="muted">${handle(p)}</p>
-          ${p.blocked_by_me ? '<p class="warn small">You blocked this account.</p>' : ''}
-          ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ''}
-          ${joined ? `<p class="small muted">Joined ${esc(joined)}</p>` : ''}
-          ${p.blocked_by_me ? '' : `<div class="counts"><button data-list="followers"><b>${p.followers ?? 0}</b> followers</button><button data-list="following"><b>${p.following ?? 0}</b> following</button>${p.follows_me ? '<span class="chip">Follows you</span>' : ''}</div>`}
-        </div>
-        <div class="prof-actions">
-          ${p.is_self ? `<button class="btn" data-edit>${icon('edit')} Edit profile</button>` : p.blocked_by_me ? `<button class="btn" data-unblock>Unblock</button>` : `
-            <button class="btn ${p.i_follow ? 'ghost' : 'primary'}" data-follow="${p.id}" data-on="${p.i_follow ? 1 : 0}">${p.i_follow ? 'Following' : 'Follow'}</button>
-            ${p.can_invite ? `<button class="btn" data-invite-user="${p.id}" data-uname="${esc(p.username)}">${icon('userPlus')} Invite to collaborate</button>` : '<span class="small muted">Not accepting invitations from you</span>'}`}
-          <button class="icon-btn" data-more aria-label="More">${icon('more')}</button>
-        </div></section>
-      ${p.visible ? `<div class="seg-tabs"><button class="chip ${tab === 'own' ? 'on' : ''}" data-tab="own">Public projects</button><button class="chip ${tab === 'collab' ? 'on' : ''}" data-tab="collab">Collaborations</button></div><div class="plist" data-projects><p class="muted small">Loading…</p></div>`
-        : p.blocked_by_me ? '' : `<section class="card"><p class="muted">${p.visibility === 'private' ? 'This profile is private.' : 'Only followers can see this profile’s projects and bio.'}</p></section>`}`;
-    if (p.visible) loadProjects();
-  };
-  const loadProjects = async () => {
-    const box = $('[data-projects]', body); if (!box) return;
-    try {
-      const rows = (await people.projects(p.id)).filter(r => r.kind === tab);
-      box.innerHTML = rows.length ? rows.map(r => `<button class="vrow card" data-open-public="${esc(r.id)}"><div><b>${esc(r.name)}</b><small class="muted">${r.kind === 'collab' ? `by @${esc(r.owner_username || '?')} · ` : ''}${fmtDate(Date.parse(r.updated_at))}</small></div>${icon('chevron')}</button>`).join('')
-        : `<p class="muted small pad">${tab === 'own' ? (p.is_self ? 'None yet. Make a project public from its “Invite collaborators” sheet.' : 'No public projects yet.') : 'No public collaborations yet.'}</p>`;
-    } catch (e) { box.innerHTML = errBox(e); }
-  };
-  body.onclick = async e => {
-    if (await personAction(e, () => { })) return;
-    const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; $$('[data-tab]', body).forEach(b => b.classList.toggle('on', b === t)); return loadProjects(); }
-    if (e.target.closest('[data-edit]')) return go('account');
-    if (e.target.closest('[data-unblock]')) { try { await people.unblock(p.id); toast('Unblocked'); return mountProfile(el, username); } catch (err) { return toast(friendly(err.message)); } }
-    const l = e.target.closest('[data-list]'); if (l) return followList(p, l.dataset.list);
-    const o = e.target.closest('[data-open-public]'); if (o) return openCloudProject(o.dataset.openPublic);
-    const m = e.target.closest('[data-more]'); if (m) return menu(m, [
-      { label: 'Copy profile link', icon: 'link', action: () => copy(`${location.origin}${location.pathname}${profilePath(p.username)}`) },
-      ...(p.is_self ? [] : [
-        p.blocked_by_me ? { label: 'Unblock', icon: 'block', action: async () => { await people.unblock(p.id); mountProfile(el, username); } }
-          : { label: 'Block', icon: 'block', danger: true, action: async () => { if (!(await confirmDlg(`Block @${p.username}?`, 'They won’t be able to follow you, invite you or message you in your projects, and pending invitations between you are cancelled. They aren’t told.', { ok: 'Block', danger: true }))) return; try { await people.block(p.id); toast('Blocked'); mountProfile(el, username); } catch (err) { toast(friendly(err.message)); } } },
-        { label: 'Report', icon: 'flag', action: () => reportSheet({ target_user: p.id }, '@' + p.username) },
-      ]),
-      ...(isAdmin ? [{ label: p.verified ? 'Admin: remove verified badge' : 'Admin: mark as verified', icon: 'check', action: async () => {
-        try { const r = await admin.setVerified(p.id, !p.verified); p.verified = !!r.verified; toast(p.verified ? `@${p.username} is now verified` : 'Verified badge removed'); render(); } catch (err) { toast(friendly(err.message)); }
-      } }] : []),
-    ]);
-  };
-  render();
+  const m = await import('./artist.js'); // 1.6.8 artist profiles
+  return m.mountArtistProfile(el, username, u);
 }
 
 async function followList(p, kind) {
@@ -208,6 +167,10 @@ const NOTE = {
   removed: a => `<b>${a}</b> removed you from a project`,
   left: a => `<b>${a}</b> left your project`,
   joined: (a, n) => `<b>${a}</b> joined <b>${esc(n.body || 'your project')}</b> with your invite link`,
+  follow_request: a => `<b>${a}</b> asked to follow you`,
+  follow_accepted: a => `<b>${a}</b> accepted your follow request`,
+  badge: (a, n) => `You received the <b>${esc(n.body || 'a')}</b> badge`,
+  verification: (a, n) => { const [st, cat] = String(n.body || '').split(':'); return `Your ${esc((cat || '').replace('_', ' '))} verification was <b>${st === 'approved' ? 'approved' : 'not approved'}</b>`; },
 };
 
 export async function mountInbox(el) {
@@ -243,7 +206,9 @@ export async function mountInbox(el) {
     } catch (err) { if (b) b.disabled = false; return toast(friendly(err.message)); }
     const n = e.target.closest('[data-note]'); if (!n) return;
     if (n.classList.contains('unread')) { n.classList.remove('unread'); notifications.markRead(n.dataset.note).then(updateBadge).catch(() => { }); }
-    if (n.dataset.type === 'follow' && n.dataset.actor) return goProfile(n.dataset.actor);
+    if (n.dataset.type === 'follow_request') return import('./artist.js').then(m => m.followRequestsSheet(() => load()));
+    if (['follow', 'follow_accepted'].includes(n.dataset.type) && n.dataset.actor) return goProfile(n.dataset.actor);
+    if (['badge', 'verification'].includes(n.dataset.type)) { try { const me = (await people.mine()).profile; if (me?.username) return goProfile(me.username); } catch { } return; }
     if (n.dataset.project && ['project_update', 'invite_accepted', 'joined', 'role_changed'].includes(n.dataset.type)) return openCloudProject(n.dataset.project);
   };
   load();

@@ -29,7 +29,7 @@ export const auth = {
   async session() { return (await (await client()).auth.getSession()).data.session; },
   async user() { return (await this.session())?.user || null; },
   async onChange(cb) { return (await client()).auth.onAuthStateChange((ev, s) => cb(ev, s)); },
-  async signUp(email, password, username) { return ok(await (await client()).auth.signUp({ email, password, options: { emailRedirectTo: redirect(), data: { username } } })); },
+  async signUp(email, password, username, musician_roles = []) { return ok(await (await client()).auth.signUp({ email, password, options: { emailRedirectTo: redirect(), data: { username, musician_roles } } })); }, // roles: 1.6.8 sign-up question (the database keeps known roles only)
   async signIn(email, password) { return ok(await (await client()).auth.signInWithPassword({ email, password })); },
   async resend(email) { return ok(await (await client()).auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirect() } })); },
   async forgot(email) { return ok(await (await client()).auth.resetPasswordForEmail(email, { redirectTo: redirect() })); },

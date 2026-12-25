@@ -13,7 +13,9 @@ insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data) value
  ('00000000-0000-0000-0000-0000000000f2', 'eve@x.io', now(), '{"username":"eve"}'),
  ('00000000-0000-0000-0000-0000000000f3', 'mod@x.io', now(), '{"username":"mod_user"}');
 do $$ begin
-  assert (select verified from profiles where id = '00000000-0000-0000-0000-0000000000f1') = false, 'new profiles start unverified';
+  -- since 1.6.8 the owner's account (confirmed auth e-mail) is set up as soon as it signs up; everyone else starts unverified
+  assert (select verified from profiles where id = '00000000-0000-0000-0000-0000000000f1') = true, 'owner verified at sign-up (1.6.8)';
+  assert (select verified from profiles where id = '00000000-0000-0000-0000-0000000000f2') = false, 'new profiles start unverified';
 end $$;
 
 -- the migration is idempotent and marks the owner's account (by auth e-mail) once it exists

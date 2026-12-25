@@ -8,7 +8,7 @@ import { normalizeUsername } from './model/social-rules.js';
 const ok = ({ data, error }) => { if (error) { const e = new Error(friendly(error.message || String(error))); e.status = error.status; e.code = error.code; e.raw = error.message; throw e; } return data; };
 /** turn database errors into something a person can act on */
 export function friendly(m) {
-  if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m)) return 'This feature needs the LumaLab 1.5 database update (run supabase/migrations/…_v150_social.sql in Supabase).';
+  if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m)) return /badge|verification|follow_request|profile_projects|profile_settings|discover|privileges|activity/i.test(m) ? 'This feature needs the LumaLab 1.6.8 database update (supabase/migrations/…_v168_profiles.sql).' : 'This feature needs the LumaLab 1.5 database update (run supabase/migrations/…_v150_social.sql in Supabase).';
   if (/duplicate key|already exists|taken/i.test(m)) return /username/i.test(m) ? 'That username is taken' : m.replace(/^duplicate key.*$/i, 'Already done');
   if (/JWT|not authenticated|Sign in first/i.test(m)) return 'Sign in first';
   if (/row-level security|permission denied|42501/i.test(m)) return "You don't have permission to do that";
@@ -49,7 +49,13 @@ export const people = {
   async search(q, offset = 0, limit = 20) { await me(); return withVerified(ok(await (await client()).rpc('search_profiles', { q, lim: limit, off: offset })) || []); },
   async follows(userId, kind, offset = 0) { return withVerified(ok(await (await client()).rpc('list_follows', { p_user: userId, p_kind: kind, lim: 50, off: offset })) || []); },
   async projects(userId) { return ok(await (await client()).rpc('profile_projects', { p_user: userId })) || []; },
-  async follow(userId) { const u = await me(); return ok(await (await client()).from('follows').insert({ follower: u.id, followee: userId })); },
+  /** follow, or send a follow request to an account that approves followers (1.6.8). Returns 'following' | 'requested' */
+  async follow(userId) {
+    const c = await client(), r = await c.rpc('request_follow', { p_target: userId });
+    if (!r.error) return r.data;
+    if (!/request_follow|does not exist|schema cache|could not find/i.test(r.error.message || '')) ok(r);
+    const u = await me(); ok(await c.from('follows').insert({ follower: u.id, followee: userId })); return 'following'; // database without 1.6.8
+  },
   async unfollow(userId) { const u = await me(); return ok(await (await client()).from('follows').delete().eq('follower', u.id).eq('followee', userId)); },
   async removeFollower(userId) { const u = await me(); return ok(await (await client()).from('follows').delete().eq('follower', userId).eq('followee', u.id)); },
   async block(userId) { const u = await me(); return ok(await (await client()).from('blocks').insert({ blocker: u.id, blocked: userId })); },
@@ -149,3 +155,63 @@ export async function presence(projectId, profile, onChange) {
   }).subscribe(async status => { if (status === 'SUBSCRIBED') await ch.track({ user_id: profile.id, username: profile.username || '', avatar_url: profile.avatar_url || '', at: Date.now() }); });
   return { stop() { try { ch.untrack?.(); c.removeChannel?.(ch); } catch { } } };
 }
+
+/* ---------------- 1.6.8 artist profiles ---------------- */
+// supabase/migrations/20261225120000_v168_profiles.sql. Badges, the owner and admins are decided by the database
+// (owner = the account whose confirmed auth e-mail is the owner's); the app only reads them.
+const bcache = new Map(); let bMissing = false;
+/** attach `badges` ([{badge, issued_at}]) to rows, using the public badges_of() lookup */
+export async function withBadges(rows, idKey = 'id') {
+  const list = (Array.isArray(rows) ? rows : [rows]).filter(Boolean); if (!list.length || bMissing) return rows;
+  const need = [...new Set(list.map(r => r[idKey]).filter(id => id && !bcache.has(id)))];
+  if (need.length) {
+    try {
+      const r = await (await client()).rpc('badges_of', { p_ids: need });
+      if (r.error) { if (/badges_of|does not exist|schema cache|could not find/i.test(r.error.message || '')) bMissing = true; return rows; }
+      for (const id of need) bcache.set(id, []);
+      for (const b of r.data || []) bcache.get(b.user_id)?.push({ badge: b.badge, issued_at: b.issued_at });
+    } catch { return rows; }
+  }
+  for (const r of list) if (!r.badges && bcache.has(r[idKey])) r.badges = bcache.get(r[idKey]);
+  return rows;
+}
+export const forgetBadges = id => bcache.delete(id);
+const sb = async () => client();
+const upload = async (bucket, uid, name, blob, type) => {
+  const c = await sb(), path = `${uid}/${name}`;
+  ok(await c.storage.from(bucket).upload(path, blob, { upsert: true, contentType: type }));
+  return c.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+};
+export const artists = {
+  async privileges() { try { const r = await (await sb()).rpc('my_privileges'); return r.error ? {} : r.data || {}; } catch { return {}; } },
+  /** asks the database to apply the owner's privileges; it only does anything for the owner's verified account */
+  async syncOwner() { try { const r = await (await sb()).rpc('sync_owner_privileges'); return !r.error && r.data === true; } catch { return false; } },
+  async update(patch) { const u = await me(); const r = ok(await (await sb()).from('profiles').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', u.id).select('*').maybeSingle()); forgetVerified(u.id); forgetBadges(u.id); return r; },
+  async uploadImage(kind, blob) { const u = await me(); return upload('avatars', u.id, `${kind}-${Date.now()}.${blob.type === 'image/webp' ? 'webp' : 'jpg'}`, blob, blob.type); },
+  async uploadAudio(file) { const u = await me(); const ext = (String(file.name).split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp3'; return upload('tracks', u.id, `track-${Date.now()}.${ext}`, file, file.type || 'audio/mpeg'); },
+  // settings
+  async settings() { const u = await me(); return ok(await (await sb()).from('profile_settings').select('*').eq('user_id', u.id).maybeSingle()) || { user_id: u.id, follow_policy: 'everyone', show_projects: true, show_followers: true, show_activity: true }; },
+  async saveSettings(s) { const u = await me(); return ok(await (await sb()).from('profile_settings').upsert({ ...s, user_id: u.id, updated_at: new Date().toISOString() })); },
+  // follows
+  async follow(userId) { return people.follow(userId); },
+  async cancelRequest(userId) { const u = await me(); return ok(await (await sb()).from('follow_requests').delete().eq('requester', u.id).eq('target', userId)); },
+  async requests() { await me(); return withVerified(ok(await (await sb()).rpc('my_follow_requests')) || []); },
+  async respond(userId, accept) { return ok(await (await sb()).rpc('respond_follow_request', { p_requester: userId, p_accept: !!accept })); },
+  async blocked() { const u = await me(); const rows = ok(await (await sb()).from('blocks').select('blocked, created_at').eq('blocker', u.id)) || []; const p = await profilesById(rows.map(r => r.blocked)); return rows.map(r => ({ id: r.blocked, ...(p[r.blocked] || {}) })); },
+  // published items
+  async items(userId) { return ok(await (await sb()).from('profile_projects').select('*').eq('user_id', userId).order('sort').order('created_at', { ascending: false })) || []; },
+  async saveItem(item) { const u = await me(); const row = { ...item, user_id: u.id }; if (!row.id) delete row.id; return ok(await (await sb()).from('profile_projects').upsert(row).select('*').maybeSingle()); },
+  async removeItem(id) { return ok(await (await sb()).from('profile_projects').delete().eq('id', id)); },
+  async activity(userId) { return ok(await (await sb()).rpc('profile_activity', { p_user: userId, lim: 20 })) || []; },
+  async discover(q, filter, offset = 0, limit = 24) { return withBadges(ok(await (await sb()).rpc('discover_profiles', { q: q || null, p_filter: filter || null, lim: limit, off: offset })) || []); },
+  // badges
+  async badgeInfo(userId, badge) { return ok(await (await sb()).rpc('badge_info', { p_user: userId, p_badge: badge })); },
+  async grant(userId, badge, note) { const r = ok(await (await sb()).rpc('grant_badge', { p_user: userId, p_badge: badge, p_note: note || null })); forgetBadges(userId); forgetVerified(userId); return r; },
+  async revoke(userId, badge) { const r = ok(await (await sb()).rpc('revoke_badge', { p_user: userId, p_badge: badge })); forgetBadges(userId); forgetVerified(userId); return r; },
+  // verification
+  async apply(a) { const u = await me(); return ok(await (await sb()).from('verification_requests').insert({ ...a, user_id: u.id })); },
+  async myApplications() { const u = await me(); return ok(await (await sb()).from('verification_requests').select('*').eq('user_id', u.id).order('created_at', { ascending: false })) || []; },
+  async withdraw(id) { return ok(await (await sb()).from('verification_requests').delete().eq('id', id)); },
+  async queue(status) { return ok(await (await sb()).rpc('verification_queue', { p_status: status || null })) || []; },
+  async review(id, status, note) { return ok(await (await sb()).rpc('review_verification', { p_id: id, p_status: status, p_note: note || null })); },
+};

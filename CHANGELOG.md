@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.6.8 — 2026-12-25
+
+LumaLab Studio 1.6.8 — a complete artist profile system on top of the existing accounts, follows and collaboration. Nothing was removed.
+
+### Added — artist profiles
+- New profile page (`#/u/username`): cover/banner, profile picture, display name with official badges, @username, artist name, musician-role tags, biography, optional location, joined date, and **Followers / Following / Published** counts computed by the database.
+- Buttons: Follow / Request to follow / Requested / Following, Share (system share sheet or copy), Copy profile link, Report user, Invite to collaborate, Edit profile and Privacy (own profile). LumaLab has no direct messages, so there is no Message button; collaborators talk in project chat.
+- Tabs: **Overview** (introduction, featured music, featured project, musician specialties, recent activity), **Music** (published songs with artwork, description and playback), **Projects** (public projects, production projects & beat collections, collaborations), **Portfolio** (releases, production credits, original compositions, links) and **About** (biography, genres, instruments, specialties, social links, joined date).
+- **Edit profile**: picture, cover, display name, username (live availability check), artist name, biography, location, accent colour (presets or any colour), featured project, featured track, genres, instruments, musician roles and social links. Images are validated (JPG/PNG/WebP, 10 MB) and **cropped with a zoomable preview** before upload; links must be https. Songs: MP3/M4A/WAV/OGG/FLAC up to 25 MB.
+- **"What do you do in music?"**: 25 self-selected roles in Vocalists / Instrumentalists / Production / Other — asked at sign-up and once after sign-in when a profile has none; editable any time.
+
+### Added — badges and verification
+- Badge catalogue: Founder / Owner (gold), Administrator (red), Moderator (purple), Official Staff (green); Verified Artist (blue), Producer (purple), Musician (green), Vocalist (cyan), Songwriter (gold), Audio Engineer (silver), Official LumaLab Creator; OG Creator, Elite Creator, Top Creator, Rising Star, Legend, Beta Tester, Featured Artist, Community Contributor; Singer, Drummer, Guitarist, Pianist, Beatmaker, Rapper, DJ and Composer specialties. Every badge has its own colour + shape + symbol, and opens an information panel (name, category, issuing authority, date issued, status).
+- **Verification applications** (Artist, Producer, Musician, Vocalist, Songwriter, Audio Engineer) with artist name, username, biography, portfolio links, original-music links and reason; statuses Pending → Under review → Approved / Rejected, with a notification. Admins review them from their profile's ⋮ menu; approving issues the matching verified badge.
+- **Owner**: the account whose **confirmed** auth e-mail is the owner's gets the Founder / Owner badge, Verified Artist / Producer / Musician, Official LumaLab Creator, admin rights, and (first time only) the display name, @username, roles and biography. This is done by the database from `auth.users` — never from a username, local storage or anything the app sends. Only the owner can appoint administrators, moderators and staff; the Founder badge can't be granted to or held by anyone else.
+
+### Added — followers, privacy, discovery
+- Follow requests for accounts that approve followers (accept / decline, notifications), "Private account" (followers-only profile + approval), who can follow me (anyone / approval / nobody), visible projects / follower lists / activity, and the blocked-accounts list. Follows can't be duplicated and counts are never stored, only counted. Blocking also clears follow requests. E-mail addresses are never part of a profile.
+- **Discover Artists** replaces the Search tab (the 1.5 people search is one tap away): filters for Singers, Rappers, Guitarists, Drummers, Pianists, Producers, Beatmakers, DJs, Verified Artists and Rising Stars; search by @username, artist name, specialty or genre; cards show cover, picture, badges, roles and featured work.
+
+### Database — `supabase/migrations/20261225120000_v168_profiles.sql`
+- Additive and re-runnable. New: `musician_roles`, `badges`, `user_badges`, `profile_settings`, `follow_requests`, `verification_requests`, `profile_projects`, a `followers` view over the existing `follows` table, the public `tracks` storage bucket, new profile columns, new notification types, and RPCs (`my_privileges`, `sync_owner_privileges`, `request_follow`, `respond_follow_request`, `grant_badge`, `revoke_badge`, `badges_of`, `badge_info`, `review_verification`, `verification_queue`, `profile_activity`, `discover_profiles`, updated `get_profile`). Row Level Security on every table: users edit only their own profile, items and settings; badges and verification decisions only through the checked functions.
+
+### Tests
+- `tests/sql/v168_profiles.test.sql` (owner by confirmed e-mail only, look-alike/unconfirmed e-mails rejected, no self-granted badges, admins can't appoint staff or take Founder, moderators can't verify, follow approval / nobody / no duplicates, hidden lists with real counts, verification flow, discover filters, no e-mail in profiles), `tests/v168.test.mjs` (catalogues match the database, validation, crop maths) and `tests/e2e/v168.py` (the UI end to end at 360, 820 and 1366 px).
+
 ## 1.6.7 — 2026-12-25
 
 LumaLab Studio 1.6.7 — a full AutoPitch panel, a much faster Splitter, Bluetooth headphones and mics, and a studio that fits small phones. Everything stays free.
