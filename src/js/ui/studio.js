@@ -21,12 +21,16 @@ import { openClipMore, openClipAI } from './cliptools.js';
 import { renderLyrics, renderProjectPanel, drawLyricsRuler, lyricsAutoScroll } from './lyrics.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { bt, compensationMs, BT_DEFAULT_LATENCY_MS, refreshBluetooth } from '../audio/bluetooth.js';
+import { clampZoom, pinchDistance, pinchMidX, isPinching, pinchStep, timeAtX, anchoredScroll, wheelZoom, headerMode, headerWidth } from '../model/timeline-zoom.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
 let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, autoScrolling = false, ignoreScrollUntil = 0;
-const headW = () => (innerWidth < 640 ? 152 : 220);
+// 1.6.9 DAW layout: the track-header column is fixed on the left (wide: name + Fx pill; compact on phones once the song
+// scrolls away from 0:00: input icon + Fx badge). Only the timeline to its right scrolls and zooms.
+let headMode = 'wide', pinching = false, activeDrag = null;
+const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
 const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
 const pps = () => app.settings.zoom;
@@ -37,7 +41,7 @@ const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx']);
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
-  root = container;
+  root = container; headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide';
   if (!app.project) {
     root.innerHTML = `<div class="empty-state glass"><div class="logo-mark big"></div><h2>No project open</h2><p class="muted">Start a new session or open one from Projects.</p><button class="btn primary" data-new>${icon('plus')} New project</button></div>`;
     $('[data-new]', root).onclick = async () => { await newProject(); mountStudio(root); };
@@ -69,9 +73,6 @@ export function mountStudio(container) {
       <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
       <button class="chip import-btn" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
       <span class="spacer"></span>
-      <button class="icon-btn sm" data-act="zoomout" title="Zoom out (or pinch)" aria-label="Zoom out">${icon('zoomOut')}</button>
-      <button class="icon-btn sm" data-act="zoomin" title="Zoom in (or pinch)" aria-label="Zoom in">${icon('zoomIn')}</button>
-      <button class="icon-btn sm vz" data-act="vzoom" title="Track height (or pinch up/down)" aria-label="Track height"><b>↕</b></button>
       <button class="icon-btn sm" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
     </div>
     <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
@@ -157,10 +158,10 @@ function renderMain() {
   const dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
-  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
+  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
     ${p.tracks.map(t => rowHtml(t, W)).join('')}
-    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Track</button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
+    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack" aria-label="Add track">${icon('plus')}<span> Track</span></button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
     <div class="tl-playhead" id="playhead"></div>
   </div></div>`;
   const tl = $('#tl', main);
@@ -168,6 +169,7 @@ function renderMain() {
   if (prevScroll) { tl.scrollLeft = prevScroll[0]; tl.scrollTop = prevScroll[1]; }
   drawClips();
   bindTimeline(tl);
+  updateHeaderMode(tl);
   placePlayhead();
   if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+ Track</b> to add a voice, drum machine, synth or bass track — or hit record.</div>`;
 }
@@ -194,6 +196,7 @@ function rowHtml(t, W) {
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
+      <button class="fx-mini ${fxCount || t.frozen ? 'has' : ''}" data-act="fx" aria-label="Effects: ${esc(fxLabel)}" title="${esc(t.frozen ? 'Frozen' : fxLabel)}">${t.frozen ? icon('snow') : 'Fx'}</button>
       <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
@@ -259,9 +262,9 @@ function bindTimeline(tl) {
   const ticks = $('.tl-ticks', tl);
   const seekAt = e => { const r = ticks.getBoundingClientRect(); let t = (e.clientX - r.left) / pps(); if (app.settings.snap) t = snapTime(t, app.project.bpm, 1); engine.seek(Math.max(0, t)); placePlayhead(); };
   ticks.addEventListener('pointerdown', e => {
-    if (recorder.state !== 'idle') return;
+    if (recorder.state !== 'idle' || pinching) return;
     ticks.setPointerCapture(e.pointerId); seekAt(e);
-    const mv = ev => seekAt(ev); ticks.addEventListener('pointermove', mv);
+    const mv = ev => { if (!pinching) seekAt(ev); }; ticks.addEventListener('pointermove', mv);
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
@@ -270,6 +273,8 @@ function bindTimeline(tl) {
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
   tl.addEventListener('scroll', () => {
+    updateHeaderMode(tl);
+    if (pinching) return; // a pinch sets the scroll itself (and syncs the playhead) — never treat it as a scrub
     if (autoScrolling || performance.now() < ignoreScrollUntil) { autoScrolling = false; return; }
     if (recorder.state !== 'idle') return;
     const t = Math.max(0, tl.scrollLeft / pps());
@@ -277,7 +282,7 @@ function bindTimeline(tl) {
     clearTimeout(scrubT); scrubT = setTimeout(() => { followScroll = true; engine.seek(Math.max(0, tl.scrollLeft / pps())); }, 160);
   }, { passive: true });
   // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
-  const userScroll = () => { if (engine.playing) followScroll = false; };
+  const userScroll = () => { if (engine.playing || recorder.state !== 'idle') followScroll = false; };
   tl.addEventListener('wheel', userScroll, { passive: true }); tl.addEventListener('touchmove', userScroll, { passive: true });
   tl.addEventListener('dblclick', e => {
     const lane = e.target.closest('.tl-lane'), row = e.target.closest('.tl-row[data-track]');
@@ -318,24 +323,94 @@ function onAutoPointer(e, svg) {
 }
 let lastPtTap = {};
 
-/* ---------- pinch zoom (two fingers: sideways = time zoom, up/down = track height) + ctrl/⌘-wheel ---------- */
+/* ---------- 1.6.9 header column: wide ↔ compact (phones), fixed while the lanes scroll ---------- */
+function updateHeaderMode(tl) {
+  const main = $('#st-main', root), inner = tl?.firstElementChild; if (!main || !inner) return;
+  const m = headerMode({ viewWidth: main.clientWidth, scrollLeft: tl.scrollLeft, prev: headMode, pref: app.settings.trackHeader || 'wide' });
+  if (m === headMode) return;
+  headMode = m;
+  const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
+  inner.classList.toggle('compact-head', m === 'compact');
+  inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px';
+  placePlayhead(); placeClipbar();
+}
+
+/* ---------- 1.6.9 pinch-to-zoom: two fingers, time axis only, anchored between the fingers ---------- */
+// Spread = zoom in, pinch = zoom out. The time under the fingers' midpoint (where it was when the second finger landed)
+// stays under it; moving both fingers together does nothing (no two-finger panning). A pinch cancels a clip drag the
+// first finger may have started and never selects, moves or trims anything. During the gesture only positions and
+// widths change (ruler, clips, lanes, playhead; waveform bitmaps stretch with their clips) — no DOM rebuild and no
+// waveform repaint per frame, so the audio thread is never starved; one full redraw follows when the fingers lift.
+const laneOrigin = tl => tl.getBoundingClientRect().left + headW() + padW();
+function timelineWidth(z) {
+  const p = app.project, dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
+  return { dur, W: Math.ceil(dur * z + ($('#st-main', root)?.clientWidth || innerWidth) / 2) };
+}
+/** fast zoom: reposition everything for `z` and set the scroll; no rebuild */
+function applyZoom(tl, z, scrollLeft) {
+  const p = app.project, inner = tl.firstElementChild; if (!p || !inner) return;
+  app.settings.zoom = z = clampZoom(z);
+  const { dur, W } = timelineWidth(z), HW = headW(), PW = padW();
+  inner.style.width = (HW + PW + W) + 'px';
+  const ticks = $('.tl-ticks', inner);
+  if (ticks) { ticks.style.width = W + 'px'; ticks.innerHTML = rulerHtml(p, dur) + (p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * z}px;width:${(p.loop.end - p.loop.start) * z}px"></div>` : ''); }
+  for (const lane of $$('.tl-lane', inner)) lane.style.width = W + 'px';
+  const byId = new Map(p.clips.map(c => [c.id, c]));
+  for (const n of $$('.clip[data-clip-id]', inner)) { const c = byId.get(n.dataset.clipId); if (!c) continue; n.style.left = c.start * z + 'px'; n.style.width = Math.max(4, c.duration * z) + 'px'; }
+  if (live?.el) { live.el.style.left = live.from * z + 'px'; live.el.style.width = Math.max(2, (live.pos - live.from) * z) + 'px'; }
+  ignoreScrollUntil = performance.now() + 80; autoScrolling = true;
+  tl.scrollLeft = scrollLeft;
+  // stopped: the playhead line stays in the centre of the screen and its time is whatever is under it (the 1.6.2
+  // scrub rule); playing / recording: the playhead keeps the song position and the view stays where the fingers put it
+  if (!engine.playing && recorder.state === 'idle') { engine.pos = Math.max(0, tl.scrollLeft / z); engine.dispatchEvent(new Event('transport')); }
+  else followScroll = false;
+  placePlayhead(); placeClipbar();
+}
+let zoomRedrawT = 0;
+const settleZoom = (delay = 140) => { clearTimeout(zoomRedrawT); zoomRedrawT = setTimeout(() => { if (pinching) return; app.saveSettings({ zoom: app.settings.zoom }); if (mode === 'tracks' && $('#tl', root)) renderMain(); }, delay); };
+
 function bindPinch(tl) {
-  const touches = new Map(); let start = null, raf = 0;
-  const apply = (zoom, scale, cx) => {
-    void cx; // zoom happens around the centre line, like a phone DAW
-    app.settings.zoom = Math.max(8, Math.min(400, zoom)); app.settings.trackScale = Math.max(0.6, Math.min(4, scale));
-    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { followScroll = true; renderMain(); });
+  const touches = new Map(); let start = null, frame = 0, next = null;
+  const pts = () => [...touches.values()];
+  const begin = () => {
+    const [a, b] = pts(); pinching = true; tl.firstElementChild?.classList.add('pinching');
+    if (activeDrag) { activeDrag.cancel(); activeDrag = null; } // the first finger had started dragging a clip: put it back
+    const origin = laneOrigin(tl), z = pps(), mid = pinchMidX(a, b);
+    start = { dist: pinchDistance(a, b), zoom: z, anchorX: mid, anchorTime: Math.max(0, timeAtX(mid, { laneOrigin: origin, scrollLeft: tl.scrollLeft, zoom: z })), origin, live: false };
   };
-  tl.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return; touches.set(e.pointerId, e); if (touches.size === 2) { const [a, b] = [...touches.values()]; start = { dx: Math.max(30, Math.abs(a.clientX - b.clientX)), dy: Math.max(30, Math.abs(a.clientY - b.clientY)), z: pps(), s: app.settings.trackScale || 1 }; } }, true);
+  tl.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) begin();
+    if (touches.size >= 2) { e.stopPropagation(); e.preventDefault?.(); } // the second finger never reaches the clip / ruler handlers
+  }, true);
   tl.addEventListener('pointermove', e => {
-    if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, e); if (touches.size !== 2 || !start) return;
-    e.preventDefault(); const [a, b] = [...touches.values()], dx = Math.max(30, Math.abs(a.clientX - b.clientX)), dy = Math.max(30, Math.abs(a.clientY - b.clientY));
-    const horiz = Math.abs(dx - start.dx) >= Math.abs(dy - start.dy);
-    apply(horiz ? start.z * dx / start.dx : start.z, horiz ? start.s : start.s * dy / start.dy, (a.clientX + b.clientX) / 2);
+    if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size !== 2 || !start) return;
+    e.preventDefault(); e.stopPropagation();
+    const [a, b] = pts(), dist = pinchDistance(a, b);
+    if (!start.live && !isPinching(start.dist, dist)) return; // both fingers moving together = no pan, nothing happens
+    start.live = true;
+    next = pinchStep({ startZoom: start.zoom, startDist: start.dist, dist, anchorX: start.anchorX, anchorTime: start.anchorTime, laneOrigin: start.origin });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (next) applyZoom(tl, next.zoom, next.scrollLeft); });
   }, { capture: true, passive: false });
-  const end = e => { touches.delete(e.pointerId); if (touches.size < 2 && start) { start = null; app.saveSettings({ zoom: app.settings.zoom, trackScale: app.settings.trackScale }); } };
+  const end = e => {
+    if (!touches.delete(e.pointerId)) return;
+    if (touches.size < 2 && start) { start = null; tl.firstElementChild?.classList.remove('pinching'); setTimeout(() => { pinching = touches.size >= 2; settleZoom(0); }, 0); }
+    if (!touches.size) pinching = false;
+  };
   tl.addEventListener('pointerup', end, true); tl.addEventListener('pointercancel', end, true);
-  tl.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const k = Math.exp(-e.deltaY / 300); e.shiftKey ? apply(pps(), (app.settings.trackScale || 1) * k, e.clientX) : apply(pps() * k, app.settings.trackScale || 1, e.clientX); clearTimeout(tl._wz); tl._wz = setTimeout(() => app.saveSettings({}), 300); }, { passive: false });
+  // the browser must not scroll (two-finger pan) or page-zoom while two fingers are down
+  tl.addEventListener('touchmove', e => { if (e.touches.length >= 2 && e.cancelable) e.preventDefault(); }, { passive: false });
+  tl.addEventListener('touchstart', e => { if (e.touches.length >= 2 && e.cancelable) e.preventDefault(); }, { passive: false });
+  // desktop: ctrl/⌘ + wheel and trackpad pinch (Chrome sends ctrl+wheel) zoom around the pointer; ctrl+shift+wheel = track height
+  tl.addEventListener('wheel', e => {
+    if (!e.ctrlKey && !e.metaKey) return; e.preventDefault();
+    if (e.shiftKey) { app.settings.trackScale = Math.max(0.6, Math.min(4, (app.settings.trackScale || 1) * Math.exp(-e.deltaY / 300))); clearTimeout(tl._wz); tl._wz = setTimeout(() => { app.saveSettings({ trackScale: app.settings.trackScale }); renderMain(); }, 120); return; }
+    const origin = laneOrigin(tl), z0 = pps(), at = Math.max(0, timeAtX(e.clientX, { laneOrigin: origin, scrollLeft: tl.scrollLeft, zoom: z0 })), z = wheelZoom(z0, e.deltaY);
+    applyZoom(tl, z, anchoredScroll({ anchorX: e.clientX, anchorTime: at, laneOrigin: origin, zoom: z }));
+    settleZoom(220);
+  }, { passive: false });
 }
 
 /* ---------- maximize: the studio fills the screen (app nav hidden, real fullscreen where allowed) ---------- */
@@ -358,10 +433,15 @@ function onClipPointer(e) {
   }
   if (recorder.state !== 'idle') return;
   const c = app.project.clips.find(x => x.id === clipNode.dataset.clipId); if (!c) return;
-  const wasSelected = app.selectedClip === c.id;
+  const wasSelected = app.selectedClip === c.id, prevSel = app.selectedClip, prevTrack = app.selectedTrack;
   if (!wasSelected) { app.selectedClip = c.id; selectTrack(c.trackId, false); $$('.clip.sel', root).forEach(n => n.classList.remove('sel')); clipNode.classList.add('sel'); updateClipbar(); }
   // touch: first tap selects, drag only once selected (so the timeline can still be scrolled); mouse drags right away
-  if (!wasSelected && e.pointerType !== 'mouse') return;
+  if (!wasSelected && e.pointerType !== 'mouse') {
+    // 1.6.9: if this finger turns out to be the first of a pinch, the tap doesn't count — the old selection comes back
+    const cancel = () => { app.selectedClip = prevSel; $$('.clip.sel', root).forEach(n => n.classList.toggle('sel', n.dataset.clipId === prevSel)); if (prevTrack) selectTrack(prevTrack, false); updateClipbar(); };
+    activeDrag = { cancel }; setTimeout(() => { if (activeDrag?.cancel === cancel) activeDrag = null; }, 400);
+    return;
+  }
   if (app.readOnly || !app.canEditTrack(track(c.trackId))) return; // shared project: Viewer / another person's track
   if (track(c.trackId)?.frozen) return; // 1.6.6 frozen track: clips are locked (the clip toolbar offers Unfreeze)
   const edge = e.target.classList.contains('edge') ? (e.target.classList.contains('l') ? 'left' : 'right') : null;
@@ -369,7 +449,17 @@ function onClipPointer(e) {
   let moved = false;
   clipNode.setPointerCapture(e.pointerId);
   const bpm = app.project.bpm;
+  // 1.6.9: a second finger turns this into a pinch — the clip goes back exactly where it was and no undo step remains
+  const cancel = () => {
+    clipNode.removeEventListener('pointermove', onMove);
+    if (!moved) return;
+    Object.assign(c, orig); moved = false; app.history.discardLast(edge ? 'Trim clip' : 'Move clip');
+    $(`.tl-row[data-track="${c.trackId}"] .tl-lane`, root)?.appendChild(clipNode); clipNode.style.setProperty('--c', track(c.trackId)?.color);
+    clipNode.style.left = c.start * pps() + 'px'; clipNode.style.width = Math.max(4, c.duration * pps()) + 'px'; if (edge) paintClip(clipNode, c); placeClipbar();
+  };
+  activeDrag = { cancel };
   const onMove = ev => {
+    if (pinching) return;
     const dx = ev.clientX - startX;
     if (!moved && Math.abs(dx) < 4 && Math.abs(ev.clientY - e.clientY) < 6) return;
     if (!moved) { moved = true; snapshotForUndo(edge ? 'Trim clip' : 'Move clip'); }
@@ -393,7 +483,8 @@ function onClipPointer(e) {
   };
   const onUp = () => {
     clipNode.removeEventListener('pointermove', onMove);
-    if (moved) { changed(); }
+    if (activeDrag?.cancel === cancel) activeDrag = null;
+    if (moved && !pinching) { changed(); }
   };
   clipNode.addEventListener('pointermove', onMove);
   clipNode.addEventListener('pointerup', onUp, { once: true });
@@ -469,12 +560,12 @@ async function onClick(e) {
     case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack), monOpts()); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
+    case 'headmode': { const order = ['wide', 'auto', 'compact'], cur = app.settings.trackHeader || 'wide'; app.saveSettings({ trackHeader: order[(order.indexOf(cur) + 1) % 3] }); headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide'; renderMain(); return; }
+    case 'publish': { if (app.dirty) await saveProject({ quiet: true }); return import('./publish.js').then(m => m.openPublish({ projectId: app.project.id })); }
     case 'vzoom': { const steps = [0.6, 1, 1.6, 2.6, 4], cur = app.settings.trackScale || 1, i = steps.findIndex(x => x > cur + 0.01); app.saveSettings({ trackScale: steps[i < 0 ? 0 : i] }); renderMain(); toast(`Track height ${Math.round((app.settings.trackScale) * 100)}%`); return; }
     case 'maximize': return toggleMaximize();
     case 'autolane': { if (!t) return; commit('Automation lane', () => { t.autoLane = t.autoLane === 'volume' ? 'pan' : 'volume'; }); return; }
     case 'autoclose': { if (!t) return; commit('Hide automation', () => { t.autoLane = null; }); return; }
-    case 'zoomin': app.saveSettings({ zoom: Math.min(400, Math.round(pps() * 1.4)) }); renderMain(); return;
-    case 'zoomout': app.saveSettings({ zoom: Math.max(8, Math.round(pps() / 1.4)) }); renderMain(); return;
     case 'addtrack': return openNewTrackSheet();
     case 'import': return pickMedia();
     case 'mute': return commit(t.mute ? 'Unmute' : 'Mute', () => (t.mute = !t.mute));
@@ -1023,8 +1114,10 @@ function updateRecPanel() {
     live.pos = live.from + recorder.frames / sr;
     if (live.el) {
       const w = (live.pos - live.from) * pps(); live.el.style.width = Math.max(2, w) + 'px';
-      const cv = $('canvas', live.el); const pk = live.peaks;
-      if (pk.min.length) drawPeaks(cv, { rate: pk.rate, min: pk.min, max: pk.max }, 0, live.pos - live.from, 'rgba(0,0,0,.6)');
+      // 1.6.9: the growing take's waveform is redrawn ~8×/s, not every frame (each redraw resized the canvas and walked the
+      // whole take on the main thread while the capture worklet was posting audio to it)
+      const cv = $('canvas', live.el), pk = live.peaks, now = performance.now();
+      if (pk.min.length && now - (live.drawnAt || 0) > 120) { live.drawnAt = now; drawPeaks(cv, { rate: pk.rate, min: pk.min, max: pk.max }, 0, live.pos - live.from, 'rgba(0,0,0,.6)'); }
     }
   }
   // live waveform (oscilloscope) + meter

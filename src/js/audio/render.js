@@ -7,6 +7,7 @@ import { renderPatternClip } from './instruments.js';
 import { engine } from './engine.js';
 import { projectDuration } from '../model/project.js';
 import { encodeWav } from '../dsp/wav.js';
+import { atRate } from './rate.js';
 
 let reqId = 0;
 function workerCall(worker, msg, transfer = [], onProgress) {
@@ -37,9 +38,10 @@ export async function analyze(buf) {
 /** collect buffers (audio from the store, pattern clips rendered at `sr`, frozen track audio) */
 async function buffersFor(project, sr) {
   const map = new Map();
-  for (const t of project.tracks) if (t.frozen?.audioId) { const b = await engine.loadAudio(t.frozen.audioId); if (b) map.set(t.frozen.audioId, b); }
+  // 1.6.9: audio is converted to the render rate with the windowed-sinc resampler (not the source node's linear one)
+  for (const t of project.tracks) if (t.frozen?.audioId) { const b = await engine.rawAudio(t.frozen.audioId); if (b) map.set(t.frozen.audioId, await atRate(t.frozen.audioId, b, sr)); }
   for (const c of project.clips) {
-    if (c.kind === 'audio') { const b = await engine.loadAudio(c.audioId); if (b) map.set(c.audioId, b); }
+    if (c.kind === 'audio') { if (map.has(c.audioId)) continue; const b = await engine.rawAudio(c.audioId); if (b) map.set(c.audioId, await atRate(c.audioId, b, sr)); }
     else map.set(c.id, await renderPatternClip(c, project.bpm, sr, project.tracks.find(t => t.id === c.trackId)?.instrument));
   }
   return map;

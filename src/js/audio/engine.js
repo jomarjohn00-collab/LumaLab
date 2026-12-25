@@ -4,12 +4,13 @@ import { ensureWorklets } from './effects.js';
 import { renderPatternClip } from './instruments.js';
 import { metronomeTicks } from '../dsp/music.js';
 import { store } from '../store/db.js';
+import { atRate } from './rate.js';
 
 export class Engine extends EventTarget {
   constructor() {
     super();
     this.ctx = null; this.graph = null; this.project = null;
-    this.buffers = new Map(); this.sources = [];
+    this.buffers = new Map(); this.raw = new Map(); this.sources = []; // buffers: what plays (at the context rate); raw: as stored
     this.playing = false; this.pos = 0; this.t0 = 0; this.from = 0;
     this.metronome = false; this.metroTimer = null; this.metroNext = 0;
     // v1.3.0 transport extras (live playback only; export always renders at 1x / original pitch)
@@ -65,6 +66,7 @@ export class Engine extends EventTarget {
   setProject(p) {
     this.stop();
     this.project = p; this.pos = 0;
+    if (this.ctx) this.prepare(p).catch(() => { }); // 1.6.9: decode / rate-convert in the background so Play starts at once
     if (this.graph) { this.graph.dispose(); this.pitchNode = null; this._newGraph(); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); }
   }
 
@@ -80,10 +82,12 @@ export class Engine extends EventTarget {
   /** load audio buffers for clips + render pattern clips */
   async prepare(project = this.project) {
     const sr = this.ctx.sampleRate;
-    for (const t of project.tracks) if (t.frozen?.audioId && !this.buffers.has(t.frozen.audioId)) await this.loadAudio(t.frozen.audioId);
+    // 1.6.9: every buffer plays at the context's sample rate (converted once, windowed sinc) — see audio/rate.js
+    const ready = async id => { let b = this.buffers.get(id); if (b && b.sampleRate === sr) return; const raw = this.raw.get(id) || b || await this.loadAudio(id); if (raw) this.buffers.set(id, await atRate(id, raw, sr)); };
+    for (const t of project.tracks) if (t.frozen?.audioId) await ready(t.frozen.audioId);
     for (const c of project.clips) {
       if (c.kind === 'audio') {
-        if (!this.buffers.has(c.audioId)) { const b = await this.loadAudio(c.audioId); if (b) this.buffers.set(c.audioId, b); }
+        await ready(c.audioId);
       } else {
         const inst = project.tracks.find(t => t.id === c.trackId)?.instrument;
         this.buffers.set(c.id, await renderPatternClip(c, project.bpm, sr, inst)); // cached inside renderPatternClip
@@ -96,11 +100,14 @@ export class Engine extends EventTarget {
     const rec = await store.getAudio(id); if (!rec) return null;
     const b = new AudioBuffer({ numberOfChannels: rec.channels.length, length: rec.length, sampleRate: rec.sampleRate });
     rec.channels.forEach((ab, i) => b.copyToChannel(new Float32Array(ab), i));
-    this.buffers.set(id, b);
-    return b;
+    if (!this.buffers.has(id)) this.buffers.set(id, b);
+    this.raw.set(id, b);
+    return this.buffers.get(id);
   }
+  /** the audio as stored (its own sample rate) — for renders at another rate */
+  async rawAudio(id) { if (this.raw.has(id)) return this.raw.get(id); await this.loadAudio(id); return this.raw.get(id) || this.buffers.get(id) || null; }
 
-  cacheBuffer(id, buffer) { this.buffers.set(id, buffer); }
+  cacheBuffer(id, buffer) { this.buffers.set(id, buffer); this.raw.set(id, buffer); }
 
   get position() { return this.playing ? this.from + Math.max(0, this.ctx.currentTime - this.t0) * this.rate : this.pos; }
 

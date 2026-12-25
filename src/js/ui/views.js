@@ -41,6 +41,7 @@ export async function mountHome(el) {
       <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')} · MP4 too</small><input type="file" accept="${MEDIA_ACCEPT}" hidden data-q="import"></label>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
+    <div data-homefeed></div>
     <button class="banner glass fx-link" data-goto="splitter">${icon('stems')}<div><b>Splitter</b><small>Separate the vocals and the music of any song — then sing over it or remix it</small></div>${icon('chevron')}</button>
     <button class="banner glass fx-link" data-goto="effects">${icon('fx')}<div><b>Effects & vocal presets</b><small>AutoPitch, reverbs, EQ, compressor and 20+ presets — preview them on your track</small></div>${icon('chevron')}</button>
     <section><div class="sec-head"><h2>${t('Recent projects')}</h2><button class="link" data-goto="projects">${t('See all')}</button></div>
@@ -60,6 +61,8 @@ export async function mountHome(el) {
     if (q === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
   };
   $('[data-q=import]', el).onchange = async e => { if (!e.target.files[0]) return; await newProject(e.target.files[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of e.target.files) await importAudioFile(f, { newTrack: true }); };
+  // 1.6.9 Home music feed (published music; loads lazily, section by section)
+  import('./feed.js').then(m => { const box = $('[data-homefeed]', el); if (box?.isConnected) m.mountHomeFeed(box); }).catch(err => console.warn('feed', err));
 }
 
 /** put a recovered take back: on its original track/project when it still exists, otherwise in a new project */
@@ -80,31 +83,40 @@ async function recoverTake(t) {
 const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
   <span class="pcard-meta"><b>${esc(p.name)}</b><small>${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'} · ${fmtTime(projectDuration(p), false)} · ${fmtDate(p.updated)}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span>${icon('chevron')}</button>`;
 
-/** the (+) Create button in the bottom bar: start something new */
+/** the red (+) Create button in the middle of the bottom bar: start something new, or publish what you made */
 export function openCreateSheet() {
-  const s = sheet(`<div class="newtrack create">
-    <button class="nt" data-c="audio"><span class="nt-ic" style="--c:#f31b2c">${icon('mic')}</span><b>Voice / Audio</b><small>Record with AutoPitch + effects</small></button>
-    <button class="nt" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>Drum Machine</b><small>Make beats in seconds</small></button>
+  const s = sheet(`<div class="create-main">
+    <button class="cm-big" data-c="audio"><span class="nt-ic" style="--c:#f31b2c">${icon('mic')}</span><b>${t('Record')}</b><small>${t('New vocal session')}</small></button>
+    <button class="cm-big" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
+    <label class="cm-big"><span class="nt-ic" style="--c:#8b5cff">${icon('importAudio')}</span><b>${t('Import audio')}</b><small>${t('Audio or video sound')}</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple data-imp></label>
+    <button class="cm-big" data-c="splitter"><span class="nt-ic" style="--c:#22c3e6">${icon('stems')}</span><b>${t('Splitter')}</b><small>${t('Vocals / instrumental')}</small></button>
+  </div>
+  <button class="cm-publish" data-c="publish"><span class="nt-ic" style="--c:#f31b2c">${icon('master')}</span><span><b>${t('Publish music')}</b><small>${t('Release a Studio project as a single, EP or album')}</small></span>${icon('chevron')}</button>
+  <h3 class="muted small">${t('More')}</h3>
+  <div class="newtrack create">
     <button class="nt" data-c="synth"><span class="nt-ic" style="--c:#2bd98f">${icon('keys')}</span><b>Virtual Instruments</b><small>Synths, keys and the on-screen/MIDI keyboard</small></button>
     <button class="nt" data-c="bass"><span class="nt-ic" style="--c:#3d8bff">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
-    <label class="nt"><span class="nt-ic" style="--c:#8b5cff">${icon('upload')}</span><b>Import</b><small>Audio files, or the sound of an MP4/MOV/WebM video</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple></label>
     <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
-    <button class="nt" data-c="splitter"><span class="nt-ic" style="--c:#22c3e6">${icon('stems')}</span><b>Splitter</b><small>Separate vocals and music of a song</small></button>
-  </div>${app.project ? `<p class="small muted">Adds to a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+ Track</b> in the Studio.</p>` : ''}`, { title: 'Create' });
+  </div>${app.project ? `<p class="small muted">Record, beat and import start a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+</b> in the Studio.</p>` : ''}`, { title: t('Create'), cls: 'create-sheet' });
   s.body.onclick = async e => {
     const b = e.target.closest('[data-c]'); if (!b) return; s.close(); const c = b.dataset.c;
     if (c === 'audio') { await newProject(); commit('Add track', p => createTrack(p, 'audio', 'Vocals')); go('studio'); toast('Tap ● to start recording'); }
     if (c === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); }); go('studio'); }
-    if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const t = createTrack(p, c); addPatternClip(p, t.id, 'notes', 0); }); go('studio'); }
+    if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const tr = createTrack(p, c); addPatternClip(p, tr.id, 'notes', 0); }); go('studio'); }
     if (c === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
     if (c === 'splitter') go('splitter');
+    if (c === 'publish') import('./publish.js').then(m => m.openPublish());
   };
-  $('input[type=file]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
+  // importing audio/video INTO a new Studio project is a creation tool (to sing over, remix or master) — it can never be
+  // published as-is: only a Studio render of a project can (see ui/publish.js)
+  $('[data-imp]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
 }
 
 /* ---------------- Projects (library) ---------------- */
 // Tabs: My Projects · Shared · Invitations · Recent · Archived. Shared/Invitations need an account (loaded lazily).
-const LIB_TABS = [['mine', 'My Projects'], ['shared', 'Shared'], ['invites', 'Invitations'], ['recent', 'Recent'], ['archived', 'Archived']];
+// 1.6.9: My Studio Projects · Published Singles · My Albums · My EPs · Draft Releases · Collaborations · Liked Music (+ the 1.5 tabs)
+const LIB_TABS = [['mine', 'My Studio Projects'], ['singles', 'Published Singles'], ['albums', 'My Albums'], ['eps', 'My EPs'], ['drafts', 'Draft Releases'], ['shared', 'Collaborations'], ['liked', 'Liked Music'], ['invites', 'Invitations'], ['recent', 'Recent'], ['archived', 'Archived']];
+const RELEASE_TABS = new Set(['singles', 'albums', 'eps', 'drafts', 'liked']);
 export async function mountProjects(el) {
   const projects = await store.listProjects();
   const tab = el.dataset.tab || 'mine', q = (el.dataset.q || '').toLowerCase(), sort = el.dataset.sort || 'updated';
@@ -121,7 +133,7 @@ export async function mountProjects(el) {
     <div class="sec-head"><h1>Library</h1><div class="row-gap">
       <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".lumalab,application/json" hidden data-import></label>
       <button class="btn primary sm" data-new>${icon('plus')}<span>New</span></button></div></div>
-    <div class="seg-tabs lib-tabs" role="tablist">${LIB_TABS.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tab="${k}" role="tab">${l}${k === 'invites' ? ' <i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('')}</div>
+    <div class="seg-tabs lib-tabs" role="tablist">${LIB_TABS.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tab="${k}" role="tab">${t(l)}${k === 'invites' ? ' <i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('')}</div>
     ${local ? `<div class="lib-tools"><label class="searchbar sm">${icon('search')}<input class="field" type="search" data-q placeholder="Search projects" value="${esc(el.dataset.q || '')}"></label>
       ${tab !== 'recent' ? `<select class="field sm" data-sort aria-label="Sort"><option value="updated" ${sort === 'updated' ? 'selected' : ''}>Last edited</option><option value="created" ${sort === 'created' ? 'selected' : ''}>Newest</option><option value="name" ${sort === 'name' ? 'selected' : ''}>Name</option></select>` : ''}</div>` : ''}
     ${tab === 'mine' && (folders.length > 1 || folders[0]) ? `<div class="chips">${['all', ...folders].map(f => `<button class="chip ${f === filter ? 'on' : ''}" data-filter="${esc(f)}">${f === 'all' ? 'All' : f || 'No folder'}</button>`).join('')}</div>` : ''}
@@ -129,7 +141,15 @@ export async function mountProjects(el) {
         ${projectCard(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`).join('') || `<p class="muted pad">${q ? 'No projects match your search.' : tab === 'archived' ? 'Nothing archived. Archive a project from its ⋮ menu to tuck it away without deleting it.' : tab === 'recent' ? 'Projects you open show up here.' : 'No projects yet. Create one to start recording.'}</p>` : '<p class="muted small">Loading…</p>'}</div>
     ${local ? '<p class="small muted">Projects are stored privately on this device (IndexedDB) and survive restarts. Export a project as a .lumalab file to back it up or move it to another device.</p>' : ''}
   </div>`;
-  if (!local) import('./social.js').then(m => (tab === 'shared' ? m.renderSharedTab($('[data-list]', el)) : m.renderInvitationsTab($('[data-list]', el)))).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
+  if (RELEASE_TABS.has(tab)) import('./feed.js').then(m => m.renderLibraryReleases($('[data-list]', el), tab)).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
+  else if (!local) import('./social.js').then(async m => {
+    const box = $('[data-list]', el);
+    if (tab !== 'shared') return m.renderInvitationsTab(box);
+    await m.renderSharedTab(box); // shared Studio projects, then the releases that came out of collaborations
+    if (!cloudOn()) return;
+    const rel = document.createElement('div'); rel.className = 'rel-grid'; box.after(Object.assign(document.createElement('h3'), { textContent: 'Collaboration releases' }), rel);
+    (await import('./feed.js')).renderLibraryReleases(rel, 'shared');
+  }).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
   if (window.__lumalabSocial) import('./social.js').then(m => m.updateBadge()).catch(() => { });
   const qi = $('[data-q]', el);
   if (qi) { let tm = 0; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { el.dataset.q = qi.value; mountProjects(el).then(() => { const n = $('[data-q]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 250); }; }
@@ -156,6 +176,7 @@ async function projectMenu(anchor, id, el) {
     { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
     { label: 'Version history', icon: 'history', action: () => versionSheet(id, el) },
+    { label: 'Publish music', icon: 'master', action: async () => { if (isOpen && app.dirty) await saveProject({ quiet: true }); (await import('./publish.js')).openPublish({ projectId: id }); } },
     { label: 'Invite collaborators', icon: 'userPlus', action: async () => { const { inviteSheet } = await import('./social.js'); if (isOpen) await saveProject({ quiet: true }); inviteSheet(isOpen ? app.project : p); } },
     ...(p.cloud?.owner ? [{ label: 'Project chat', icon: 'chat', action: async () => (await import('./social.js')).chatSheet(isOpen ? app.project : p) }] : []),
     { label: 'Share / export .lumalab', icon: 'share', action: () => exportProjectFile(isOpen ? app.project : p) },
