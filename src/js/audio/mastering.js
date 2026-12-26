@@ -25,24 +25,30 @@ export function buildMastering(ctx, ms, { limiter = true, makeup = true } = {}) 
   const hp = bq('highpass', 25), lo = bq('lowshelf', 110), mid = bq('peaking', 1500, 0.8), hi = bq('highshelf', 9000);
   const comp = ctx.createDynamicsCompressor(); comp.knee.value = 8;
   const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2), g = () => ctx.createGain();
-  const LtoL = g(), RtoL = g(), LtoR = g(), RtoR = g(), mk = g();
-  input.connect(hp).connect(lo).connect(mid).connect(hi).connect(comp).connect(split);
+  const LtoL = g(), RtoL = g(), LtoR = g(), RtoR = g(), mk = g(), trim = g();
+  // 1.7.1 saturation: parallel soft-clip (fixed tanh curve, oversampled) blended in by the Saturation control
+  const satIn = g(), satWet = g(), satDry = g(), satOut = g(), sh = ctx.createWaveShaper(); sh.oversample = '4x';
+  { const N = 2048, c = new Float32Array(N); for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1; c[i] = Math.tanh(2.2 * x) / Math.tanh(2.2); } sh.curve = c; }
+  satIn.connect(satDry).connect(satOut); satIn.connect(sh).connect(satWet).connect(satOut);
+  input.connect(hp).connect(lo).connect(mid).connect(hi).connect(satIn); satOut.connect(comp).connect(split);
   split.connect(LtoL, 0).connect(merge, 0, 0); split.connect(RtoL, 1).connect(merge, 0, 0);
   split.connect(LtoR, 0).connect(merge, 0, 1); split.connect(RtoR, 1).connect(merge, 0, 1);
   merge.connect(mk);
   let lim = null, latency = COMPRESSOR_DELAY;
   if (limiter) {
     lim = new AudioWorkletNode(ctx, 'lumalab-fx', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { kind: 'brickwall', params: { ceilingDb: ms.ceilingDb ?? -1, releaseMs: 100, lookaheadMs: 3 } } });
-    mk.connect(lim).connect(output); latency += masterLimiterLatency(ctx.sampleRate);
-  } else mk.connect(output);
+    mk.connect(lim).connect(trim).connect(output); latency += masterLimiterLatency(ctx.sampleRate);
+  } else mk.connect(trim).connect(output);
   const apply = (m, live) => {
-    const s = scaledPreset(m.preset, m.intensity), set = live ? (p, v) => ramp(ctx, p, v) : (p, v) => { p.value = v; };
+    const s = scaledPreset(m.preset, m.intensity, m), set = live ? (p, v) => ramp(ctx, p, v) : (p, v) => { p.value = v; };
     set(lo.frequency, s.eq.lowFreq); set(lo.gain, s.eq.low); set(mid.frequency, s.eq.midFreq); set(mid.gain, s.eq.mid);
     set(hi.frequency, s.eq.highFreq); set(hi.gain, s.eq.high);
     set(comp.threshold, s.comp.threshold); set(comp.ratio, s.comp.ratio); set(comp.attack, s.comp.attack / 1000); set(comp.release, s.comp.release / 1000);
     const k = s.width / 2; set(LtoL.gain, 0.5 + k); set(RtoR.gain, 0.5 + k); set(RtoL.gain, 0.5 - k); set(LtoR.gain, 0.5 - k);
     set(mk.gain, makeup ? Math.pow(10, Math.max(-12, Math.min(12, m.gainDb || 0)) / 20) : 1);
-    lim?.port.postMessage({ params: { ceilingDb: m.ceilingDb ?? -1 } });
+    set(satWet.gain, s.saturation * 0.6); set(satDry.gain, 1 - s.saturation * 0.35); set(trim.gain, Math.pow(10, s.outputDb / 20));
+    // Limiter off = the brick-wall stage only catches true overs (ceiling at 0 dBFS); the safety limiter stays after it
+    lim?.port.postMessage({ params: { ceilingDb: s.limiter ? (m.ceilingDb ?? -1) : -0.1 } });
   };
   apply(ms, isLive(ctx) && false);
   return {
@@ -53,4 +59,4 @@ export function buildMastering(ctx, ms, { limiter = true, makeup = true } = {}) 
 }
 
 /** what changes the live mastering sound (rebuild-free: everything is a parameter) */
-export const masteringSig = m => JSON.stringify([m?.enabled, m?.preset, m?.intensity, m?.ceilingDb, m?.gainDb]);
+export const masteringSig = m => JSON.stringify([m?.enabled, m?.preset, m?.intensity, m?.ceilingDb, m?.gainDb, m?.eqLow, m?.eqMid, m?.eqHigh, m?.compAmount, m?.width, m?.saturation, m?.limiter, m?.outputDb]);

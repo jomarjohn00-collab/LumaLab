@@ -328,7 +328,7 @@ test('Everything is free: no paywalls, locked features, premium tiers, watermark
 });
 
 test('effect catalogue has 83 effects (1.6.6: + Tape Saturation, Vocal Rider; 1.7.0: + 10 Studio rack effects) and every default is inside its range', () => {
-  assert.equal(Object.keys(EFFECTS).length, 83);
+  assert.equal(Object.keys(EFFECTS).length, 88); // 1.7.1: + proReverb, proDelay, proComp, eq10, exciter
   for (const [t, d] of Object.entries(EFFECTS)) for (const [k, p] of Object.entries(d.params)) {
     const v = defaultParams(t)[k];
     if (p.type === 'choice') assert.ok(p.options.some(o => o[0] === v), `${t}.${k}`); else if (!p.type) assert.ok(v >= p.min && v <= p.max, `${t}.${k}`);

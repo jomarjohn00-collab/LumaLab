@@ -47,6 +47,15 @@ export function nearestScaleNote(midiFloat, key = 0, scale = 'chromatic') {
   return best;
 }
 
+/** 1.7.1 custom scale: `mask` is a 12-bit set of pitch classes relative to the key (bit 0 = root). Empty mask = chromatic. */
+export const maskPcs = mask => { const m = (Number(mask) | 0) & 4095, r = []; for (let i = 0; i < 12; i++) if (m & (1 << i)) r.push(i); return r.length ? r : SCALES.chromatic; };
+export const pcsMask = pcs => pcs.reduce((m, pc) => m | (1 << (((pc % 12) + 12) % 12)), 0);
+export function nearestMaskNote(midiFloat, key = 0, mask = 4095) {
+  const pcs = maskPcs(mask); let best = Math.round(midiFloat), bestDist = Infinity; const base = Math.floor(midiFloat);
+  for (let m = base - 6; m <= base + 7; m++) { const pc = (((m - key) % 12) + 12) % 12; if (!pcs.includes(pc)) continue; const d = Math.abs(m - midiFloat); if (d < bestDist) { bestDist = d; best = m; } }
+  return best;
+}
+
 /**
  * Diatonic harmony: the note `semis` semitones away from `midi`, counted in scale steps
  * (a "third up" is 2 steps: a major or a minor third depending on the degree). Chromatic scales move by semitones.

@@ -2,7 +2,7 @@
 // of the chosen key/scale. Runs inside an AudioWorklet (one instance per track) and in Node unit tests.
 import { yin } from './yin.js';
 import { Psola } from './psola.js';
-import { freqToMidi, nearestScaleNote, harmonyNote } from './scales.js';
+import { freqToMidi, nearestScaleNote, nearestMaskNote, harmonyNote } from './scales.js';
 
 export const AUTOTUNE_DEFAULTS = {
   key: 0,             // 0 = C … 11 = B
@@ -16,7 +16,17 @@ export const AUTOTUNE_DEFAULTS = {
   harmonize: false,   // true = harmony voice: detected note + shift, snapped to key/scale
   mix: 1,             // dry/wet
   threshold: 0.2,     // YIN voicing threshold
+  // 1.7.1
+  flex: 0,            // Flex Tune 0..1: deviations smaller than flex x 0.5 st are left (mostly) alone, larger ones are corrected
+  transition: 0,      // note transition (ms): glide time used for ~transition ms after the target note changes
+  vibrato: 0,         // added vibrato depth (cents) on corrected notes
+  vibRate: 5.5,       // added vibrato rate (Hz)
+  preserve: 1,        // formant preservation: 1 = formants stay put (natural), 0 = formants follow the pitch shift
+  mask: 4095,         // custom scale pitch classes (scale === 'custom')
 };
+// Pitch correction NEVER changes playback rate: TD-PSOLA re-spaces pitch-period grains around the SAME time position
+// (analysis marks follow the synthesis time), so every block outputs exactly as many samples as it received and the
+// latency is constant. Tests (tests/v171.test.mjs) verify sample-exact length and zero timing drift for every mode.
 
 /** retune time constant (ms) after Humanize: unchanged for the first 80 ms of a note, then eased up by humanize × 250 ms */
 export function humanizedSpeed(speed, humanize = 0, heldMs = 0) {
@@ -47,6 +57,7 @@ export class AutoTuneCore {
     this.period = 0; this.freq = 0; this.targetMidi = -1; this.detMidi = 0;
     this.curShift = 0;  // semitones currently applied by correction
     this.heldMs = 0; this.heldNote = -1; // how long the current target note has been held (humanize)
+    this.transMs = 0; this.vibPh = 0;     // 1.7.1 note-transition timer, vibrato phase
     this.dry = new Float32Array(8192); this.dryW = 0; this.dryMask = 8191;
     this.wet = new Float32Array(128);
     this.qP = new Float32Array(64); this.qR = new Float32Array(64).fill(1); this.qW = 0; this.qDelay = -1;
@@ -83,21 +94,25 @@ export class AutoTuneCore {
     } else if (this.freq > 0 && p.correct) {
       const mf = freqToMidi(this.freq);
       this.detMidi = mf;
-      let target = nearestScaleNote(mf, p.key, p.scale);
+      let target = p.scale === 'custom' ? nearestMaskNote(mf, p.key, p.mask) : nearestScaleNote(mf, p.key, p.scale);
       // hysteresis: keep the previous note unless clearly closer to another one
       if (this.targetMidi >= 0 && target !== this.targetMidi && Math.abs(mf - this.targetMidi) < 0.65) target = this.targetMidi;
       this.targetMidi = target;
-      desired = (target - mf) * p.strength;
+      const dev = target - mf, w = Math.max(0, p.flex || 0) * 0.5;
+      desired = dev * p.strength * (w > 0 && Math.abs(dev) < w ? Math.pow(Math.abs(dev) / w, 2) : 1); // Flex Tune
     } else if (this.freq <= 0) {
       this.targetMidi = -1;
     }
     const blockMs = 1000 * n / this.sr;
-    if (this.targetMidi >= 0 && this.targetMidi === this.heldNote) this.heldMs += blockMs; else { this.heldNote = this.targetMidi; this.heldMs = 0; }
-    const speed = humanizedSpeed(p.speed, p.humanize, this.heldMs);
+    if (this.targetMidi >= 0 && this.targetMidi === this.heldNote) this.heldMs += blockMs; else { if (this.heldNote >= 0 && this.targetMidi >= 0) this.transMs = p.transition || 0; this.heldNote = this.targetMidi; this.heldMs = 0; }
+    let speed = humanizedSpeed(p.speed, p.humanize, this.heldMs);
+    if (this.transMs > 0) { speed = Math.max(speed, p.transition); this.transMs -= blockMs; }
     const alpha = speed <= 0.5 ? 1 : 1 - Math.exp(-blockMs / speed);
     this.curShift += (desired - this.curShift) * alpha;
-    const ratio = Math.pow(2, (this.curShift + (p.harmonize ? 0 : p.shift)) / 12);
-    const formant = Math.pow(2, p.formant / 12);
+    let vib = 0;
+    if (p.vibrato > 0 && this.targetMidi >= 0 && !p.harmonize) { this.vibPh += 2 * Math.PI * (p.vibRate || 5.5) * n / this.sr; if (this.vibPh > 6.283185307) this.vibPh -= 6.283185307; vib = (p.vibrato / 100) * Math.sin(this.vibPh) * Math.min(1, this.heldMs / 250); }
+    const ratio = Math.pow(2, (this.curShift + vib + (p.harmonize ? 0 : p.shift)) / 12);
+    const formant = Math.pow(2, p.formant / 12) * (+p.preserve === 0 ? ratio : 1);
 
     if (this.wet.length < n) this.wet = new Float32Array(n);
     const wet = this.wet.length === n ? this.wet : this.wet.subarray(0, n);

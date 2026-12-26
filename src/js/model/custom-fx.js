@@ -13,7 +13,7 @@ import { EFFECTS, defaultParams } from './effects-def.js';
 
 export const MAX_SLOTS = 16;
 export const MAX_MACROS = 8;
-export const CUSTOM_CATEGORIES = ['Vocal', 'Reverb', 'Delay', 'EQ', 'Dynamics', 'Modulation', 'Creative', 'Drive', 'Lo-Fi', 'Cinematic', 'Mastering', 'Other'];
+export const CUSTOM_CATEGORIES = ['Vocal', 'R&B', 'Pop', 'Rap / Hip-Hop', 'Reverb', 'Delay', 'EQ', 'Dynamics', 'Modulation', 'Filter', 'Special', 'Creative', 'Drive', 'Lo-Fi', 'Cinematic', 'Mastering', 'Other'];
 export const ROUTINGS = [['serial', 'Serial'], ['parallel', 'Parallel']];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const num = (v, d) => (Number.isFinite(+v) ? +v : d);
@@ -31,7 +31,11 @@ export function clampParam(type, key, v) {
 export const newSlot = (type, params = {}) => ({ type, params: { ...defaultParams(type), ...params }, mix: 1, level: 0, enabled: true });
 
 /** an empty definition */
-export const newCustomDef = (name = 'My FX') => ({ name, category: 'Vocal', desc: '', color: '', routing: 'serial', slots: [], macros: [], mix: 1, output: 0, created: Date.now() });
+let idc = 0;
+export const newCfxId = () => `cfx_${Date.now().toString(36)}${(idc++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+export const newCustomDef = (name = 'My FX') => ({ id: newCfxId(), name, category: 'Vocal', desc: '', color: '', routing: 'serial', slots: [], macros: [], mix: 1, output: 0, created: Date.now(), artwork: '', creator: '', favorite: false });
+/** 1.7.1 artwork: a square JPEG/PNG/WebP data URL (kept small: ~320 px) */
+export const validArtwork = a => (typeof a === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(a) && a.length <= 600000 ? a : '');
 
 /**
  * Sanitise a definition (from the builder, a saved setting, a shared file or a project): unknown effect types are
@@ -56,6 +60,10 @@ export function sanitizeCustomDef(d) {
     desc: String(src.desc || '').slice(0, 120), color: typeof src.color === 'string' ? src.color.slice(0, 16) : '',
     routing: src.routing === 'parallel' ? 'parallel' : 'serial', slots, macros,
     mix: clamp(num(src.mix, 1), 0, 1), output: clamp(num(src.output, 0), -24, 12), created: num(src.created, Date.now()),
+    // 1.7.1 identity: stable id, cover artwork, creator, last edit, favorite; enhancer = which AI Vocal Enhancer mode built it
+    id: typeof src.id === 'string' && /^[\w-]{3,64}$/.test(src.id) ? src.id : newCfxId(), artwork: validArtwork(src.artwork), artUrl: typeof src.artUrl === 'string' && /^https:\/\//.test(src.artUrl) ? src.artUrl.slice(0, 500) : '',
+    creator: String(src.creator || '').slice(0, 40), updated: num(src.updated, num(src.created, Date.now())), favorite: !!src.favorite,
+    ...(src.enhancer ? { enhancer: String(src.enhancer).slice(0, 12) } : {}),
   };
 }
 
@@ -129,7 +137,7 @@ export function importCustomFx(json, existing = []) {
   for (const raw of arr) {
     const c = sanitizeCustomDef(raw); if (!c.slots.length) continue;
     let name = c.name, i = 2; while (names.has(name)) name = `${c.name.slice(0, 34)} (${i++})`;
-    names.add(name); out.push({ ...c, name, created: Date.now(), imported: true });
+    names.add(name); out.push({ ...c, id: existing.some(x => x.id === c.id) ? newCfxId() : c.id, name, created: Date.now(), imported: true });
   }
   return out;
 }
@@ -154,3 +162,13 @@ export function fxTailSeconds(fx) {
   else if (time > 0) t = Math.max(t, time * 1.5);
   return Math.min(10, t);
 }
+
+/** 1.7.1 My FX library operations (pure: they return a new list) */
+export function upsertCustom(list, def) { const d = sanitizeCustomDef({ ...def, updated: Date.now() }); const i = list.findIndex(x => x.id === d.id); return i < 0 ? [d, ...list] : list.map((x, j) => (j === i ? d : x)); }
+export function uniqueCustomName(name, list, selfId = null) { const base = String(name || 'My FX').trim().slice(0, 34) || 'My FX'; let n = base, i = 2; while (list.some(x => x.name === n && x.id !== selfId)) n = `${base} (${i++})`; return n; }
+export function duplicateCustom(list, id) { const c = list.find(x => x.id === id); if (!c) return list; const d = sanitizeCustomDef({ ...structuredClone(c), id: newCfxId(), name: uniqueCustomName(`${c.name} copy`, list), created: Date.now(), updated: Date.now(), favorite: false }); return [d, ...list]; }
+export function renameCustom(list, id, name) { return list.map(x => (x.id === id ? { ...x, name: uniqueCustomName(name, list, id), updated: Date.now() } : x)); }
+export function deleteCustom(list, id, trash = []) { const c = list.find(x => x.id === id); return { list: list.filter(x => x.id !== id), trash: c ? [{ ...c, deletedAt: Date.now() }, ...trash].slice(0, 30) : trash }; }
+export function restoreCustom(list, trash, id) { const c = trash.find(x => x.id === id); if (!c) return { list, trash }; const { deletedAt, ...d } = c; return { list: [sanitizeCustomDef({ ...d, name: uniqueCustomName(d.name, list, d.id) }), ...list], trash: trash.filter(x => x.id !== id) }; }
+/** ensure every saved custom FX has an id (1.7.0 lists had none) */
+export const migrateCustomList = list => (Array.isArray(list) ? list.map(c => (c && c.id ? c : sanitizeCustomDef(c))) : []);

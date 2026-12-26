@@ -86,12 +86,12 @@ const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span 
 /** the red (+) Create button in the middle of the bottom bar: start something new, or publish what you made */
 export function openCreateSheet() {
   const s = sheet(`<div class="create-main">
-    <button class="cm-big" data-c="audio"><span class="nt-ic" style="--c:#f31b2c">${icon('mic')}</span><b>${t('Record')}</b><small>${t('New vocal session')}</small></button>
+    <button class="cm-big" data-c="audio"><span class="nt-ic" style="--c:var(--accent)">${icon('mic')}</span><b>${t('Record')}</b><small>${t('New vocal session')}</small></button>
     <button class="cm-big" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
     <label class="cm-big"><span class="nt-ic" style="--c:#8b5cff">${icon('importAudio')}</span><b>${t('Import audio')}</b><small>${t('Audio or video sound')}</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple data-imp></label>
     <button class="cm-big" data-c="splitter"><span class="nt-ic" style="--c:#22c3e6">${icon('stems')}</span><b>${t('Splitter')}</b><small>${t('Vocals / instrumental')}</small></button>
   </div>
-  <button class="cm-publish" data-c="publish"><span class="nt-ic" style="--c:#f31b2c">${icon('master')}</span><span><b>${t('Publish music')}</b><small>${t('Release a Studio project as a single, EP or album')}</small></span>${icon('chevron')}</button>
+  <button class="cm-publish" data-c="publish"><span class="nt-ic" style="--c:var(--accent)">${icon('master')}</span><span><b>${t('Publish music')}</b><small>${t('Release a Studio project as a single, EP or album')}</small></span>${icon('chevron')}</button>
   <h3 class="muted small">${t('More')}</h3>
   <div class="newtrack create">
     <button class="nt" data-c="synth"><span class="nt-ic" style="--c:#2bd98f">${icon('keys')}</span><b>Virtual Instruments</b><small>Synths, keys and the on-screen/MIDI keyboard</small></button>

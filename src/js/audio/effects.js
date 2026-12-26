@@ -5,7 +5,7 @@ import { generateImpulse, driveCurve, shaperGain } from '../dsp/generators.js';
 import { Psola } from '../dsp/psola.js';
 import { DelayLinePitchShifter } from '../dsp/pitchshift.js';
 import { dbToLin } from '../dsp/dynamics.js';
-import { HARMONY_VOICES, EFFECTS, tuneStyle } from '../model/effects-def.js';
+import { HARMONY_VOICES, EFFECTS, tuneStyle, EQ10_BANDS, delaySeconds } from '../model/effects-def.js';
 import { resolveSlots, parallelWeights, rackLatency } from '../model/custom-fx.js';
 
 const workletReady = new WeakMap();
@@ -770,6 +770,59 @@ Object.assign(builders, {
       dispose() { harm?.dispose?.(); } };
     Object.defineProperty(inst, 'onPitch', { get: () => at.onPitch, set: v => { at.onPitch = v; } });
     return inst;
+  },
+});
+
+// 1.7.1 professional effects (all real Web Audio DSP, live-updatable without clicks)
+Object.assign(builders, {
+  proReverb(ctx, p) {
+    // input -> [low cut -> high cut] -> feed (Freeze closes it) -> convolution reverb (wet only) + early reflections -> M/S width -> wet
+    const w = wetDry(ctx), lc = biquad(ctx, 'highpass', p.lowCut, 0.707), hc = biquad(ctx, 'lowpass', p.highCut, 0.707), feed = ctx.createGain();
+    const rv = q => ({ mix: 1, decay: +q.freeze ? 12 : q.decay, preDelay: q.preDelay, damping: q.damping, size: q.size, character: q.character || 'room' });
+    const core = builders.reverb(ctx, rv(p)), er = builders.earlyRef(ctx, { mix: 1, size: p.size, damping: p.damping, width: 1 }), erG = ctx.createGain();
+    const wid = builders.widener(ctx, { width: p.width, haas: 0 }), sum = ctx.createGain();
+    w.input.connect(lc).connect(hc).connect(feed); feed.connect(core.input); core.output.connect(sum); feed.connect(er.input); er.output.connect(erG).connect(sum);
+    sum.connect(wid.input); wid.output.connect(w.wet);
+    const apply = (q, live) => {
+      const fn = liveSet(ctx, live); fn(lc.frequency, q.lowCut); fn(hc.frequency, Math.min(q.highCut, ctx.sampleRate / 2 - 100)); fn(feed.gain, +q.freeze ? 0 : 1);
+      fn(erG.gain, q.early * 0.8); w.mix(q.mix, live); wid.update({ width: q.width, haas: 0 });
+      if (live) { core.update(rv(q)); er.update({ mix: 1, size: q.size, damping: q.damping, width: 1 }); }
+    };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { if ((q.character || 'room') !== (p.character || 'room')) return false; apply(q, true); return true; }, dispose() { core.dispose?.(); } };
+  },
+  proDelay(ctx, p) {
+    // input -> low cut -> stereo delay (feedback darkened by High cut, optional ping-pong) -> width -> wet
+    const w = wetDry(ctx), lc = biquad(ctx, 'highpass', p.lowCut, 0.707);
+    const dq = q => ({ time: delaySeconds(q), feedback: q.feedback, tone: Math.min(q.highCut, 20000), mix: 1, pingpong: +q.pingpong });
+    const core = builders.delay(ctx, dq(p)), wid = builders.widener(ctx, { width: 0.6 + p.width * 1.0, haas: p.width * 8 });
+    w.input.connect(lc).connect(core.input); core.output.connect(wid.input); wid.output.connect(w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(lc.frequency, q.lowCut); w.mix(q.mix, live); if (live) core.update(dq(q)); wid.update({ width: 0.6 + q.width, haas: q.width * 8 }); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+  },
+  proComp(ctx, p) {
+    // DynamicsCompressor (6 ms look-ahead) + make-up; the parallel dry path is delayed by the same 6 ms so Mix never combs
+    const input = ctx.createGain(), c = ctx.createDynamicsCompressor(), mk = ctx.createGain(), wet = ctx.createGain(), dry = ctx.createGain(), dd = ctx.createDelay(0.05), output = ctx.createGain();
+    dd.delayTime.value = 0.006; input.connect(c).connect(mk).connect(wet).connect(output); input.connect(dd).connect(dry).connect(output);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(c.threshold, q.threshold); fn(c.ratio, q.ratio); fn(c.attack, q.attack / 1000); fn(c.release, q.release / 1000); fn(c.knee, q.knee); fn(mk.gain, dbToLin(q.makeup)); fn(wet.gain, q.mix); fn(dry.gain, 1 - q.mix); };
+    apply(p, false);
+    return { input, output, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
+  },
+  eq10(ctx, p) {
+    const hp = biquad(ctx, 'highpass', p.hp, 0.707), bands = EQ10_BANDS.map(f => biquad(ctx, 'peaking', f, 1.1, 0)), lp = biquad(ctx, 'lowpass', p.lp, 0.707);
+    series(hp, ...bands, lp);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(hp.frequency, q.hp); fn(lp.frequency, Math.min(q.lp, ctx.sampleRate / 2 - 100)); bands.forEach((b, i) => { const n = i + 1; fn(b.frequency, Math.min(q['f' + n], ctx.sampleRate / 2 - 100)); fn(b.gain, q['g' + n]); fn(b.Q, q['q' + n]); }); };
+    apply(p, false);
+    return { input: hp, output: lp, filters: [hp, ...bands, lp], update(q) { apply(q, true); return true; } };
+  },
+  exciter(ctx, p) {
+    const input = ctx.createGain(), output = ctx.createGain(), hp1 = biquad(ctx, 'highpass', p.freq, 0.707), shp = cleanShaper(ctx), hp2 = biquad(ctx, 'highpass', p.freq, 0.707), amt = ctx.createGain();
+    input.connect(output); input.connect(hp1).connect(shp.input); shp.output.connect(hp2).connect(amt).connect(output);
+    let last = {};
+    const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.drive !== last.drive) shp.setCurve(driveCurve(0.2 + q.drive * 0.6, 'tube'), { pre: 1 }); fn(hp1.frequency, q.freq); fn(hp2.frequency, q.freq); fn(amt.gain, q.amount * 0.9); last = { ...q }; };
+    apply(p, false);
+    return { input, output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 });
 

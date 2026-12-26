@@ -970,7 +970,7 @@ export const recOpts = (o = {}) => { const st = app.settings; return { deviceId:
 const monOpts = () => ({ mode: app.settings.monitorMode || 'fx', volume: app.settings.monitorVolume ?? 0.8 });
 const RECORD_PURPOSES = { music: ['Music / instrument (clean, nothing added)', { aec: false, ns: false, agc: false }], voice: ['Voice / podcast (noise suppression + auto gain)', { aec: false, ns: true, agc: true }], noisy: ['Noisy room / call quality (everything on)', { aec: true, ns: true, agc: true }] };
 const purposeOf = st => Object.entries(RECORD_PURPOSES).find(([, [, v]]) => !!st.aec === v.aec && !!st.ns === v.ns && !!st.agc === v.agc)?.[0] || 'custom';
-let accentCache = ''; const accent = () => (accentCache ||= getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c');
+let accentCache = ''; window.addEventListener('lumalab-theme', () => { accentCache = ''; }); const accent = () => (accentCache ||= getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c');
 app.addEventListener('settings', () => { accentCache = ''; });
 const howl = new HowlDetector(); let howlBuf = null, howlAt = 0;
 async function ensureMic() {

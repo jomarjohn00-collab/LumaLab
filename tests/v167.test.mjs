@@ -18,7 +18,7 @@ test('scales: 12 scales with labels, modes are rotations of major, tunerScale fa
   assert.equal(tunerScale('nope'), 'chromatic'); assert.equal(tunerScale('dorian'), 'dorian'); assert.equal(tunerScale(undefined), 'chromatic');
   assert.equal(keyLabel(7, 'minor'), 'G min'); assert.equal(keyLabel(0, 'major'), 'C maj');
   assert.equal(nearestScaleNote(61.2, 0, 'blues'), 60); // C# is not in C blues -> C (60) or D# (63): C is nearer
-  assert.deepEqual(EFFECTS.autotune.params.scale.options?.map?.(o => o[0])?.sort() ?? Object.keys(SCALE_LABELS).sort(), Object.keys(SCALE_LABELS).sort());
+  assert.deepEqual(EFFECTS.autotune.params.scale.options?.map?.(o => o[0])?.sort() ?? Object.keys(SCALE_LABELS).sort(), [...Object.keys(SCALE_LABELS), 'custom'].sort()); // 1.7.1: + Custom scale
 });
 
 test('AutoPitch humanize: same speed at note starts, slower retune on held notes, more vibrato survives', () => {

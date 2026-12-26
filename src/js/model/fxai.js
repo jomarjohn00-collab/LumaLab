@@ -35,14 +35,23 @@ export const INTENTS = {
   loud: { label: 'Louder / punchier', match: [R(/\bloud(er)?\b|\bpunch(y|ier)\b|\bin your face\b|\bforward\b|\bcompress/i)] },
   acoustic: { label: 'Acoustic / natural', match: [R(/\bacoustic\b|\bnatural\b|\bunplugged\b|\bguitar\b|\bsinger[- ]songwriter|\bfolk\b/i)] },
   rock: { label: 'Rock vocal', match: [R(/\brock\b|\bgrit(ty)?\b|\bpunk\b|\bmetal\b|\bdistort/i)] },
+  // 1.7.1
+  pop: { label: 'Modern pop vocal', match: [R(/(?<!k[- ]?)\bpop\b(?![- ]?s\b)|\bmainstream\b|\bchart\b|\btop ?40\b/i)] },
+  pitchfix: { label: 'Fix pitch', match: [R(/\bfix(ing)? (my |the )?pitch|\bpitch(y)?\b|\bout of tune|\bwrong notes?/i)] },
+  dreamy: { label: 'Dreamy vocal', match: [R(/\bdream(y)?\b|\bhaz(e|y)\b|\bfloat(y|ing)\b|\bwash(ed)?\b|\blush\b|\bvaporwave/i)] },
+  balance: { label: 'Balance beat and vocals', match: [R(/\bbalanc(e|ed|ing)\b|\bbeat and (the )?vocals?|\bvocals? and (the )?beat|\blevels?\b|\bmix (it|this|the song)\b|\bauto[- ]?mix/i)] },
+  sitmix: { label: 'Vocal sits in the mix', match: [R(/\bsit(s)? (better )?in|\bsit better|\bblend (in|with)|\bglue|\bin the (mix|instrumental|beat)|\bburied\b|\bstick(s)? out/i)] },
 };
+/** "subtle", "a little", "a touch of", "light" lower the amount of space/time effects */
+export const SUBTLE_RE = /\bsubtle\b|\ba (little|touch|bit)( of)?\b|\blight(ly)?\b|\bslight(ly)?\b|\bgentle\b|\bkonti/i;
 
 /** which intents a prompt asks for, strongest first */
 export function parseIntents(text) {
   const t = String(text || ''), found = [];
   for (const [id, it] of Object.entries(INTENTS)) { let s = 0; for (const m of it.match) if (m.re.test(t)) s += m.w; if (s) found.push({ id, score: s }); }
   // "hard tune" also says "tune": keep only the stronger tuning intent
-  if (found.some(f => f.id === 'hardtune')) { const i = found.findIndex(f => f.id === 'autotune'); if (i >= 0) found.splice(i, 1); }
+  if (found.some(f => f.id === 'hardtune')) { for (const x of ['autotune', 'pitchfix']) { const i = found.findIndex(f => f.id === x); if (i >= 0) found.splice(i, 1); } }
+  if (found.some(f => f.id === 'pitchfix')) { const i = found.findIndex(f => f.id === 'autotune'); if (i >= 0) found.splice(i, 1); }
   return found.sort((a, b) => b.score - a.score).map(f => f.id);
 }
 
@@ -80,6 +89,11 @@ const RECIPES = {
   loud: [['vocalcomp', { amount: 0.75, speed: 'fast' }, 'Heavier compression for a forward vocal.'], ['maximizer', { threshold: -4, ceiling: -1 }, 'More loudness into a safe ceiling.']],
   acoustic: [['highpass', { frequency: 70 }, 'Gentle low cut, keeps the body.'], ['vocalcomp', { amount: 0.35, speed: 'slow' }, 'Light, transparent leveling.'], ['studioReverb', { mix: 0.15, decay: 1 }, 'A natural room.']],
   rock: [['highpass', { frequency: 100 }, 'Tight low end.'], ['vocalcomp', { amount: 0.7 }, 'Strong compression for energy.'], ['overdrive', { drive: 0.25, mix: 0.3, output: -3 }, 'Parallel grit.'], ['slapback', { time: 0.12, mix: 0.2 }, 'Classic rock slapback.']],
+  pop: [['highpass', { frequency: 100 }, 'Cleans the low end so the vocal stays tight.'], ['autotune', { strength: 0.88, speed: 18, transition: 20 }, 'Modern pop tuning: fast, clean retune.'], ['deesser', {}, 'Smooth "s" sounds before the brightening.'], ['vocalcomp', { amount: 0.6 }, 'Pop compression keeps every word upfront.'], ['enhancer', { amount: 0.55, air: 0.75 }, 'Presence and air for a glossy top end.'], ['delay', { time: 0.25, feedback: 0.2, mix: 0.1 }, 'A short eighth-note throw for width.'], ['plateReverb', { mix: 0.2 }, 'A bright plate, the classic pop vocal space.']],
+  pitchfix: [['pitchcorrect', { strength: 0.75, speed: 60 }, 'Natural pitch correction pulls notes to the song key without sounding robotic; retune 60 ms keeps your expression.']],
+  dreamy: [['highpass', { frequency: 110 }, 'Thins the lows so the wash stays clear.'], ['autotune', { strength: 0.7, speed: 40 }, 'Soft tuning for a smooth, floating line.'], ['chorus', { mix: 0.3, depth: 0.55 }, 'Chorus adds a hazy shimmer.'], ['pingpong', { time: 0.375, feedback: 0.45, mix: 0.2 }, 'Long ping-pong echoes drift left and right.'], ['shimmer', { mix: 0.32, decay: 5 }, 'A shimmer reverb tail for the dreamy wash.']],
+  balance: [['vocalcomp', { amount: 0.5 }, 'Steadies the vocal level so it stays on top of the beat; for the full beat/vocal balance use Smart Auto-Mix (it measures every track and sets the volumes).']],
+  sitmix: [['highpass', { frequency: 110 }, 'Removes low end that clashes with the bass and kick.'], ['dynamicEq', { frequency: 300, q: 1.2, range: -5 }, 'Turns down boomy low-mids only when they build up, so the vocal blends with the instrumental.'], ['vocalcomp', { amount: 0.55 }, 'Even level so the vocal never jumps out or drops under the beat.'], ['deesser', {}, 'Smooth sibilance so it does not poke out of the mix.'], ['studioReverb', { mix: 0.12 }, 'A little shared space glues the vocal to the instrumental.']],
 };
 
 const pick = (x, v) => (Array.isArray(x[0]) ? x[v % x.length] : x);
@@ -104,6 +118,7 @@ export function generateChain(text, { variation = 0, analysis = null, key, scale
   for (const group of [SPACE, TIME]) { const hits = [...byType.keys()].filter(t => group.has(t)); hits.slice(1).forEach(t => byType.delete(t)); }
   if (byType.has('autotune') && byType.has('pitchcorrect')) byType.delete('pitchcorrect');
   if (byType.has('gate') && byType.has('expander')) byType.delete('gate');
+  if (SUBTLE_RE.test(String(text || ''))) for (const f of byType.values()) if ((SPACE.has(f.type) || TIME.has(f.type)) && f.params.mix != null) { f.params.mix = +(f.params.mix * 0.55).toFixed(2); if (!/subtle/.test(f.why)) f.why += ' Kept subtle, as asked (lower mix).'; }
   // real measurements adapt the settings (only when analysis actually ran)
   if (analysis) {
     const a = analysis;
@@ -123,7 +138,10 @@ export function generateChain(text, { variation = 0, analysis = null, key, scale
   const chain = [...byType.values()].sort((a, b) => (ORDER.indexOf(a.type) + 1 || 99) - (ORDER.indexOf(b.type) + 1 || 99)).slice(0, 10)
     .map(f => ({ ...f, params: clampParams(f.type, { ...defaultParams(f.type), ...f.params }) }));
   if (!understood) notes.unshift("I didn't recognise a specific style, so this is a balanced studio-vocal starting point. Try words like warmer, wider, K-pop, R&B, cinematic, deep, noise, autotune, podcast or lo-fi.");
-  return { intents, chain, notes, analyzed: !!analysis, understood };
+  // 1.7.1: some requests are better served by a whole-mix action; the assistant offers it next to the chain
+  const actions = intents.includes('balance') ? ['automix'] : [];
+  if (actions.includes('automix')) notes.push('Tip: tap “Smart Auto-Mix” to measure the beat and the vocals and balance their levels automatically (saved as a new version — your recordings are never changed).');
+  return { intents, chain, notes, analyzed: !!analysis, understood, actions };
 }
 
 /** keep every value inside the effect's ranges (also used to validate a server AI's JSON) */

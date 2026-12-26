@@ -207,7 +207,7 @@ test('Drive curves are monotonic and bounded', () => {
 });
 
 test('Mastering presets: all nine present, intensity scales moves, normalize gain', () => {
-  assert.deepEqual(Object.keys(MASTERING_PRESETS), ['Universal', 'Warm', 'Balanced', 'Vocal', 'Hip-Hop', 'Pop', 'R&B', 'Electronic', 'Acoustic']);
+  assert.deepEqual(Object.keys(MASTERING_PRESETS), ['Universal', 'Warm', 'Balanced', 'Vocal', 'Hip-Hop', 'Pop', 'R&B', 'Electronic', 'Streaming', 'Rap', 'Bright', 'Acoustic']); // 1.7.1: + Streaming, Rap, Bright
   const a = scaledPreset('Hip-Hop', 0), b = scaledPreset('Hip-Hop', 100);
   assert.equal(a.eq.low, 0); assert.equal(a.comp.ratio, 1); assert.equal(b.eq.low, 6);
   assert.equal(normalizeGainDb(-20, -14), 6);

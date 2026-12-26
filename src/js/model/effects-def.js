@@ -20,13 +20,20 @@ export const EFFECTS = {
     desc: 'Real-time auto-tune toward a key and scale (YIN pitch detection + PSOLA). Fast retune = hard tune, slow = natural.',
     params: {
       key: CHOICE('Key', NOTE_NAMES.map((n, i) => [i, n]), 0),
-      scale: CHOICE('Scale', Object.entries(SCALE_LABELS), 'major'),
+      scale: CHOICE('Scale', [...Object.entries(SCALE_LABELS), ['custom', 'Custom']], 'major'),
       strength: P('Strength', 0, 1, 0.9, 0.01, '%', { pct: true }),
       speed: P('Retune speed', 0, 200, 25, 1, 'ms'),
       humanize: P('Humanize', 0, 1, 0, 0.01, '%', { pct: true }),
       formant: P('Formant', -6, 6, 0, 0.1, 'st'),
       shift: P('Transpose', -12, 12, 0, 1, 'st'),
       mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true }),
+      // 1.7.1
+      flex: P('Flex Tune', 0, 1, 0, 0.01, '%', { pct: true }),
+      transition: P('Note transition', 0, 300, 0, 1, 'ms'),
+      vibrato: P('Vibrato', 0, 100, 0, 1, 'ct'),
+      vibRate: P('Vibrato rate', 3, 8, 5.5, 0.1, 'Hz'),
+      preserve: CHOICE('Formant preservation', [[1, 'On'], [0, 'Off']], 1),
+      mask: P('Custom scale', 0, 4095, 4095, 1, '', { hidden: true }),
     },
   },
   pitchcorrect: {
@@ -327,6 +334,47 @@ export function tuneStyle(style, strength = 0.8) {
   return { ...base, strength: s, harmony, highpass: style === 'thin' ? 260 : 0 };
 }
 
+// 1.7.1 professional editors: full-control reverb, delay, compressor, 10-band EQ and an exciter (real Web Audio DSP in
+// audio/effects.js). Character = the impulse model (room / hall / plate / studio / spring / reverse).
+const EQ10_F = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+export const EQ10_BANDS = EQ10_F;
+const eq10Params = { hp: P('High-pass', 20, 1000, 20, 1, 'Hz', { log: true }), lp: P('Low-pass', 1000, 20000, 20000, 10, 'Hz', { log: true }) };
+EQ10_F.forEach((f, i) => { const n = i + 1; eq10Params['f' + n] = P(`Band ${n} freq`, 20, 20000, f, 1, 'Hz', { log: true }); eq10Params['g' + n] = P(`Band ${n} gain`, -15, 15, 0, 0.5, 'dB'); eq10Params['q' + n] = P(`Band ${n} Q`, 0.3, 8, 1.1, 0.01); });
+export const DELAY_SYNC = [[0, 'Off'], [2, '1/2'], [1, '1/4'], [0.6667, '1/4 T'], [0.75, '1/8 dotted'], [0.5, '1/8'], [0.3333, '1/8 T'], [0.25, '1/16']];
+export const REVERB_CHARACTERS = [['room', 'Room'], ['hall', 'Hall'], ['plate', 'Plate'], ['studio', 'Studio'], ['spring', 'Spring'], ['reverse', 'Reverse'], ['chamber', 'Chamber']];
+Object.assign(EFFECTS, {
+  proReverb: { name: 'Reverb', category: 'space', tag: 'Reverb', icon: 'reverb', pro: true, visual: 'room',
+    desc: 'Add space and depth: convolution reverb with room size, decay, pre-delay, damping, stereo width, high/low cut, early reflections and freeze.',
+    params: { mix: P('Mix', 0, 1, 0.4, 0.01, '%', { pct: true, knob: true }), size: P('Size', 0, 1, 0.7, 0.01, '%', { pct: true, knob: true }), decay: P('Decay', 0.2, 12, 2.5, 0.1, 's', { knob: true }),
+      preDelay: P('Pre-delay', 0, 0.25, 0.02, 0.001, 's', { knob: true }), damping: P('Damping', 0, 1, 0.5, 0.01, '%', { pct: true, knob: true }), width: P('Width', 0, 1.5, 1, 0.01, '%', { pct: true, knob: true }),
+      highCut: P('High cut', 1000, 20000, 8000, 10, 'Hz', { log: true }), lowCut: P('Low cut', 20, 1000, 20, 1, 'Hz', { log: true }),
+      early: P('Early reflections', 0, 1, 0.35, 0.01, '%', { pct: true }), freeze: CHOICE('Freeze', [[0, 'Off'], [1, 'On']], 0), character: CHOICE('Character', REVERB_CHARACTERS, 'room') } },
+  proDelay: { name: 'Delay', category: 'space', tag: 'Delay', icon: 'delay', pro: true, visual: 'delay', tempoSyncParam: true,
+    desc: 'Create echoes: time or BPM-synced divisions, feedback, stereo width, ping-pong and high/low cut on the repeats.',
+    params: { mix: P('Mix', 0, 1, 0.25, 0.01, '%', { pct: true, knob: true }), feedback: P('Feedback', 0, 0.95, 0.35, 0.01, '%', { pct: true, knob: true }), time: P('Time', 0.02, 2, 0.375, 0.005, 's', { knob: true }),
+      width: P('Stereo width', 0, 1, 0.6, 0.01, '%', { pct: true, knob: true }), pingpong: CHOICE('Ping-pong', [[0, 'Off'], [1, 'On']], 0),
+      highCut: P('High cut', 500, 20000, 6000, 10, 'Hz', { log: true }), lowCut: P('Low cut', 20, 2000, 120, 1, 'Hz', { log: true }), sync: CHOICE('BPM sync', DELAY_SYNC, 0), bpm: BPM } },
+  proComp: { name: 'Compressor Pro', category: 'dynamics', tag: 'Compressor', icon: 'balancer', pro: true, visual: 'gr',
+    desc: 'Control dynamics: threshold, ratio, attack, release, knee, make-up gain, parallel mix and a live gain-reduction meter.',
+    params: { threshold: P('Threshold', -60, 0, -20, 0.5, 'dB', { knob: true }), ratio: P('Ratio', 1, 20, 4, 0.1, ':1', { knob: true }), attack: P('Attack', 0, 200, 10, 0.5, 'ms', { knob: true }),
+      release: P('Release', 10, 1000, 150, 1, 'ms', { knob: true }), knee: P('Knee', 0, 40, 6, 1, 'dB', { knob: true }), makeup: P('Make-up', 0, 24, 3, 0.5, 'dB', { knob: true }), mix: P('Mix', 0, 1, 1, 0.01, '%', { pct: true, knob: true }) } },
+  eq10: { name: 'EQ (10-Band)', category: 'tone', tag: 'Equalizer', icon: 'eq', pro: true, visual: 'eq',
+    desc: 'Shape and balance your sound: ten fully parametric bands (frequency, gain, Q), high-pass and low-pass, with a live spectrum analyzer.', params: eq10Params },
+  exciter: { name: 'Exciter', category: 'polish', tag: 'Exciter', icon: 'eq', pro: true,
+    desc: 'Adds harmonic sparkle above a frequency (high-pass -> soft saturation -> blended back in) for presence and air.',
+    params: { amount: P('Amount', 0, 1, 0.35, 0.01, '%', { pct: true, knob: true }), freq: P('Frequency', 1500, 12000, 4500, 50, 'Hz', { log: true, knob: true }), drive: P('Harmonics', 0, 1, 0.5, 0.01, '%', { pct: true, knob: true }) } },
+});
+/** 1.7.1 AutoTune modes (the AutoPitch editor's Natural / Modern Pop / R&B / Rap / Hard Tune / Robotic chips) */
+export const AUTOTUNE_MODES = {
+  natural: { label: 'Natural', strength: 0.6, speed: 80, humanize: 0.55, flex: 0.45, transition: 60, vibrato: 0, preserve: 1 },
+  pop: { label: 'Modern Pop', strength: 0.88, speed: 20, humanize: 0.25, flex: 0.1, transition: 25, vibrato: 0, preserve: 1 },
+  rnb: { label: 'R&B', strength: 0.75, speed: 45, humanize: 0.5, flex: 0.3, transition: 70, vibrato: 12, preserve: 1 },
+  rap: { label: 'Rap', strength: 0.9, speed: 12, humanize: 0.1, flex: 0, transition: 10, vibrato: 0, preserve: 1 },
+  hard: { label: 'Hard Tune', strength: 1, speed: 0, humanize: 0, flex: 0, transition: 0, vibrato: 0, preserve: 1 },
+  robotic: { label: 'Robotic', strength: 1, speed: 0, humanize: 0, flex: 0, transition: 0, vibrato: 0, preserve: 0, scale: 'chromatic' },
+};
+export const delaySeconds = q => (Number(q.sync) > 0 ? Math.min(2, (60 / (q.bpm || 120)) * Number(q.sync)) : q.time);
+
 // Every effect gets a wet/dry Mix. Effects that have no mix of their own get one that the engine applies around them
 // (dry path delayed by the effect's latency) — `autoMix`.
 for (const d of Object.values(EFFECTS)) if (!d.params.mix) { d.params.mix = MIXP(1); d.autoMix = true; }
@@ -419,6 +467,21 @@ Object.assign(PRE, {
   punch: { Tight: { punch: 0.6, grit: 0.1, volume: 0.5 }, Grit: { punch: 0.4, grit: 0.6, volume: 0.5 }, Smash: { punch: 0.8, grit: 0.45, volume: 0.48 } },
   tunePro: { 'Hard tune': { style: 'classic', strength: 1 }, Natural: { style: 'natural', strength: 0.6 }, Duet: { style: 'duet', strength: 0.8 }, Choir: { style: 'choir', strength: 0.8 } },
 });
+Object.assign(PRE, {
+  proReverb: { Natural: { mix: 0.25, size: 0.5, decay: 1.6, preDelay: 0.02, damping: 0.5, width: 1, highCut: 9000, lowCut: 120, early: 0.35, character: 'room' },
+    'Large Hall': { mix: 0.35, size: 0.95, decay: 4.2, preDelay: 0.045, damping: 0.45, width: 1.2, highCut: 7000, lowCut: 150, early: 0.25, character: 'hall' },
+    Plate: { mix: 0.28, size: 0.6, decay: 2.2, preDelay: 0.01, damping: 0.2, width: 1.1, highCut: 12000, lowCut: 180, early: 0, character: 'plate' },
+    Room: { mix: 0.2, size: 0.35, decay: 0.9, preDelay: 0.008, damping: 0.55, width: 0.9, highCut: 8000, lowCut: 100, early: 0.55, character: 'room' },
+    Studio: { mix: 0.18, size: 0.3, decay: 0.8, preDelay: 0.012, damping: 0.6, width: 1, highCut: 10000, lowCut: 140, early: 0.5, character: 'studio' },
+    Spring: { mix: 0.3, size: 0.5, decay: 2.0, preDelay: 0.005, damping: 0.4, width: 0.8, highCut: 6000, lowCut: 200, early: 0, character: 'spring' },
+    Reverse: { mix: 0.4, size: 0.8, decay: 2.8, preDelay: 0.03, damping: 0.4, width: 1.2, highCut: 9000, lowCut: 150, early: 0, character: 'reverse' } },
+  proDelay: { 'Slap': { time: 0.09, feedback: 0.05, mix: 0.2, sync: 0, width: 0.3 }, 'Quarter': { sync: 1, feedback: 0.35, mix: 0.22 }, 'Eighth ping-pong': { sync: 0.5, pingpong: 1, feedback: 0.4, mix: 0.2, width: 1 },
+    'Dotted eighth': { sync: 0.75, feedback: 0.45, mix: 0.22, width: 0.8 }, 'Dark tape': { time: 0.42, feedback: 0.55, highCut: 2500, lowCut: 200, mix: 0.25 }, 'Subtle': { sync: 0.5, feedback: 0.2, mix: 0.12 } },
+  proComp: { Gentle: { threshold: -18, ratio: 2, attack: 25, release: 200, knee: 10, makeup: 2 }, Vocal: { threshold: -22, ratio: 4, attack: 8, release: 140, knee: 6, makeup: 4 },
+    'Rap upfront': { threshold: -26, ratio: 6, attack: 3, release: 90, knee: 4, makeup: 6 }, 'Parallel smash': { threshold: -35, ratio: 12, attack: 1, release: 80, makeup: 10, mix: 0.4 }, Glue: { threshold: -14, ratio: 1.8, attack: 30, release: 300, knee: 12, makeup: 1 } },
+  eq10: { 'Vocal Clean': { hp: 90, g2: -2, g4: -2.5, g7: 1.5, g8: 2, g9: 2.5 }, Warm: { g2: 2, g3: 2.5, g5: -1, g9: -1.5, g10: -2 }, Bright: { hp: 80, g8: 2, g9: 3, g10: 4 }, 'Telephone': { hp: 400, lp: 3400, g6: 4, g7: 3 }, 'Mud cut': { g4: -4, q4: 1.6, g5: -2 } },
+  exciter: { Subtle: { amount: 0.2, freq: 6000, drive: 0.35 }, Presence: { amount: 0.4, freq: 3500, drive: 0.5 }, Air: { amount: 0.45, freq: 9000, drive: 0.6 } },
+});
 export const FX_PRESETS = PRE;
 
 export function defaultParams(type) {
@@ -467,6 +530,7 @@ export const AUTOTUNE_PRESETS = {
 };
 
 FX_PRESETS.autotune = AUTOTUNE_PRESETS;
+for (const [k, m] of Object.entries(AUTOTUNE_MODES)) { const { label, ...q } = m; if (!AUTOTUNE_PRESETS[label]) AUTOTUNE_PRESETS[label] = q; }
 
 // 1.6.5 chain presets (use the new effects) + the preset library categories
 Object.assign(CHAIN_PRESETS, {
