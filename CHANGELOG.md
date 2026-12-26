@@ -16,6 +16,7 @@ LumaLab Studio 1.7.1 — responsive phone/tablet layouts, Settings → Appearanc
 
 ### Fixed
 - **AutoTune timing**: the vocal could drift 55–110 ms against the beat when AutoPitch / harmony styles were toggled during playback, because a change of the effect chain's latency was not re-scheduled. The engine now re-syncs the clips live when the latency changes; renders and exports keep the exact length and timing of the dry vocal (no speed-up).
+- **Save & Auto-Mix** always keeps the previous mix as a "before Auto-Mix" version: when the latest autosave already held that exact mix, it is now labelled instead of being skipped.
 
 ### Database — `supabase/migrations/20261228120000_v171_custom_fx.sql`
 - `custom_fx` table (one row per custom effect, owner-only RLS, tombstones for deletes), the public `fx-artwork` storage bucket (1 MB, JPEG/PNG/WebP, each user writes only inside their own folder) and `profiles.appearance` (`{ accent, theme }`). Additive and re-runnable; `supabase/schema.sql` includes it. Needed for My FX sync and the synced appearance — everything else works without it.

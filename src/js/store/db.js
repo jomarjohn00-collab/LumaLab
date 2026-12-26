@@ -56,7 +56,10 @@ export const store = {
     if (reason === 'auto' && list[0] && Date.now() - list[0].time < minGapMs) return null;
     p = structuredClone(p);
     const same = (a, b) => JSON.stringify({ ...a, updated: 0 }) === JSON.stringify({ ...b, updated: 0 });
-    if (list[0] && same(list[0].project, p)) return null; // nothing changed
+    if (list[0] && same(list[0].project, p)) { // nothing changed: a named checkpoint (e.g. "before Auto-Mix") labels the unnamed autosave of that same state
+      if (reason === 'auto' || list[0].reason !== 'auto') return null;
+      const v = { ...list[0], reason }; await tx('versions', 'readwrite', s => s.put(v)); return v;
+    }
     const v = { vid: `${p.id}:${Date.now()}`, projectId: p.id, time: Date.now(), reason, name: p.name, tracks: p.tracks.length, clips: p.clips.length, project: p };
     await tx('versions', 'readwrite', s => s.put(v));
     for (const old of list.slice(keep - 1)) await tx('versions', 'readwrite', s => s.delete(old.vid));
