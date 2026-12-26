@@ -8,7 +8,7 @@ import { engine } from '../audio/engine.js';
 import { store } from '../store/db.js';
 import { renderMix } from '../audio/render.js';
 import { integratedLoudness, truePeak } from '../dsp/loudness.js';
-import { AUTOMIX_PROFILES, planAutoMix, applyAutoMix, measureTrack, trackRole, vocalBalance } from '../model/automix.js';
+import { AUTOMIX_PROFILES, planAutoMix, applyAutoMix, measureTrack, trackRole, vocalBalance, fitFaders } from '../model/automix.js';
 import { EFFECTS } from '../model/effects-def.js';
 import { ICON } from './fxicons.js';
 
@@ -26,6 +26,26 @@ export async function measureProject(p, { sampleRate = 22050, onStep } = {}) {
     await new Promise(r => setTimeout(r, 0));
   }
   return out;
+}
+/**
+ * plan + apply + MEASURE AGAIN: the vocal/music balance is checked on real re-renders (compression, EQ and limiting change
+ * loudness too) and the vocals are corrected until they land within 0.75 dB of the profile target (max 3 passes).
+ */
+export async function autoMixProject(p0, profile = 'Balanced', custom = {}, { sampleRate = 22050, onStep } = {}) {
+  const meas = await measureProject(p0, { sampleRate, onStep: (t, x) => onStep?.(t, x * 0.5) });
+  if (!meas.length) throw new Error('Nothing to mix yet — record or import audio first.');
+  const plan = planAutoMix(meas, profile, custom); let p1 = applyAutoMix(p0, plan), meas2 = null, passes = 0;
+  const target = profile === 'Custom' ? (custom.offset ?? 1) : AUTOMIX_PROFILES[profile].offset;
+  for (; passes < 3; passes++) {
+    onStep?.(`Checking the new balance (pass ${passes + 1})…`, 0.5 + passes * 0.12);
+    meas2 = await measureProject(p1, { sampleRate }); const bal = vocalBalance(meas2);
+    if (bal == null || Math.abs(bal - target) <= 0.75) break;
+    const k = Math.pow(10, Math.max(-12, Math.min(12, target - bal)) / 20);
+    for (const t of p1.tracks) if (meas2.find(m => m.id === t.id)?.role === 'vocal') t.volume = t.volume * k;
+    fitFaders(p1);
+    for (const c of plan.tracks) if (meas2.find(m => m.id === c.id)?.role === 'vocal') c.gainDb = +(c.gainDb + 20 * Math.log10(k)).toFixed(1);
+  }
+  return { plan, project: p1, meas, meas2, balBefore: vocalBalance(meas), balAfter: vocalBalance(meas2), passes: passes + 1 };
 }
 async function songStats(p, sr) { const b = await renderMix(p, { sampleRate: sr }), ch = chansOf(b); return { buf: b, lufs: integratedLoudness(ch, sr), tp: lin2db(truePeak(ch)) }; }
 
@@ -59,14 +79,10 @@ export function openAutoMix({ fromSave = false } = {}) {
     busy = true; draw(); stopAB();
     try {
       await engine.init(); const p0 = structuredClone(app.project), sr = 22050;
-      const meas = await measureProject(p0, { sampleRate: sr, onStep: (t, x) => step(t, x * 0.6) });
-      if (!meas.length) throw new Error('Nothing to mix yet — record or import audio first.');
-      const plan = planAutoMix(meas, profile, profile === 'Custom' ? { ...custom } : {}), p1 = applyAutoMix(p0, plan);
-      step('Rendering before / after…', 0.7);
-      const before = await songStats(p0, 44100), after = await songStats(p1, 44100);
-      step('Checking the new balance…', 0.92);
-      const meas2 = await measureProject(p1, { sampleRate: sr });
-      res = { plan, project: p1, meas, before, after, balBefore: vocalBalance(meas), balAfter: vocalBalance(meas2), offset: engine.pos || 0 };
+      const r = await autoMixProject(p0, profile, profile === 'Custom' ? { ...custom } : {}, { sampleRate: sr, onStep: step });
+      step('Rendering before / after…', 0.9);
+      const before = await songStats(p0, 44100), after = await songStats(r.project, 44100);
+      res = { ...r, before, after, offset: engine.pos || 0 };
       step('Done', 1);
     } catch (err) { console.error(err); toast(err.message || 'Auto-Mix failed'); }
     busy = false; draw();

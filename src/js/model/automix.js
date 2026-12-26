@@ -81,7 +81,7 @@ export function planAutoMix(tracks, profileName = 'Balanced', custom = {}) {
   if (lead && Number.isFinite(musicDb)) {
     const need = musicDb + P.offset - lead.m.lufs; // > 0: vocal too quiet
     let up = clamp(need, -12, 9), down = 0;
-    if (need > 6) { up = 6; down = clamp(need - 6, 0, 9); } // raise vocals at most 6 dB, then turn the music down instead
+    if (need > 6) { up = 6; down = clamp(need - 6, 0, 12); } // raise vocals at most 6 dB, then turn the music down instead
     for (const v of vocals) changes.get(v.id).gainDb += up;
     for (const t of music) changes.get(t.id).gainDb -= down;
     if (Math.abs(need) >= 0.5) notes.push(`Vocal was ${Math.abs(need).toFixed(1)} dB ${need > 0 ? 'too quiet' : 'too loud'} against the music (target: ${P.offset >= 0 ? '+' : ''}${P.offset} dB, profile ${profileName}).`);
@@ -126,12 +126,21 @@ export function applyAutoMix(project, plan) {
   for (const c of plan.tracks) {
     const t = p.tracks.find(x => x.id === c.id); if (!t) continue;
     t.fx = (t.fx || []).filter(f => f.auto !== 'automix'); // a second run replaces the first run's corrections
-    t.volume = +clamp((t.volume ?? 1) * dbToLin(c.gainDb), 0, 4).toFixed(4); t.pan = clamp(c.pan, -1, 1);
+    t.volume = (t.volume ?? 1) * dbToLin(c.gainDb); t.pan = clamp(c.pan, -1, 1);
     for (const [type, params, why] of c.add) { const f = newFx(type, params); f.auto = 'automix'; f.note = why; t.fx.push(f); }
   }
+  fitFaders(p);
   p.mastering = { ...(p.mastering || {}), ...plan.master };
   p.automix = { profile: plan.profile, at: Date.now(), notes: plan.notes };
   return p;
+}
+/** keep every fader inside its range (0..1.5): when a boost would pass the top, ALL tracks come down together (the
+ *  balance is what matters; mastering restores the loudness) */
+export const FADER_MAX = 1.5;
+export function fitFaders(p) {
+  const top = Math.max(0, ...p.tracks.map(t => t.volume ?? 1)), k = top > FADER_MAX ? FADER_MAX / top : 1;
+  for (const t of p.tracks) t.volume = +clamp((t.volume ?? 1) * k, 0, FADER_MAX).toFixed(4);
+  return k;
 }
 /** loudness of the vocal relative to the music bus, from measurements (dB) — used by tests and the before/after card */
 export function vocalBalance(tracks) {

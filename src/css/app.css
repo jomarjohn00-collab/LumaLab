@@ -1256,7 +1256,7 @@ html[data-theme="light"] .lk-trk { stroke: rgba(0,0,0,.12); } html[data-theme="l
 .fxe-band .seg.sm { display: flex; flex-wrap: wrap; background: var(--card-2); border: 1px solid var(--border); } .fxe-band .seg.sm button { padding: 5px 8px; font-size: 11.5px; }
 .fxe-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 10px 14px calc(12px + var(--safe-b)); border-top: 1px solid var(--border); position: sticky; bottom: 0; background: var(--bg-2); z-index: 2; margin-top: auto; }
 .fxe-tip { flex: 1 1 220px; display: flex; gap: 8px; align-items: center; margin: 0; min-width: 0; } .fxe-tip svg { width: 18px; height: 18px; flex: none; }
-@media (max-width: 480px) { .fxe-tip { display: none; } .fxe-foot .btn { flex: 1 1 0; padding: 11px 10px; } .fxe-head { grid-template-columns: auto minmax(0, 1fr) auto auto; } .fxe-reset span { display: none; } .fxe-reset { padding: 8px 10px; } }
+@media (max-width: 480px) { .fxe-tip { display: none; } .fxe-foot .btn { flex: 1 1 0; padding: 11px 10px; } .fxe-head { gap: 8px; } .fxe-reset span { display: none; } .fxe-reset { padding: 8px 10px; } .fxe-x { width: 36px; height: 36px; } }
 @media (max-width: 359px) { .fxe-head { gap: 6px; padding-left: 10px; padding-right: 8px; } .fxe-ic { width: 36px; height: 36px; } .fxe-on b { display: none; } .fxe-body { padding: 10px; } }
 
 /* FX browser */
@@ -1356,3 +1356,4 @@ html[data-theme="light"] .lk-trk { stroke: rgba(0,0,0,.12); } html[data-theme="l
 .acc-preview { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .acc-knob { width: 34px; height: 34px; border-radius: 50%; background: conic-gradient(from 225deg, var(--accent) 0 60%, rgba(255,255,255,.12) 60% 75%, transparent 75%); }
 .acc-meter { width: 90px; height: 8px; border-radius: 4px; background: var(--card-2); overflow: hidden; } .acc-meter i { display: block; width: 70%; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+@media (min-width: 1100px) { .fxe-body.has-vis .fxe-sliders { grid-template-columns: minmax(0, 1fr); } }
