@@ -22,6 +22,7 @@ LumaLab Studio 1.7.1 — responsive phone/tablet layouts, Settings → Appearanc
 
 ### Tests
 - `tests/v171.test.mjs` (pro FX, AutoTune params, genre library, Vocal Enhancer, Auto-Mix, FX library, appearance, Custom FX, Luma AI intents, mastering; `npm test` 158/158), `tests/sql/v171_customfx.test.sql` (My FX rows private to their owner, artwork only in your own folder, appearance shape), `tests/e2e/v171.py` (Custom FX create/edit/apply/persist, AutoTune same-length renders + live latency re-sync, Auto-Mix, AI chains, clean multi-FX renders and WAV export, undo, screenshots at 360×800, 412×915, 800×1280, 1280×800 and 1440×900).
+- `tests/e2e/v130.py` opens chain presets under the FX browser's **My FX** / **Genre presets** tabs; `tests/e2e/v170.py` reads the app version from package.json.
 
 ## 1.7.0 — 2026-12-26
 

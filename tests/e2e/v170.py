@@ -11,6 +11,7 @@ Run: npm run build && python3 tests/e2e/v170.py"""
 import asyncio, http.server, threading, functools, os, re, sys, shutil, tempfile
 from playwright.async_api import async_playwright
 HERE = os.path.dirname(__file__)
+APPV = 'LumaLab ' + __import__('json').load(open(os.path.join(HERE, '..', '..', 'package.json')))['version']  # current app version
 DIST = os.path.join(HERE, '..', '..', 'dist'); PORT = 8790
 SHOTS = os.environ.get('SHOTS', os.path.join(HERE, 'shots')); os.makedirs(SHOTS, exist_ok=True)
 FAKE = re.search(r'FAKE = r"""(.*?)"""', open(os.path.join(HERE, 'cloud.py')).read(), re.S).group(1)
@@ -163,7 +164,7 @@ async def main():
         await page.goto(f'http://127.0.0.1:{PORT}/#settings'); await page.wait_for_selector('[data-bug]')
         await page.click('[data-bug]'); await page.wait_for_selector('.bugform')
         info = await page.text_content('.bug-info pre')
-        ok('LumaLab 1.7.0' in info and 'screen' in info, 'version + device details are included automatically')
+        ok(APPV in info and 'screen' in info, 'version + device details are included automatically')
         await page.fill('.bugform textarea', 'The effects sheet does something odd when I tap the reverb knob twice.')
         await page.click('.bugform [data-capture]'); await page.wait_for_selector('.bug-pill'); await page.click('.bug-pill [data-now]')
         await page.wait_for_selector('.bugform [data-shot]:not([hidden])', timeout=15000)
@@ -172,7 +173,7 @@ async def main():
         await shot('bug-report')
         await page.click('.bugform [data-send]'); await page.wait_for_selector('.bugform', state='detached', timeout=10000)
         body = posts[0].decode('latin-1')
-        ok('name="attachment"; filename="lumalab-screenshot.jpg"' in body and 'reverb knob twice' in body and 'name="app_version"' in body and 'LumaLab 1.7.0' in body, 'multipart POST to FormSubmit with message, version and the screenshot attached')
+        ok('name="attachment"; filename="lumalab-screenshot.jpg"' in body and 'reverb knob twice' in body and 'name="app_version"' in body and APPV in body, 'multipart POST to FormSubmit with message, version and the screenshot attached')
         # fallback when FormSubmit is not activated yet
         await page.click('[data-bug]'); await page.wait_for_selector('.bugform')
         await page.fill('.bugform textarea', 'Second report'); await page.click('.bugform [data-send]')
