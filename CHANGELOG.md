@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.7.1 — 2026-12-27
+
+LumaLab Studio 1.7.1 — responsive phone/tablet layouts, Settings → Appearance (LumaLab black by default + any accent colour), Custom FX with artwork synced as My FX, a new FX browser and pro effect editors, Smart Auto-Mix, the AI Vocal Enhancer, mastering controls with LUFS / true-peak meters, and the AutoTune timing fix.
+
+### Added
+- **Custom FX**: build your own effect chain, give it a name, description, category and **artwork** (cover image), find it under **My FX**, open it again to customise parameters, replace the artwork or rename it. Signed-in users get **My FX cloud sync** across devices (deletes reach the other devices too).
+- **FX browser**: categories, search, favourites and A–Z sorting over the whole effects library; **effect editors** with knobs, presets, live preview and visuals. Pro **Reverb, Delay, Compressor, 10-band EQ and Exciter**.
+- **AutoTune**: Flex Tune, transition and vibrato controls, formant preservation, custom scales and modes (incl. hard tune). **Genre vocal library**: 32 vocal chains (R&B, Pop, Rap / Hip-Hop, Other).
+- **Smart Auto-Mix** (**Save & Auto-Mix**): measures the real tracks in several passes and rebalances vocal vs beat to the chosen profile target, with a wider fader range.
+- **AI Vocal Enhancer** with A/B compare; **Luma AI** commands build real effect chains (applied after your approval).
+- **Mastering**: profiles plus controls and **LUFS / true-peak meters**.
+- **Settings → Appearance**: themes (LumaLab Black AMOLED — the default — Midnight, Dark grey, Light) and any accent colour (named presets or a free colour picker); saved on your profile when signed in.
+- **Responsive layouts** for phones (320–430 px), tablets (portrait/landscape) and desktop: the effect editor's Apply button always stays on screen and nothing scrolls sideways.
+
+### Fixed
+- **AutoTune timing**: the vocal could drift 55–110 ms against the beat when AutoPitch / harmony styles were toggled during playback, because a change of the effect chain's latency was not re-scheduled. The engine now re-syncs the clips live when the latency changes; renders and exports keep the exact length and timing of the dry vocal (no speed-up).
+
+### Database — `supabase/migrations/20261228120000_v171_custom_fx.sql`
+- `custom_fx` table (one row per custom effect, owner-only RLS, tombstones for deletes), the public `fx-artwork` storage bucket (1 MB, JPEG/PNG/WebP, each user writes only inside their own folder) and `profiles.appearance` (`{ accent, theme }`). Additive and re-runnable; `supabase/schema.sql` includes it. Needed for My FX sync and the synced appearance — everything else works without it.
+
+### Tests
+- `tests/v171.test.mjs` (pro FX, AutoTune params, genre library, Vocal Enhancer, Auto-Mix, FX library, appearance, Custom FX, Luma AI intents, mastering; `npm test` 158/158), `tests/sql/v171_customfx.test.sql` (My FX rows private to their owner, artwork only in your own folder, appearance shape), `tests/e2e/v171.py` (Custom FX create/edit/apply/persist, AutoTune same-length renders + live latency re-sync, Auto-Mix, AI chains, clean multi-FX renders and WAV export, undo, screenshots at 360×800, 412×915, 800×1280, 1280×800 and 1440×900).
+
 ## 1.7.0 — 2026-12-26
 
 LumaLab Studio 1.7.0 — a new track effects sheet with ten big-knob effects, live meters and ducking; bug reports from Settings; and fixes for the Account card, the Project settings sheet, profile-picture uploads and imported clip names.

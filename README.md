@@ -4,10 +4,20 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.7.0** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.7.1** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.7.1
+
+- **Looks right on every screen**: reworked phone (320–430 px) and tablet (portrait and landscape) layouts — editors keep their Apply button on screen and nothing scrolls sideways.
+- **Settings → Appearance**: LumaLab Black (AMOLED) stays the default; pick Midnight, Dark grey or Light, and any accent colour from the presets or a colour picker.
+- **Custom FX with artwork**: build your own effect, name it, give it a cover picture and find it under **My FX** — edit, rename or swap the artwork any time; synced across your devices when you're signed in.
+- **New FX browser and pro editors**: categories, search and favourites; knobs, presets and live preview; pro Reverb, Delay, Compressor, 10-band EQ and Exciter; AutoTune with Flex Tune, vibrato, formant preservation and custom scales; 32 genre vocal chains.
+- **Smart Auto-Mix** (Save & Auto-Mix) measures your tracks and balances the vocal against the beat; plus the **AI Vocal Enhancer** and mastering controls with LUFS / true-peak meters.
+- **AutoTune timing fix**: the vocal no longer slips against the beat when you switch AutoPitch or harmony styles while the song plays.
+- Database: run `supabase/migrations/20261228120000_v171_custom_fx.sql` (or `supabase db push`) for My FX sync and synced appearance; `supabase/schema.sql` already includes it.
 
 ## What's new in 1.7.0
 
