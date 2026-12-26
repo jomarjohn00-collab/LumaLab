@@ -15,6 +15,9 @@ import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, 
 import { Recorder, recoverableTakes } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
 import { t, LANGS } from '../i18n.js';
+import { mountFxBrowser } from './fxbrowser.js';
+import { masterControlsHtml, wireMasterControls, startMeters } from './masterpro.js';
+import { ACCENT_PRESETS, THEMES, normHex } from '../model/appearance.js';
 
 const go = v => app.emit('navigate', v);
 
@@ -220,7 +223,9 @@ async function importProjectFile(file) {
 }
 
 /* ---------------- Effects browser ---------------- */
-export function mountEffects(el) {
+export function mountEffects(el) { return mountFxBrowser(el); } // 1.7.1 professional FX browser
+/** the 1.7.0 effects page (kept for reference / fallback) */
+export function mountEffectsClassic(el) {
   const favs = new Set(app.settings.favorites);
   let q = el.dataset.q || '';
   const match = (k, d) => !q || (d.name + ' ' + d.desc + ' ' + d.tag).toLowerCase().includes(q.toLowerCase());
@@ -303,7 +308,7 @@ export function mountEffects(el) {
 }
 
 /* ---------------- Mastering ---------------- */
-const MGLYPH = { Universal: '◎', Warm: '☀', Balanced: '⚖', Vocal: '🎤', 'Hip-Hop': '⚡', Pop: '✦', 'R&B': '♥', Electronic: '◈', Acoustic: '♪' };
+const MGLYPH = { Universal: '◎', Warm: '☀', Balanced: '⚖', Vocal: '🎤', 'Hip-Hop': '⚡', Pop: '✦', 'R&B': '♥', Electronic: '◈', Acoustic: '♪', Streaming: '▶', Rap: '✎', Bright: '✧' };
 let mres = null, abSrc = null, abState = { which: 'B', playing: false, t0: 0, off: 0 };
 export function mountMastering(el) {
   if (!app.project) {
@@ -328,9 +333,12 @@ export function mountMastering(el) {
       <div class="progress" hidden><i></i><span></span></div>
     </div>
     <div class="glass pad-box ${mres ? '' : 'hidden'}" id="m-result">${mres ? resultHtml(mres) : ''}</div>
+    <div class="mpro-wrap">${masterControlsHtml(m)}</div>
+    <button class="banner glass fx-link" data-automix>${icon('sparkle')}<div><b>Smart Auto-Mix</b><small>Balance vocals and beat (volume, EQ, compression, peaks) before mastering — saved as a new version</small></div>${icon('chevron')}</button>
     <p class="small muted">Signal flow: every track's FX → track volume/pan → master FX → <b>mastering</b> (high-pass → 3-band EQ → glue compressor → mid/side width → loudness gain → look-ahead limiter) → safety limiter. Track FX and mastering always run together. Exports finish with exact loudness normalisation (ITU-R BS.1770 / EBU R128 gating) and a true-peak limiter. A/B plays the studio live: A = mastering bypassed, B = mastered.</p>
   </div>`;
   const save = (label, fn) => { commit(label, () => fn(app.project.mastering), { render: false }); remeasure(el); };
+  wireMasterControls($('.mpro-wrap', el), save); startMeters(el, () => app.project?.mastering?.ceilingDb ?? -1);
   el.oninput = e => { if (e.target.dataset.int !== undefined) $('#m-int', el).textContent = e.target.value; };
   el.onchange = e => {
     const d = e.target.dataset;
@@ -343,6 +351,7 @@ export function mountMastering(el) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.preset) { save('Mastering preset', ms => { ms.preset = b.dataset.preset; ms.targetLufs = MASTERING_PRESETS[b.dataset.preset].target; }); return mountMastering(el); }
     if (b.dataset.run !== undefined) return runMaster(el);
+    if (b.dataset.automix !== undefined) return import('./automix.js').then(x => x.openAutoMix());
     if (b.dataset.mint) { save('Mastering intensity', ms => (ms.intensity = +b.dataset.mint)); return mountMastering(el); }
     if (b.dataset.auto !== undefined) {
       b.disabled = true; $('[data-autowhy]', el).textContent = 'Analyzing your mix…';
@@ -426,13 +435,15 @@ export async function mountSettings(el) {
   el.innerHTML = `<div class="settings">
     <div class="sec-head"><h1>Settings</h1></div>
     <section class="glass pad-box"><h2>${t('Appearance')}</h2>
-      <div class="two"><label class="ctl"><span>${t('Theme')}</span><select class="field" data-theme>${[['amoled', 'AMOLED black'], ['dark', 'Dark'], ['light', 'Light']].map(([v, l]) => `<option value="${v}" ${st.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="two"><label class="ctl"><span>${t('Theme')}</span><select class="field" data-theme>${THEMES.map(([v, l]) => `<option value="${v}" ${st.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>${t('Font size')}</span><select class="field" data-fontsize>${[['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Extra large']].map(([v, l]) => `<option value="${v}" ${st.fontSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <div class="two"><label class="ctl"><span>${t('Studio layout')}</span><select class="field" data-layout>${[['compact', 'Compact (more tracks on screen)'], ['standard', 'Standard'], ['large', 'Large (big touch targets)']].map(([v, l]) => `<option value="${v}" ${st.layout === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>${t('Reduced motion')}</span><select class="field" data-rmotion>${[['auto', 'Follow system'], ['on', 'On'], ['off', 'Off']].map(([v, l]) => `<option value="${v}" ${st.reducedMotion === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <label class="switch"><input type="checkbox" data-inspector ${st.inspector !== false ? 'checked' : ''}><span></span>Tablet/desktop: show the docked mixer & effects panel beside the timeline</label>
       <label class="ctl"><span>${t('Language')}</span><select class="field" data-lang>${LANGS.map(([v, l]) => `<option value="${v}" ${st.language === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <div class="ctl"><span>${t('Accent color')}</span><div class="swatches">${ACCENTS.map(c => `<button class="swatch ${c === st.accent ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-label="${c}"></button>`).join('')}<label class="swatch custom" title="Custom color"><input type="color" value="${st.accent}" data-accent-custom></label></div></div>
+      <div class="ctl"><span>${t('Accent color')} <small class="muted">— used everywhere: buttons, knobs, meters, waveforms</small></span><div class="accent-presets">${ACCENT_PRESETS.map(([n, c]) => `<button class="acc-p ${normHex(st.accent) === c ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-pressed="${normHex(st.accent) === c}"><i></i><span>${esc(n)}${c === '#f31b2c' ? ' <small class="muted">(default)</small>' : ''}</span></button>`).join('')}</div>
+        <div class="acc-custom"><label class="swatch custom" title="Any color"><input type="color" value="${normHex(st.accent) || '#f31b2c'}" data-accent-custom aria-label="Pick any color"></label><input class="field sm mono" value="${esc(normHex(st.accent) || '')}" maxlength="7" data-accent-hex aria-label="Hex color" placeholder="#RRGGBB"><button class="btn ghost sm" data-accent="#f31b2c">Reset to LumaLab default</button></div>
+        <div class="acc-preview" aria-hidden="true"><span class="btn primary sm">Primary</span><span class="chip on">Selected</span><span class="acc-knob"></span><span class="acc-meter"><i></i></span></div></div>
       <label class="ctl"><span>${t('Performance mode')}</span><select class="field" data-lowpower><option value="auto" ${st.lowPower === 'auto' ? 'selected' : ''}>Auto (detect low-end devices)</option><option value="on" ${st.lowPower === 'on' ? 'selected' : ''}>Light — no blur/animations</option><option value="off" ${st.lowPower === 'off' ? 'selected' : ''}>Full effects</option></select></label>
     </section>
     <section class="glass pad-box"><h2>${t('Recording')}</h2>
@@ -483,17 +494,18 @@ export async function mountSettings(el) {
   nativeAudioInfo().then(a => { if (a) info.textContent += ` Device native rate ${a.outputSampleRate} Hz, ${a.framesPerBuffer} frames/buffer${a.lowLatency ? ', low-latency audio supported' : ''}${a.proAudio ? ', pro-audio' : ''}.`; });
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.accent) { app.saveSettings({ accent: b.dataset.accent }); applyTheme(); mountSettings(el); }
+    if (b.dataset.accent) { app.saveSettings({ accent: b.dataset.accent, appearanceSetAt: Date.now() }); applyTheme(); import('../fxsync.js').then(m => m.saveAppearanceToProfile()).catch(() => { }); mountSettings(el); }
     if (b.dataset.perm !== undefined) { if ((await micPermission()) === 'denied' && isNative()) openAppSettings(); else { const r = await requestMic(); toast(r === 'granted' ? 'Microphone allowed' : 'Permission not granted'); mountSettings(el); } }
     if (b.dataset.latauto !== undefined) { app.saveSettings({ latencyMs: null }); mountSettings(el); }
     if (b.dataset.gc !== undefined) { await store.garbageCollect(); toast('Unused recordings removed'); mountSettings(el); }
     if (b.dataset.bug !== undefined) (await import('./bugreport.js')).openBugReport(); // 1.7.0
   };
-  el.oninput = e => { const d = e.target.dataset; if (d.lat !== undefined) $('#lat-v', el).textContent = e.target.value + ' ms'; if (d.accentCustom !== undefined) { app.saveSettings({ accent: e.target.value }); applyTheme(); } };
+  el.oninput = e => { const d = e.target.dataset; if (d.lat !== undefined) $('#lat-v', el).textContent = e.target.value + ' ms'; if (d.accentCustom !== undefined) { app.saveSettings({ accent: e.target.value, appearanceSetAt: Date.now() }); applyTheme(); const hx = $('[data-accent-hex]', el); if (hx) hx.value = e.target.value; } if (d.accentHex !== undefined) { const c = normHex(e.target.value); if (c) { app.saveSettings({ accent: c, appearanceSetAt: Date.now() }); applyTheme(); } } };
   el.onchange = e => {
     const d = e.target.dataset, v = e.target.value;
     if (d.bg !== undefined) { app.saveSettings({ background: v }); applyTheme(); }
-    if (d.theme !== undefined) app.saveSettings({ theme: v });
+    if (d.theme !== undefined) { app.saveSettings({ theme: v, appearanceSetAt: Date.now() }); import('../fxsync.js').then(m => m.saveAppearanceToProfile()).catch(() => { }); }
+    if (d.accentCustom !== undefined || d.accentHex !== undefined) import('../fxsync.js').then(m => m.saveAppearanceToProfile()).catch(() => { });
     if (d.fontsize !== undefined) app.saveSettings({ fontSize: v });
     if (d.layout !== undefined) app.saveSettings({ layout: v });
     if (d.rmotion !== undefined) app.saveSettings({ reducedMotion: v });

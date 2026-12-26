@@ -42,7 +42,7 @@ export function openFxAI(targetId = app.selectedTrack) {
       <div class="row-gap small"><label class="check"><input type="checkbox" data-analyze ${app.project.clips.some(c => c.trackId === tgt.id && c.kind === 'audio') ? '' : 'disabled'}> Analyze “${esc(tgt.name)}” first (measures level, noise floor, brightness, sibilance)</label>
         <label class="check" data-srvwrap hidden><input type="checkbox" data-server> Use the AI model on this app's server</label></div>
       <div data-rack></div>
-    </div>`, { title: 'LUMA FX AI', full: true, onClose: () => { if (previewing) { /* keep whatever was previewed; the bar decides */ } } });
+    </div>`, { title: 'Luma AI Vocal Assistant', full: true, onClose: () => { if (previewing) { /* keep whatever was previewed; the bar decides */ } } });
   const $c = sel => $(sel, s.body);
 
   // server model available? (Supabase Edge Function connected) — optional
@@ -59,10 +59,10 @@ export function openFxAI(targetId = app.selectedTrack) {
     box.innerHTML = `<section class="card fxai-rack"><div class="sec-head"><b>${esc(sug.title)}</b><small class="muted">${sug.source === 'server' ? 'AI model (server)' : 'on-device rules'}${sug.analyzed ? ' · uses your measured audio' : ''} · ${cur + 1}/${suggestions.length}</small></div>
       ${sug.notes.map(n => `<p class="small warn">${esc(n)}</p>`).join('')}
       <div class="fxai-cards">${sug.chain.map((f, i) => { const d = EFFECTS[f.type], keys = Object.entries(d.params).filter(([, p]) => !p.type).slice(0, 3);
-        return `<div class="fxai-card"><div class="fxai-ch"><b>${i + 1}. ${esc(d.name)}</b><small class="muted">${esc(d.tag)}</small></div><p class="small muted">${esc(f.why || d.desc)}</p>
+        return `<div class="fxai-card"><div class="fxai-ch"><b>${i + 1}. ${esc(d.name)}</b><small class="muted">${esc(d.tag)}</small><button class="btn ghost xs" data-full="${i}" aria-label="All settings for ${esc(d.name)}">All settings</button><button class="icon-btn xs" data-drop="${i}" aria-label="Remove ${esc(d.name)} from the chain">${icon('x')}</button></div><p class="small muted">${esc(f.why || d.desc)}</p>
           ${keys.map(([k, p]) => `<label class="ctl sm"><span>${esc(p.label)} <b data-v="${i}-${k}">${fmt(p, f.params[k])}</b></span><input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${f.params[k]}" data-i="${i}" data-k="${k}"></label>`).join('')}</div>`; }).join('')}</div>
       <div class="row-gap fxai-acts">
-        <button class="btn" data-preview>${icon('play')} Preview</button><button class="btn primary" data-apply>${icon('check')} Apply FX</button>
+        ${(sug.actions || []).includes('automix') ? `<button class="btn" data-automix>${icon('sparkle')} Smart Auto-Mix</button>` : ''}<button class="btn" data-preview>${icon('play')} Preview</button><button class="btn primary" data-apply>${icon('check')} Apply FX</button>
         <button class="btn ghost" data-regen>${icon('history')} Regenerate</button><button class="icon-btn" data-sundo aria-label="Previous suggestion" ${cur > 0 ? '' : 'disabled'}>${icon('undo')}</button><button class="icon-btn" data-sredo aria-label="Next suggestion" ${cur < suggestions.length - 1 ? '' : 'disabled'}>${icon('redo')}</button>
         <button class="btn ghost" data-save>${icon('star')} Save preset</button></div></section>`;
   };
@@ -86,7 +86,7 @@ export function openFxAI(targetId = app.selectedTrack) {
     }
     if (!sug) {
       const g = generateChain(text, { variation, analysis, key: app.project.key, scale: app.project.scale, bpm: app.project.bpm });
-      sug = { title: g.understood ? g.intents.map(i => INTENTS[i].label).join(' + ') : 'Studio vocal (default)', chain: g.chain, notes: g.notes, analyzed: g.analyzed, source: 'rules', intents: g.intents };
+      sug = { title: g.understood ? g.intents.map(i => INTENTS[i].label).join(' + ') : 'Studio vocal (default)', chain: g.chain, notes: g.notes, analyzed: g.analyzed, source: 'rules', intents: g.intents, actions: g.actions || [] };
     }
     suggestions = suggestions.slice(0, cur + 1); suggestions.push(sug); cur = suggestions.length - 1;
     const meas = analysis ? `Measured ${analysis.seconds.toFixed(0)} s of “${tgt.name}” in ${analysisMs} ms: peak ${analysis.peakDb.toFixed(1)} dBFS, noise floor ${analysis.noiseFloorDb.toFixed(0)} dBFS, brightness ${Math.round(analysis.centroidHz)} Hz.` : 'No audio was analyzed — the chain is built from your words.';
@@ -108,6 +108,10 @@ export function openFxAI(targetId = app.selectedTrack) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.ex) return ask(b.dataset.ex);
     if (b.dataset.regen !== undefined) { variation++; return ask(lastPrompt, { regen: true }); }
+    // 1.7.1: edit any generated effect in its full editor, drop one, or run Smart Auto-Mix for beat/vocal balance
+    if (b.dataset.full !== undefined) { const sg = suggestions[cur], i = +b.dataset.full, f = sg.chain[i]; return import('./fxeditor.js').then(m => m.openEffectEditor({ fx: { type: f.type, params: f.params, enabled: true }, mode: 'slot', subtitle: `Luma AI chain · effect ${i + 1}`, onChange: x => { f.params = x.params; }, onClose: () => renderRack() })); }
+    if (b.dataset.drop !== undefined) { const sg = suggestions[cur]; sg.chain.splice(+b.dataset.drop, 1); return renderRack(); }
+    if (b.dataset.automix !== undefined) return import('./automix.js').then(m => m.openAutoMix());
     if (b.dataset.sundo !== undefined && cur > 0) { cur--; return renderRack(); }
     if (b.dataset.sredo !== undefined && cur < suggestions.length - 1) { cur++; return renderRack(); }
     if (b.dataset.apply !== undefined) { applyTo('LUMA FX AI chain'); hist.push({ role: 'ai', text: `Applied to “${tgt.name}”. Undo in the Studio brings the previous effects back.` }); saveHist(hist); renderChat(); toast('FX applied'); return; }

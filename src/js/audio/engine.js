@@ -77,7 +77,28 @@ export class Engine extends EventTarget {
     this.metroBus.connect(this.graph.master.final);
   }
 
-  sync() { if (this.graph && this.project) this.graph.sync(this.project); }
+  /**
+   * 1.7.1 AutoTune timing fix. Clips are started EARLY by their track's processing latency (AutoTune/PSOLA ~55 ms, each
+   * harmony layer the same again, look-ahead limiters…) so the processed vocal lines up with the beat. Before 1.7.1 a
+   * latency CHANGE while playing (AutoPitch switched on/off, a pitch-correction style with/without harmony voices, an
+   * effect added or removed) only swapped the effect chain: the already-running sources kept the old offset, so the vocal
+   * suddenly ran 55-110 ms ahead of the beat (rushed, "faster") or dragged behind, until the next stop/play. Now any
+   * latency change re-schedules the sources at the same song position with a 4 ms crossfade, so timing never moves.
+   */
+  sync() {
+    if (!this.graph || !this.project) return;
+    const before = this.playing ? this._latSig() : null;
+    this.graph.sync(this.project);
+    if (this.playing && before !== null && before !== this._latSig()) this._resync();
+  }
+  _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
+  _resync() {
+    const ctx = this.ctx, when = ctx.currentTime + 0.03, pos = this.from + (when - this.t0) * this.rate;
+    for (const s of this.sources) { try { const g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(when - 0.004); g.setValueAtTime(g.value, when - 0.004); g.linearRampToValueAtTime(0, when); } s.stop(when + 0.002); } catch { /* */ } }
+    if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); } catch { /* */ } } this.nextLoop = null; }
+    this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate });
+    this.t0 = when; this.from = pos; this.resyncs = (this.resyncs || 0) + 1;
+  }
 
   /** load audio buffers for clips + render pattern clips */
   async prepare(project = this.project) {

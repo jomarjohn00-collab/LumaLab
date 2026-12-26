@@ -73,7 +73,7 @@ export function openFxPanel(targetId) {
       : `<label class="ctl"><span>${esc(p.label)} <b data-val="${f.id}-${k}">${fmt(p, f.params[k])}</b></span><input type="range" data-fx="${f.id}" data-k="${k}" min="${p.log ? 0 : p.min}" max="${p.log ? 1 : p.max}" step="${p.log ? 0.001 : p.step}" value="${toSlider(p, f.params[k])}"></label>`).join('');
     // 1.6.5: every effect has presets + Reset (back to defaults); AutoPitch keeps its pitch readout
     const fxp = f.type === 'custom' ? {} : FX_PRESETS[f.type] || {};
-    const atPresets = `${f.type === 'custom' ? `<div class="row-gap"><button class="btn ghost sm" data-cedit="${f.id}">${icon('edit')} Open in builder</button><button class="btn ghost sm" data-csave="${f.id}">${icon('star')} Save to My custom FX</button></div>` : ''}<div class="chips fx-pre">${Object.keys(fxp).map(n => `<button class="chip" data-fxp="${esc(n)}" data-fxid="${f.id}">${esc(n)}</button>`).join('')}<button class="chip ghost" data-reset="${f.id}" title="Back to the default settings">Reset</button></div>${TUNERS.includes(f.type) ? `<div class="pitch-read small mono" data-pitch="${f.id}">Pitch: —</div>` : ''}`;
+    const atPresets = `${f.type !== 'custom' ? `<div class="row-gap"><button class="btn ghost sm" data-proed="${f.id}">${icon('sliders') || icon('fx')} Open full editor</button></div>` : ''}${f.type === 'custom' ? `<div class="row-gap"><button class="btn ghost sm" data-cedit="${f.id}">${icon('edit')} Open in builder</button><button class="btn ghost sm" data-csave="${f.id}">${icon('star')} Save to My custom FX</button></div>` : ''}<div class="chips fx-pre">${Object.keys(fxp).map(n => `<button class="chip" data-fxp="${esc(n)}" data-fxid="${f.id}">${esc(n)}</button>`).join('')}<button class="chip ghost" data-reset="${f.id}" title="Back to the default settings">Reset</button></div>${TUNERS.includes(f.type) ? `<div class="pitch-read small mono" data-pitch="${f.id}">Pitch: —</div>` : ''}`;
     return `<div class="fx-card glass ${f.enabled ? '' : 'off'} ${isOpen ? 'open' : ''}" data-card="${f.id}">
       <div class="fx-head">
         <label class="switch sm" title="On/off"><input type="checkbox" data-en="${f.id}" ${f.enabled ? 'checked' : ''}><span></span></label>
@@ -157,6 +157,7 @@ export function openFxPanel(targetId) {
       const start = t.fx.length && t.fx.every(f => f.type !== 'custom') ? customFromChain(t.fx, t.fxPreset ? t.fxPreset.replace(/^u:/, '') + ' FX' : 'My FX') : undefined;
       return import('./fxbuilder.js').then(m => m.openFxBuilder({ def: start, targetId, onDone: render }));
     }
+    if (d.proed) { const f = t.fx.find(x => x.id === d.proed); if (f) return import('./fxeditor.js').then(m => m.openEffectEditor({ fx: f, mode: 'track', targetId, onClose: () => render() })); } // 1.7.1
     if (d.cedit) { const f = t.fx.find(x => x.id === d.cedit); return import('./fxbuilder.js').then(m => m.openFxBuilder({ def: f.custom, savedName: (app.settings.customFx || []).some(x => x.name === f.custom?.name) ? f.custom.name : '', targetId, itemId: f.id, onDone: render })); }
     if (d.csave) {
       const f = t.fx.find(x => x.id === d.csave), list = app.settings.customFx || [], c = { ...structuredClone(f.custom), mix: f.params.mix, output: f.params.output, macros: (f.custom.macros || []).map((m, i) => ({ ...m, value: f.params['m' + i] ?? m.value })), edited: Date.now() };

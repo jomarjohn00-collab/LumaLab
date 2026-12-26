@@ -68,7 +68,7 @@ async def main():
         d = await dl.value; data = open(await d.path(), 'rb').read(); ok(data[:4] == b'fLaC' and (data[20] >> 1) & 7 == 0, f'FLAC mono export {d.suggested_filename} {len(data)} bytes')
         await page.wait_for_timeout(800)
         # version history: manual saves create versions; restore as copy
-        await page.click('[data-act=save]'); await page.evaluate(f"{J}.app.project.bpm = 97"); await page.click('[data-act=save]'); await page.wait_for_timeout(300)
+        await page.click('[data-act=save]'); await page.click('.popmenu button[data-i="0"]'); await page.evaluate(f"{J}.app.project.bpm = 97"); await page.click('[data-act=save]'); await page.click('.popmenu button[data-i="0"]'); await page.wait_for_timeout(300)  # 1.7.1: Save menu (Save / Save & Auto-Mix)
         vl = await page.evaluate(f"{J}.store.listVersions({J}.app.project.id).then(l=>l.map(v=>[v.reason,v.project.bpm]))"); print('  versions', vl); vs = len(vl); ok(vs >= 2, f'{vs} versions saved')
         await page.click('#nav [data-nav=projects]'); await page.click('.prow.current [data-menu]'); await page.click('.popmenu button:has-text("Version history")')
         await page.wait_for_selector('.vrow'); await page.locator('[data-copy]').nth(1).click(); await page.wait_for_selector('.studio')

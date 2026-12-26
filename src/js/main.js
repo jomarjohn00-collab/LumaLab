@@ -13,6 +13,8 @@ import { openCreateSheet } from './ui/views.js';
 import { t } from './i18n.js';
 import { parseRoute, storedSessionUsable } from './model/social-rules.js';
 import { parseReleaseRoute } from './model/publishing.js';
+import './model/genre-presets.js'; // 1.7.1: registers the 32 genre vocal presets in the preset library
+import { migrateCustomList } from './model/custom-fx.js';
 
 // phone: bottom bar Home · Library · (+) Create · Studio · Mastering — 1.6.9: the red (+) in the middle opens Record, Make a
 // beat, Import audio, Splitter and Publish music; tablet/desktop sidebar shows every screen
@@ -65,6 +67,7 @@ function hasStoredSession() {
 
 async function boot() {
   applyTheme();
+  try { const cf = app.settings.customFx || []; if (cf.some(c => !c.id)) app.saveSettings({ customFx: migrateCustomList(cf) }); } catch (e) { console.warn('custom FX migration', e); } // 1.7.1 ids
   buildNav();
   $('#version').textContent = VERSION; window.__lumalabVersion = VERSION;
   // Sign-in returning in the URL (Google/e-mail link, implicit flow: #access_token=…; PKCE: ?code=…) must be read by
@@ -75,7 +78,7 @@ async function boot() {
     if (authInUrl) { try { const { auth } = await import('./cloud.js'); restored = !!(await auth.session()); } catch (e) { console.warn('sign-in from URL failed', e); } }
     else restored = hasStoredSession();
     import('./ui/account.js').then(m => m.initAuthListener());
-    if (restored) { social().then(m => m.startBadge()).catch(() => { }); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); } // 1.6.8: owner privileges are applied by the database; roles asked once
+    if (restored) { import('./fxsync.js').then(m => { m.loadAppearanceFromProfile().catch(() => { }); m.syncCustomFx().catch(e => console.warn('My FX sync', e.message)); }); social().then(m => m.startBadge()).catch(() => { }); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); } // 1.6.8: owner privileges are applied by the database; roles asked once
   }
   app.addEventListener('navigate', e => navigate(e.detail));
   app.addEventListener('readonly', () => toast('You are a Viewer on this project — duplicate it from the Library to edit a copy'));

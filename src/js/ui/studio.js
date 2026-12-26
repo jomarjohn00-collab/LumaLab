@@ -547,7 +547,10 @@ async function onClick(e) {
     case 'redo': { const l = redo(); if (l) toast(`Redo: ${l}`); return; }
     case 'metro': engine.setMetronome(!engine.metronome); renderHeader(); if (mode === 'project') renderMain(); toast(engine.metronome ? 'Metronome on' : 'Metronome off', 1200); return;
     case 'mixer': mode = mode === 'mixer' ? 'tracks' : 'mixer'; renderHeader(); renderMain(); updateClipbar(); return;
-    case 'save': await saveProject(); toast('Project saved'); return;
+    case 'save': return menu(b, [ // 1.7.1: Save, or Save & Auto-Mix (analyses the mix and saves an auto-mixed new version)
+      { label: 'Save', icon: 'check', action: async () => { await saveProject(); toast('Project saved'); } },
+      { label: 'Save & Auto-Mix', icon: 'sparkle', action: () => import('./automix.js').then(m => m.openAutoMix({ fromSave: true })) },
+    ]);
     case 'rename': { const n = await prompt('Rename project', app.project.name); if (n) commit('Rename project', p => (p.name = n)); return; }
     case 'export': return openExportSheet();
     case 'ai': return import('./account.js').then(m => m.openAssistant());
