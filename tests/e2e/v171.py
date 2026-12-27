@@ -13,6 +13,7 @@
 Run: npm run build && python3 tests/e2e/v171.py"""
 import asyncio, http.server, threading, functools, os, sys, subprocess, tempfile
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 HERE = os.path.dirname(__file__)
 DIST = os.path.join(HERE, '..', '..', 'dist'); PORT = 8791
 SHOTS = os.environ.get('SHOTS', os.path.join(HERE, 'shots')); os.makedirs(SHOTS, exist_ok=True)
@@ -161,7 +162,7 @@ async def main():
           return { before: r.balBefore, after: r.balAfter, roles: r.meas.map(t => t.role), vol: p1.tracks.map(t => t.volume), passes: r.passes, clipsSame: JSON.stringify(p0.clips) === JSON.stringify(p1.clips) }; }""")
         ok(amx['roles'] == ['vocal', 'instrumental'] and amx['clipsSame'], f"Auto-Mix roles {amx['roles']}, recordings untouched")
         ok(amx['before'] < -6 and abs(amx['after'] - 3.5) < 1.5 and amx['vol'][0] > 1, f"10. Auto-Mix actually rebalanced (measured re-renders, {amx['passes']} pass(es)): vocal {amx['before']:+.1f} dB -> {amx['after']:+.1f} dB vs beat (Vocal Forward target +3.5), vocal volume x{amx['vol'][0]:.2f}, beat x{amx['vol'][1]:.2f}")
-        await page.goto(f'http://127.0.0.1:{PORT}/#studio'); await page.wait_for_selector('[data-act=save]')
+        await page.goto(f'http://127.0.0.1:{PORT}/#studio'); await page.wait_for_selector('.studio'); await session(page)
         await page.click('[data-act=save]'); await page.click('.popmenu button[data-i="1"]'); await page.wait_for_selector('.amx [data-run]')
         await page.click('.amx [data-prof="Vocal Forward"]'); await page.click('.amx [data-run]'); await page.wait_for_selector('.amx-table', timeout=90000)
         rows = await ev("document.querySelectorAll('.amx-table tbody tr').length"); ok(rows == 2, 'Save & Auto-Mix shows before/after loudness + the per-track plan')
@@ -209,7 +210,7 @@ async def main():
         lufs = await ev("document.querySelector('[data-mm=m]').textContent"); await ev(f"{J}.engine.stop()"); ok(lufs not in ('—', ''), f'meters read the live master bus ({lufs} LUFS momentary)')
         await shot('mastering-412')
         await page.goto(f'http://127.0.0.1:{PORT}/#settings'); await page.wait_for_selector('.accent-presets')
-        d0 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(d0 == '#f31b2c', f'default accent stays LumaLab red on black ({d0})')
+        d0 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(d0 == '#a59bff', f'1.7.2 default accent is LumaLab Lavender on black ({d0})')
         await page.click('.acc-p >> text=Neon Purple'); a1 = await ev("({ a: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), s: window.__lumalab.app.settings.accent })"); ok(a1['a'] == '#873bff' and a1['s'] == '#873bff', 'Neon Purple applies everywhere and is saved')
         await page.fill('[data-accent-hex]', '#14c8d8'); await page.dispatch_event('[data-accent-hex]', 'input'); a2 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(a2 == '#14c8d8', 'any colour via hex / picker')
         await page.select_option('select[data-theme]', 'midnight'); await page.wait_for_timeout(100); th = await ev("document.documentElement.dataset.theme"); ok(th == 'midnight', 'Midnight theme')

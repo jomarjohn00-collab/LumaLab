@@ -23,6 +23,8 @@ import { renderLyrics, renderProjectPanel, drawLyricsRuler, lyricsAutoScroll } f
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { bt, compensationMs, BT_DEFAULT_LATENCY_MS, refreshBluetooth } from '../audio/bluetooth.js';
 import { clampZoom, pinchDistance, pinchMidX, isPinching, pinchStep, timeAtX, anchoredScroll, wheelZoom, headerMode, headerWidth } from '../model/timeline-zoom.js';
+import { logoMark } from './brand.js';
+import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrument } from './dock.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
@@ -31,6 +33,10 @@ let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, aut
 // 1.6.9 DAW layout: the track-header column is fixed on the left (wide: name + Fx pill; compact on phones once the song
 // scrolls away from 0:00: input icon + Fx badge). Only the timeline to its right scrolls and zooms.
 let headMode = 'wide', pinching = false, activeDrag = null;
+// 1.7.2: the dock under the timeline (null | 'beat' | 'inst' | 'mix') and the track whose mini strip is open
+let dock = null, stripOpen = null;
+/** phones show the compact header (type icon + number) unless the user picked another mode in Project settings */
+const headPref = () => app.settings.trackHeader || (innerWidth < 700 ? 'compact' : 'wide');
 const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
 const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
@@ -42,39 +48,48 @@ const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx']);
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
-  root = container; headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide';
+  root = container; headMode = headPref() === 'compact' ? 'compact' : 'wide';
+  initDock({ root, refresh: () => refreshStudio(), renderDock: () => renderDock(), setDock: id => setDock(id), repaintClip, openPianoRoll, openKeyboard, openDrumEditor, openFx: id => openPresets(id) });
   if (!app.project) {
     root.innerHTML = `<div class="empty-state glass"><div class="logo-mark big"></div><h2>No project open</h2><p class="muted">Start a new session or open one from Projects.</p><button class="btn primary" data-new>${icon('plus')} New project</button></div>`;
     $('[data-new]', root).onclick = async () => { await newProject(); mountStudio(root); };
     return;
   }
   root.innerHTML = `
-  <div class="studio">
+  <div class="studio ll ${dock ? 'dock-open' : ''}">
     <header class="st-top">
-      <button class="icon-btn" data-act="save" title="Save project" aria-label="Save">${icon('check')}</button>
-      <button class="st-title" data-act="rename" title="Rename project"></button>
-      <div class="seg glass" role="tablist">
-        <button data-mode="tracks" role="tab" aria-label="Tracks" title="Tracks">${icon('wave')}</button>
-        <button data-mode="lyrics" role="tab" aria-label="Lyrics" title="Lyrics & notes">${icon('feather')}</button>
-        <button data-mode="project" role="tab" aria-label="Project settings" title="Project settings">${icon('hexagon')}</button>
-      </div>
-      <div class="collab" data-collab hidden></div>
-      <button class="icon-btn" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}</button>
-      <button class="icon-btn" data-act="export" title="Export / share" aria-label="Export">${icon('share')}</button>
-    </header>
-    <div class="st-bar">
       <span class="time mono" id="st-time">00:00.0</span>
-      <button class="chip" data-act="bpm" title="Tempo"></button>
+      <button class="st-brand" data-act="session" aria-label="Project menu" aria-expanded="false">${logoMark(22)}<b>LumaLab</b></button>
+      <button class="st-bpm" data-act="bpm" title="Tempo"></button>
+    </header>
+    <div class="st-nav">
+      <button class="icon-btn st-back" data-act="back" aria-label="Back">${icon('arrowLeft')}</button>
+      <div class="seg ll-seg" role="tablist" aria-label="Studio views">
+        <button data-mode="tracks" role="tab" aria-label="Tracks" title="Tracks">${icon('waveBars')}</button>
+        <button data-dock="beat" role="tab" aria-label="Beat Maker" title="Beat Maker">${icon('grid')}</button>
+        <button data-dock="inst" role="tab" aria-label="Instruments" title="Instruments">${icon('pianoKeys')}</button>
+        <button data-dock="mix" role="tab" aria-label="Mixer" title="Mixer">${icon('sliders')}</button>
+      </div>
+      <button class="icon-btn st-loop" data-act="loop" title="Loop playback (set the region in Transport)" aria-label="Loop">${icon('refresh')}</button>
+    </div>
+    <div class="collab st-collab" data-collab hidden></div>
+    <div class="st-bar" id="st-bar" role="toolbar" aria-label="Project">
+      <button class="st-title" data-act="rename" title="Rename project"></button>
+      <button class="chip" data-act="save" title="Save project" aria-label="Save">${icon('check')}<span>Save</span></button>
+      <button class="chip" data-act="export" title="Export / share" aria-label="Export">${icon('share')}<span>Export</span></button>
+      <button class="chip" data-act="publish" title="Publish music">${icon('upload')}<span>Publish</span></button>
+      <button class="chip" data-mode="project" title="Project settings" aria-label="Project settings">${icon('hexagon')}<span>Project</span></button>
       <button class="chip" data-act="sig" title="Time signature"></button>
       <button class="chip" data-act="key" title="Project key (used by AutoPitch, harmony and piano roll)"></button>
       <button class="chip toggle" data-act="countin" title="Count-in before recording"></button>
-      <span class="st-break" aria-hidden="true"></span>
-      <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}</button>
-      <button class="chip toggle" data-act="loop" title="Loop playback (set the region in Transport)">${icon('loop')}</button>
+      <button class="chip toggle" data-act="snap" title="Snap to grid">${icon('magnet')}<span>Snap</span></button>
       <button class="chip" data-act="transport" title="Speed, key shift and loop region">${icon('speed')}<span data-rate>1×</span></button>
-      <button class="chip import-btn" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
-      <span class="spacer"></span>
-      <button class="icon-btn sm" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
+      <button class="chip toggle" data-act="metro" aria-label="Metronome">${icon('metro')}<span>Click</span></button>
+      <button class="chip kbd-btn" data-act="keyboard" aria-label="Keyboard">${icon('piano')}<span>Keys</span></button>
+      <button class="chip" data-act="fxai" title="LUMA FX AI — describe a sound, get an effect chain">${icon('wand')}<span>FX AI</span></button>
+      <button class="chip toggle" data-act="monitor" title="Hear yourself while recording (use headphones)">${icon('headphones')}<span>Monitor</span></button>
+      <button class="chip" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}<span>AI</span></button>
+      <button class="chip" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
     </div>
     <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
     <div class="clipbar" id="clipbar" hidden role="toolbar" aria-label="Clip tools">
@@ -89,26 +104,36 @@ export function mountStudio(container) {
       <button class="cb-more" data-clip="more" title="More clip tools" aria-label="More clip tools">${icon('dots')}</button>
     </div>
     <div class="recpanel glass" id="recpanel" hidden></div>
+    <section class="st-dock" id="st-dock" aria-label="Beat Maker, instruments and mixer"></section>
     <div class="st-tools" role="toolbar" aria-label="Track tools">
-      <button class="tool" data-act="input" title="Input, gain & monitoring">${icon('mic')}<span>Input</span></button>
-      <button class="tool" data-act="selfx" title="Effects on the selected track">${icon('fx')}<span>+Fx</span></button>
-      <button class="tool pill" data-act="autopitch" title="AutoPitch on the selected track">${icon('wand')}<span>AutoPitch</span></button>
-      <button class="tool" data-act="styles" title="Vocal styles">${icon('sparkle')}<span>Styles</span></button>
-      <button class="tool" data-act="fxai" title="LUMA FX AI — describe a sound, get an effect chain">${icon('wand')}<span>FX AI</span></button>
-      <button class="tool" data-act="monitor" title="Hear yourself while recording (use headphones)">${icon('headphones')}<span>Monitor</span></button>
+      <div class="tl-grp">
+        <button class="tool" data-act="input" title="Input, gain & monitoring" aria-label="Input">${icon('mic')}</button>
+        <button class="tool" data-act="selfx" title="Presets & effects on the selected track"><span>+ FX</span></button>
+        <button class="tool pill" data-act="autopitch" title="Auto Tune on the selected track">${icon('tune')}<span>Auto Tune</span></button>
+      </div>
+      <span class="spacer"></span>
+      <button class="tool wv" data-act="styles" title="Vocal presets" aria-label="Vocal presets">${icon('waveBars')}</button>
+      <button class="tool imp" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('note')}<span>Import</span></button>
     </div>
-    <footer class="transport glass">
-      <button class="icon-btn" data-act="mixer" aria-label="Mixer">${icon('mixer')}</button>
+    <footer class="transport">
+      <button class="icon-btn" data-act="mixer" aria-label="Mixer" title="Mixer">${icon('mixer')}</button>
       <button class="icon-btn" data-act="undo" aria-label="Undo">${icon('undo')}</button>
       <button class="icon-btn" data-act="start" aria-label="Back to start">${icon('toStart')}</button>
       <button class="rec-btn" data-act="rec" aria-label="Record">${icon('rec')}</button>
       <button class="icon-btn play" data-act="play" aria-label="Play">${icon('play')}</button>
       <button class="icon-btn" data-act="redo" aria-label="Redo">${icon('redo')}</button>
-      <button class="icon-btn" data-act="metro" aria-label="Metronome">${icon('metro')}</button>
-      <button class="icon-btn kbd-btn" data-act="keyboard" aria-label="Keyboard">${icon('piano')}</button>
+      <button class="icon-btn" data-mode="lyrics" aria-label="Lyrics & notes" title="Lyrics & notes">${icon('pencilSpark')}</button>
     </footer>
   </div>`;
+  if (dock) renderDock();
   root.onclick = onClick;
+  root.oninput = e => { // 1.7.2 mini strip volume
+    const r = e.target; if (r.dataset.tvol === undefined) return;
+    const t = track(r.closest('[data-track]')?.dataset.track); if (!t) return;
+    if (!app.canEditTrack(t) || app.readOnly) return;
+    if (r._g !== t.id) { snapshotForUndo('Volume'); r._g = t.id; }
+    t.volume = +r.value; r.style.setProperty('--v', (t.volume / 1.5) * 100 + '%'); changed({ render: false });
+  };
   bindInspector();
   bindDrop();
   renderHeader();
@@ -123,7 +148,7 @@ export function unmountStudio() { cancelAnimationFrame(raf); raf = 0; }
 function renderHeader() {
   const p = app.project; if (!root || !p) return;
   $('.st-title', root).textContent = p.name + (app.dirty ? ' •' : '');
-  $('[data-act=bpm]', root).textContent = `${p.bpm} BPM`;
+  $('[data-act=bpm]', root).innerHTML = `<b>${p.bpm}</b> BPM`;
   $('[data-act=sig]', root).textContent = `${p.beatsPerBar}/${p.beatUnit}`;
   $('[data-act=key]', root).textContent = `${NOTE_NAMES[p.key]} ${p.scale === 'minor' ? 'min' : p.scale === 'major' ? 'maj' : SCALE_LABELS[p.scale] || ''}`;
   const ci = app.settings.countIn;
@@ -133,18 +158,49 @@ function renderHeader() {
   const tb = $('[data-act=transport]', root); tb.classList.toggle('on', engine.rate !== 1 || engine.pitch !== 0);
   $('[data-rate]', tb).textContent = `${engine.rate === 1 ? '1' : engine.rate.toFixed(2)}×${engine.pitch ? ` ${engine.pitch > 0 ? '+' : ''}${engine.pitch} st` : ''}`;
   $('[data-act=metro]', root).classList.toggle('on', engine.metronome);
-  $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode && !(b.dataset.mode === 'tracks' && dock)));
+  $$('[data-dock]', root).forEach(b => { b.classList.toggle('on', b.dataset.dock === dock); b.setAttribute('aria-selected', String(b.dataset.dock === dock)); });
   const st = track(app.selectedTrack), ap = st?.fx.find(f => f.type === 'autotune');
-  $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !st || st.type !== 'audio';
+  $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !!st && st.type !== 'audio';
   $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
-  $('[data-act=selfx]', root).disabled = $('[data-act=styles]', root).disabled = $('[data-act=fxai]', root).disabled = !st;
+  $('[data-act=fxai]', root).disabled = !st;
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
   $('[data-act=redo]', root).disabled = !app.history.canRedo;
 }
 
+/* ---------- 1.7.2 dock + session drawer ---------- */
+function renderDock() {
+  const el = $('#st-dock', root); if (!el) return;
+  $('.studio', root)?.classList.toggle('dock-open', !!dock);
+  renderDockInto(el, dock);
+}
+function setDock(id) {
+  if (id === 'beat') ensureBeat();
+  dock = id || null;
+  if (dock && mode !== 'tracks') mode = 'tracks';
+  renderHeader(); renderDock(); requestAnimationFrame(() => renderMain()); updateClipbar();
+}
+export function openBeatMaker() { if (!root || !$('.studio', root)) return; setDock('beat'); }
+function toggleSession(force) {
+  const st = $('.studio', root); if (!st) return;
+  const on = force ?? !st.classList.contains('bar-open');
+  st.classList.toggle('bar-open', on); $('[data-act=session]', root)?.setAttribute('aria-expanded', String(on));
+}
+/** close the mini strip without rebuilding the timeline */
+function closeStrip() { if (!stripOpen) return; stripOpen = null; $$('.trk-strip', root).forEach(n => n.remove()); $$('.tl-row.strip-on', root).forEach(n => n.classList.remove('strip-on')); }
+/** repaint one clip's canvas (Beat Maker edits a pattern without rebuilding the timeline) */
+export function repaintClip(id) { const el = root && $(`.clip[data-clip-id="${id}"]`, root), c = app.project?.clips.find(x => x.id === id); if (el && c) paintClip(el, c); }
+/** 1.7.2 Presets & effects screen for a track (falls back to the first track) */
+function openPresets(trackId, opts = {}) {
+  const t = track(trackId) || track(app.selectedTrack) || app.project.tracks.find(x => x.type === 'audio') || app.project.tracks[0];
+  if (!t) return toast('Add or record a track first');
+  selectTrack(t.id, false);
+  import('./presets.js').then(m => m.openPresets(t.id, opts));
+}
+
 export function refreshStudio() {
   if (!root || !app.project || !$('.studio', root)) return;
-  renderHeader(); renderMain(); updateClipbar(); renderInspector();
+  renderHeader(); renderMain(); updateClipbar(); renderInspector(); if (dock) renderDock();
   if (live?.el) $(`.tl-row[data-track="${live.trackId}"] .tl-lane`, root)?.appendChild(live.el); // keep the growing take visible
 }
 
@@ -161,8 +217,8 @@ function renderMain() {
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
-    ${p.tracks.map(t => rowHtml(t, W)).join('')}
-    <div class="tl-row add-row"><div class="tl-head"><button class="btn ghost add-track" data-act="addtrack" aria-label="Add track">${icon('plus')}<span> Track</span></button><button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button></div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
+    ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
+    <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
     <div class="tl-playhead" id="playhead"></div>
   </div></div>`;
   const tl = $('#tl', main);
@@ -172,7 +228,7 @@ function renderMain() {
   bindTimeline(tl);
   updateHeaderMode(tl);
   placePlayhead();
-  if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+ Track</b> to add a voice, drum machine, synth or bass track — or hit record.</div>`;
+  if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+</b> to add a vocal, beat, instrument or imported song — or hit record.</div>`;
 }
 
 function rulerHtml(p, dur) {
@@ -186,21 +242,30 @@ function rulerHtml(p, dur) {
   return s;
 }
 
-function rowHtml(t, W) {
+function rowHtml(t, W, idx = 0) {
   const fxCount = t.fx.filter(f => f.enabled).length;
-  const fxLabel = fxCount ? `FX ${fxCount}` : '+ FX'; // 1.7.0: count chip; opens the track effects sheet
-  const sel = app.selectedTrack === t.id;
-  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''}" data-track="${t.id}" style="--c:${t.color};height:${rowH(t)}px">
+  const fxLabel = fxCount ? `FX ${fxCount}` : '+ FX'; // 1.7.0: count chip; opens the track effects
+  const sel = app.selectedTrack === t.id, wide = headMode !== 'compact';
+  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''} ${stripOpen === t.id ? 'strip-on' : ''}" data-track="${t.id}" data-type="${t.type}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
-      <button class="trk-icon" data-act="arm" title="${t.type === 'audio' ? 'Input & record settings' : 'Edit pattern'}" aria-label="Track input">${icon(typeIcon(t.type))}</button>
-      <div class="trk-meta">
+      <button class="trk-icon" data-act="strip" title="${esc(t.name)}" aria-label="Track ${idx + 1}: ${esc(t.name)}${fxCount ? ` · FX ${fxCount}` : ''}" aria-expanded="${stripOpen === t.id}">${icon(typeIcon(t.type))}<small class="trk-n">${idx + 1}</small></button>
+      ${wide ? `<div class="trk-meta">
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
-      <button class="fx-mini ${fxCount || t.frozen ? 'has' : ''}" data-act="fx" aria-label="Effects: ${esc(fxLabel)}" title="${esc(t.frozen ? 'Frozen' : fxLabel)}">${t.frozen ? icon('snow') : fxCount ? `FX ${fxCount}` : 'FX'}</button>
-      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>
+      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>` : `${t.autoLane ? `<span class="auto-ctl mini"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Vol'}</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : ''}${t.frozen ? '<i class="trk-flag frz" title="Frozen">❄</i>' : t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : ''}`}
+      ${stripOpen === t.id ? stripHtml(t) : ''}
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
+  </div>`;
+}
+/** 1.7.2 mini strip beside a tapped track header: name, M, S, FX, volume, … menu */
+function stripHtml(t) {
+  const fxCount = t.fx.filter(f => f.enabled).length;
+  return `<div class="trk-strip" data-strip role="group" aria-label="${esc(t.name)} controls">
+    <div class="ts-top"><button class="ts-name" data-act="renametrack" title="Rename track">${esc(t.name)}</button><button class="icon-btn sm ts-more" data-act="trackmenu" aria-label="Track menu">${icon('more')}</button></div>
+    <div class="ts-row"><button class="ts-b m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="ts-b s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button><button class="ts-b fx ${fxCount || t.frozen ? 'has' : ''}" data-act="fx" aria-label="Effects${fxCount ? ` (${fxCount})` : ''}">${t.frozen ? icon('snow') : 'FX'}</button>
+      <input type="range" class="ll-range ts-vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-tvol aria-label="${esc(t.name)} volume" style="--v:${(t.volume / 1.5) * 100}%"></div>
   </div>`;
 }
 
@@ -219,7 +284,7 @@ function drawClips() {
  *  in the Clip sheet (c.userNamed), pattern clips keep "Beat" / "Notes". Clips without a label give the waveform the full height. */
 export const clipLabel = c => (c.kind !== 'audio' || c.userNamed ? String(c.name || '') : '');
 function clipEl(c, t) {
-  const label = `${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(clipLabel(c))}`.trim();
+  const label = c.kind === 'drums' && !c.userNamed ? '' : `${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(clipLabel(c))}`.trim(); // 1.7.2: beats show only their waveform
   const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''} ${c.loopLen ? 'looped' : ''} ${label ? '' : 'nolabel'}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
     ${label ? `<div class="clip-name">${label}</div>` : ''}<canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div></div>`);
   requestAnimationFrame(() => paintClip(el, c));
@@ -230,10 +295,21 @@ async function paintClip(el, c) {
   const cv = $('canvas', el); if (!cv || !el.isConnected) return;
   if (c.kind === 'audio') {
     const buf = await engine.loadAudio(c.audioId);
-    if (buf && el.isConnected) drawPeaks(cv, peaksFor(c.audioId, buf), c.offset, c.duration, 'rgba(0,0,0,.62)', c.gain ?? 1, c.loopLen, c.loopPhase);
-  } else drawPattern(cv, c, app.project.bpm, 'rgba(0,0,0,.6)');
+    if (buf && el.isConnected) drawPeaks(cv, peaksFor(c.audioId, buf), c.offset, c.duration, clipInk(el), c.gain ?? 1, c.loopLen, c.loopPhase);
+  } else if (c.kind === 'drums') {
+    // 1.7.2: a beat shows its rendered waveform in the track colour (teal), like an audio clip
+    try {
+      const { renderPatternClip } = await import('../audio/instruments.js');
+      const buf = await renderPatternClip(c, app.project.bpm, 22050);
+      const key = 'pat:' + hashStr(JSON.stringify([c.pattern, app.project.bpm]));
+      if (el.isConnected) drawPeaks(cv, peaksFor(key, buf), c.offset, c.duration, clipInk(el), 1.25, c.loopLen ? Math.min(c.loopLen, buf.duration) : 0, c.loopPhase);
+    } catch { drawPattern(cv, c, app.project.bpm, clipInk(el)); }
+  } else drawPattern(cv, c, app.project.bpm, clipInk(el));
   drawClipOverlay(cv, c);
 }
+const hashStr = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+/** waveform colour: the track colour (lavender / teal) on the dark clip in the 1.8 look */
+const clipInk = el => getComputedStyle(el).getPropertyValue('--c').trim() || '#a59bff';
 /** 1.6.6: fade ramps and loop seams drawn over the waveform */
 function drawClipOverlay(cv, c) {
   if (!cv.width || (!c.fadeIn && !c.fadeOut && !c.loopLen)) return;
@@ -331,7 +407,7 @@ let lastPtTap = {};
 /* ---------- 1.6.9 header column: wide ↔ compact (phones), fixed while the lanes scroll ---------- */
 function updateHeaderMode(tl) {
   const main = $('#st-main', root), inner = tl?.firstElementChild; if (!main || !inner) return;
-  const m = headerMode({ viewWidth: main.clientWidth, scrollLeft: tl.scrollLeft, prev: headMode, pref: app.settings.trackHeader || 'wide' });
+  const m = headerMode({ viewWidth: main.clientWidth, scrollLeft: tl.scrollLeft, prev: headMode, pref: headPref() });
   if (m === headMode) return;
   headMode = m;
   const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
@@ -433,6 +509,7 @@ function onClipPointer(e) {
   const clipNode = e.target.closest('.clip');
   const row = e.target.closest('.tl-row[data-track]');
   if (!clipNode) {
+    if (stripOpen && !e.target.closest('.tl-head')) { stripOpen = null; $$('.trk-strip', root).forEach(n => n.remove()); $$('.tl-row.strip-on', root).forEach(n => n.classList.remove('strip-on')); }
     if (e.target.closest('.tl-lane') && row) { app.selectedClip = null; selectTrack(row.dataset.track, false); updateClipbar(); $$('.clip.sel', root).forEach(n => n.classList.remove('sel')); }
     return;
   }
@@ -532,7 +609,8 @@ function placeClipbar() {
 async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
-  if (b.dataset.mode) { mode = b.dataset.mode; renderHeader(); renderMain(); updateClipbar(); return; }
+  if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
+  if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar')) toggleSession(false); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
   if (b.dataset.mtrk) return; // mixer handled separately
   // shared projects (1.5): viewers are read-only; contributors may only change tracks they created
@@ -540,6 +618,10 @@ async function onClick(e) {
   if (t && !app.canEditTrack(t) && TRACK_EDIT_ACTS.has(act)) return toast('As a Contributor you can only edit tracks you added');
   if (!app.canEditProject && PROJECT_EDIT_ACTS.has(act)) return toast('Only the owner or an Editor can change project settings');
   switch (act) {
+    case 'session': return toggleSession();
+    case 'back': if (recorder.state !== 'idle') return toast('Stop recording first'); return app.emit('navigate', 'home');
+    case 'strip': { stripOpen = stripOpen === t.id ? null : t.id; if (stripOpen) app.selectedClip = null; selectTrack(t.id, false); renderMain(); updateClipbar(); return; } // the clip toolbar would cover the strip
+    case 'renametrack': { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); return; }
     case 'play': return togglePlay();
     case 'rec': return toggleRecord();
     case 'start': followScroll = true; engine.seek(0); placePlayhead(); $('#tl', root) && ($('#tl', root).scrollLeft = 0); return;
@@ -562,8 +644,8 @@ async function onClick(e) {
     case 'snap': app.saveSettings({ snap: !app.settings.snap }); renderHeader(); if (mode === 'project') renderMain(); return;
     case 'loop': return toggleLoop();
     case 'input': return openInputSheet();
-    case 'selfx': return app.selectedTrack && openFxPanel(app.selectedTrack);
-    case 'styles': return app.selectedTrack && openFxPanel(app.selectedTrack);
+    case 'selfx': return openPresets(app.selectedTrack);
+    case 'styles': return openPresets(app.selectedTrack, { tab: 'library' });
     case 'autopitch': return toggleAutoPitch();
     case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack), monOpts()); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
     case 'transport': return transportSheet();
@@ -578,9 +660,9 @@ async function onClick(e) {
     case 'import': return pickMedia();
     case 'mute': return commit(t.mute ? 'Unmute' : 'Mute', () => (t.mute = !t.mute));
     case 'solo': return commit(t.solo ? 'Unsolo' : 'Solo', () => (t.solo = !t.solo));
-    case 'fx': selectTrack(t.id, false); if (t.frozen) { if (await frozenGuard(t, 'edit its effects')) openFxSheet(t.id); return; } return openFxSheet(t.id);
+    case 'fx': closeStrip(); selectTrack(t.id, false); if (t.frozen) { if (await frozenGuard(t, 'edit its effects')) openPresets(t.id); return; } return openPresets(t.id);
     case 'arm': selectTrack(t.id, false); return t.type === 'audio' ? openInputSheet() : editTrackPattern(t);
-    case 'trackmenu': selectTrack(t.id, false); return trackMenu(b, t);
+    case 'trackmenu': selectTrack(t.id, false); trackMenu(b, t); return closeStrip();
     case 'masterfx': return openFxPanel('master');
     case 'lyricstab': mode = 'lyrics'; renderHeader(); renderMain(); updateClipbar(); return;
   }
@@ -783,22 +865,37 @@ function editKey() {
   };
 }
 
+/** 1.7.2 Add track: screen recording (a video's audio), import, record vocals, MIDI, Beat Maker, virtual instruments */
 export function openNewTrackSheet() {
-  const s = sheet(`<div class="newtrack">
-    <button class="nt" data-type="audio"><span class="nt-ic">${icon('mic')}</span><b>Voice / Audio</b><small>Record vocals or instruments with any mic, incl. USB</small></button>
-    <button class="nt" data-type="drums"><span class="nt-ic">${icon('drums')}</span><b>Drum Machine</b><small>Step-sequence beats with the LumaLab kit</small></button>
-    <button class="nt" data-type="synth"><span class="nt-ic">${icon('keys')}</span><b>Synth</b><small>Leads, pads, plucks & keys in a piano roll</small></button>
-    <button class="nt" data-type="bass"><span class="nt-ic">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
-    <label class="nt"><span class="nt-ic">${icon('importAudio')}</span><b>Import audio or video</b><small>WAV, MP3, M4A, FLAC, OGG — or the sound of an MP4, MOV, M4V or WebM video</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple></label>
-  </div>`, { title: 'New track' });
-  s.body.onclick = e => {
+  const row = (attrs, ic, title, sub) => `<button class="nt" ${attrs}><span class="nt-ic">${icon(ic)}</span><span class="nt-txt"><b>${title}</b><small>${sub}</small></span>${icon('chevron')}</button>`;
+  const s = sheet(`<div class="newtrack ll-list">
+    ${row('data-src="video"', 'screenRec', 'Screen recording', 'Pick a video from Photos')}
+    ${row('data-src="audio"', 'fileUp', 'Import audio', 'Choose a beat or song from Files')}
+    ${row('data-type="audio"', 'micPlus', 'Record vocals', 'Start a separate vocal track')}
+    ${row('data-type="midi"', 'midi', 'MIDI', 'Play and record a MIDI sequence')}
+    ${row('data-type="drums"', 'grid', 'Beat Maker', 'Program drums with the step sequencer')}
+    ${row('data-type="synth"', 'pianoKeys', 'Virtual instruments', 'Write notes in the piano roll')}
+    <button class="btn ll-outline wide" data-newproj>${icon('plus')} New project</button>
+  </div>`, { title: 'Add track', cls: 'll-modal' });
+  s.body.onclick = async e => {
+    if (e.target.closest('[data-newproj]')) { s.close(); if (app.dirty) await saveProject({ quiet: true }); await newProject(); toast('New project'); return; }
+    const src = e.target.closest('[data-src]'); if (src) { s.close(); return pickMedia(src.dataset.src === 'video' ? 'video' : 'all'); }
     const b = e.target.closest('[data-type]'); if (!b) return;
-    const type = b.dataset.type;
-    const t = commit('Add track', p => createTrack(p, type));
-    app.selectedTrack = t.id; s.close();
-    if (type !== 'audio') addPattern(t, 0, true); else refreshStudio();
+    const type = b.dataset.type; s.close();
+    if (type === 'drums') { app.selectedTrack = null; return setDock('beat'); }
+    if (type === 'synth') { openInstrument('keys'); return; }
+    if (type === 'midi') { const t = commit('Add track', p => { const x = createTrack(p, 'synth', 'MIDI ' + (p.tracks.length + 1)); x.instrument = 'keys'; return x; }); app.selectedTrack = t.id; refreshStudio(); return openKeyboard(); }
+    const t = commit('Add track', p => createTrack(p, 'audio', `Vocal ${p.tracks.filter(x => x.type === 'audio').length + 1}`));
+    app.selectedTrack = t.id; refreshStudio(); toast('Vocal track ready — tap record', 1800);
   };
-  $('input[type=file]', s.body).onchange = async e => { s.close(); for (const f of e.target.files) await importAudioFile(f); };
+}
+/** 1.7.2 "Import beat": a screen recording (the audio of a video) or any audio / video file */
+export function openImportSheet() {
+  const s = sheet(`<div class="newtrack ll-list">
+    <button class="nt" data-src="video"><span class="nt-ic">${icon('screenRec')}</span><span class="nt-txt"><b>Screen recording</b><small>Pick a video from Photos</small></span>${icon('chevron')}</button>
+    <button class="nt" data-src="all"><span class="nt-ic">${icon('fileUp')}</span><span class="nt-txt"><b>Browse Files</b><small>Audio or video from your device</small></span>${icon('chevron')}</button>
+  </div>`, { title: 'Import beat', cls: 'll-modal' });
+  s.body.onclick = e => { const b = e.target.closest('[data-src]'); if (!b) return; s.close(); pickMedia(b.dataset.src); };
 }
 
 /* ---------- media import (audio files and the audio of MP4/MOV/M4V/WebM videos) ---------- */
@@ -854,8 +951,8 @@ async function importOne(file, { newTrack = false } = {}) {
 }
 
 /** the studio's "+♪" button: pick audio or video files and drop their audio on new tracks at the playhead */
-function pickMedia() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = MEDIA_ACCEPT; inp.multiple = true; inp.hidden = true;
+function pickMedia(kind = 'all') {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = kind === 'video' ? 'video/*,video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm,.3gp' : MEDIA_ACCEPT; inp.multiple = true; inp.hidden = true;
   document.body.appendChild(inp);
   inp.onchange = () => { const fs = [...inp.files]; inp.remove(); if (fs.length) importMediaFiles(fs, { newTrack: true }); };
   inp.click();
@@ -962,6 +1059,7 @@ function startLoop() {
     wasBusy = busy; lastPos = pos;
     if ((mode === 'mixer' || $('#st-insp [data-meter]', root)?.offsetParent) && (engine.playing || recorder.isOpen)) updateMeters();
     if (recorder.state !== 'idle' || $('#recpanel', root)?.dataset.open) updateRecPanel();
+    if (dock === 'beat') beatTick();
   };
   raf = requestAnimationFrame(frame);
 }

@@ -54,6 +54,7 @@ export async function loadAppearanceFromProfile() {
   const u = await signedIn(); if (!u) return null;
   const c = await client(), { data, error } = await c.from('profiles').select('appearance').eq('id', u.id).maybeSingle();
   if (error || !data?.appearance) return null; const a = sanitizeAppearance(data.appearance);
+  if (a.accent === '#f31b2c' && !data.appearance.custom) delete a.accent; // 1.7.2: the old default red follows the new lavender default
   if (!app.settings.appearanceSetAt && (a.accent || a.theme)) app.saveSettings(a);
   return a;
 }

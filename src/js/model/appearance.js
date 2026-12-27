@@ -1,11 +1,11 @@
-// 1.7.1 Appearance: any accent colour (named presets + a free colour picker) and a theme. The default stays LumaLab's
-// black identity (AMOLED black + the LumaLab red accent); Neon Purple is one of the presets, never forced.
+// 1.7.1 Appearance: any accent colour (named presets + a free colour picker) and a theme. 1.7.2: the default is the
+// studio look (near-black + flat lavender); the LumaLab red and every other preset stay one tap away.
 // Every colour in the UI reads the CSS variables set here, so the choice applies everywhere.
 export const ACCENT_PRESETS = [
-  ['LumaLab Red', '#f31b2c'], ['Neon Purple', '#873bff'], ['Violet', '#b17aff'], ['Electric Blue', '#3d8bff'], ['Cyan', '#14c8d8'],
+  ['LumaLab Lavender', '#a59bff'], ['LumaLab Red', '#f31b2c'], ['Neon Purple', '#873bff'], ['Violet', '#b17aff'], ['Electric Blue', '#3d8bff'], ['Cyan', '#14c8d8'],
   ['Emerald', '#2bd98f'], ['Gold', '#ffc23d'], ['Sunset Orange', '#ff7a1a'], ['Hot Pink', '#ff5cc8'], ['Ice White', '#e8e8f0'],
 ];
-export const DEFAULT_ACCENT = '#f31b2c';
+export const DEFAULT_ACCENT = '#a59bff'; // 1.7.2 studio look (was the LumaLab red #f31b2c, still a preset)
 export const THEMES = [['amoled', 'LumaLab Black (AMOLED)'], ['midnight', 'Midnight'], ['dark', 'Dark grey'], ['light', 'Light']];
 export const DEFAULT_THEME = 'amoled';
 

@@ -6,7 +6,7 @@ import { bt, latencyHintFor } from './audio/bluetooth.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
-  accent: '#f31b2c', background: 'black', lowPower: 'auto', autosave: true,
+  accent: '#a59bff', background: 'black', lowPower: 'auto', autosave: true,
   inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
   latencyMs: null, sampleRate: 'auto', latencyHint: 'balanced',
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
@@ -27,6 +27,8 @@ export const app = new (class extends EventTarget {
     // 1.6.6: the old default 'interactive' buffer crackled on low-end Android; move everyone to 'balanced' once (it can be changed back)
     if (!this.settings.v166) { if (this.settings.latencyHint === 'interactive') this.settings.latencyHint = 'balanced'; this.settings.v166 = true; }
     if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
+    // 1.7.2: the studio look is lavender — the old default red becomes the new default (any other colour the user picked stays)
+    if (!this.settings.v172) { if (this.settings.accent === '#f31b2c') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v172 = true; }
     this._snapTimer = null; this._saveTimer = null;
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }

@@ -59,7 +59,7 @@ export const xOfTime = (t, zoom) => t * zoom;
  * in a narrow fixed column, like the reference screenshots once the song has scrolled away from its start on a phone.
  * Hysteresis (collapse after 24 px, expand back at <= 4 px) avoids flicker while scrubbing near 0:00.
  */
-export const HEAD_WIDE_PHONE = 152, HEAD_WIDE = 220, HEAD_COMPACT = 64;
+export const HEAD_WIDE_PHONE = 152, HEAD_WIDE = 220, HEAD_COMPACT = 52;
 export function headerMode({ viewWidth, scrollLeft, prev = 'wide', pref = 'auto' }) {
   if (pref === 'wide' || pref === 'compact') return pref;
   if (viewWidth >= 700) return 'wide'; // tablets / desktop have room for the full header

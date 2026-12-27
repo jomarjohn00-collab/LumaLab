@@ -29,11 +29,17 @@ export function createProject(name = 'Untitled project') {
 let trackAuthor = null;
 export const setTrackAuthor = id => { trackAuthor = id || null; };
 
+/** 1.7.2 studio look: vocals/audio lavender, beats teal, keys lilac, bass amber — a shade no other track uses yet */
+export const TYPE_COLORS = { audio: ['#a59bff', '#c4bcff', '#8f86f5', '#b8a8ff', '#9d8cff', '#7f74e8'], drums: ['#4fd8b4', '#3cc7c2', '#6fe3a7', '#2fb7a0'], synth: ['#d39bff', '#ff9bd6', '#c88bff', '#e7a6ff'], bass: ['#ffb86b', '#ffd36b', '#ff9b7a'] };
+export function typeColor(project, type) {
+  const used = new Set((project?.tracks || []).map(t => t.color));
+  return [...(TYPE_COLORS[type] || TYPE_COLORS.audio), ...TRACK_COLORS].find(c => !used.has(c)) || null;
+}
 export function createTrack(project, type = 'audio', name) {
   const n = project.tracks.length;
   const t = {
     id: uid('trk'), type, name: name || `${TRACK_TYPES[type]?.label.split(' ')[0] || 'Track'} ${n + 1}`,
-    color: TRACK_COLORS[n % TRACK_COLORS.length], volume: 0.8, pan: 0, mute: false, solo: false, fx: [], fxPreset: '',
+    color: typeColor(project, type) || TRACK_COLORS[n % TRACK_COLORS.length], volume: 0.8, pan: 0, mute: false, solo: false, fx: [], fxPreset: '',
     instrument: type === 'bass' ? 'sub' : type === 'synth' ? 'lead' : undefined,
   };
   if (trackAuthor) t.createdBy = trackAuthor;

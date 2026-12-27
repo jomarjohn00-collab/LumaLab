@@ -9,6 +9,7 @@
 Screenshots: SHOTS=dir (default tests/e2e/shots). Run: npm run build && python3 tests/e2e/v166.py"""
 import asyncio, http.server, threading, functools, os, json
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8776
 SHOTS = os.environ.get('SHOTS', os.path.join(os.path.dirname(__file__), 'shots')); os.makedirs(SHOTS, exist_ok=True)
 def serve():
@@ -169,25 +170,25 @@ async def main():
         await page.evaluate("location.hash = '#studio'"); await page.wait_for_selector('.studio'); await page.wait_for_timeout(400)
 
         # ---- freeze from the track menu
-        await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('.popmenu >> text=Freeze track')
+        await track_menu(page); await page.click('.popmenu >> text=Freeze track')
         await page.wait_for_function(f"!!{A}.project.tracks[0].frozen", timeout=30000)
-        chip = await page.inner_text('.tl-row[data-track] .fx-chip'); assert 'Frozen' in chip, chip
+        chip = await page.evaluate("(() => { const r = document.querySelector('.tl-row[data-track]'); const c = r.querySelector('.fx-chip'); return c ? c.innerText : (r.querySelector('.trk-flag.frz') ? 'Frozen' : r.innerText); })()"); assert 'Frozen' in chip, chip
         await page.evaluate("window.__lumalab.engine.seek(0)"); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)
         fz = await page.evaluate(f"[window.__lumalab.engine.graph.isFrozen({A}.project.tracks[0]), window.__lumalab.engine.graph.strip({A}.project.tracks[0].id).chain.instances.length]"); print('  frozen playing, live FX instances', fz)
         assert fz[0] and fz[1] == 0
         await page.screenshot(path=os.path.join(SHOTS, 'v166-frozen-track.png'))
         await page.click('[data-act=play]')
-        await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.screenshot(path=os.path.join(SHOTS, 'v166-track-menu-frozen.png'))
+        await track_menu(page); await page.screenshot(path=os.path.join(SHOTS, 'v166-track-menu-frozen.png'))
         await page.click('.popmenu >> text=Unfreeze'); await page.wait_for_timeout(300)
         assert not await page.evaluate(f"{A}.project.tracks[0].frozen")
         # Auto Vocal button in the FX panel (measures the track)
-        await page.click('.tl-row[data-track] [data-act=fx]'); await page.click('.fxs [data-all]'); await page.wait_for_selector('[data-autovocal]'); await page.click('[data-autovocal]')
+        await fx_rack(page); await page.click('.fxs [data-all]'); await page.wait_for_selector('[data-autovocal]'); await page.click('[data-autovocal]')
         await page.wait_for_selector('.clip-ai', timeout=15000); txt = await page.inner_text('.clip-ai'); assert 'Measured' in txt, txt
         await page.screenshot(path=os.path.join(SHOTS, 'v166-auto-vocal.png'))
         await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
         while await page.locator('.sheet-close').count(): await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(250)
         # ---- Lyrics tab: full-screen editor, ruler + transport stay, autosaves in the project, assistant (offline rhymes + honest AI state)
-        tabs = await page.evaluate("[...document.querySelectorAll('.st-top [data-mode]')].map(b => b.dataset.mode)"); assert tabs == ['tracks', 'lyrics', 'project'], tabs
+        tabs = await page.evaluate("[...document.querySelectorAll('.studio [data-mode]')].map(b => b.dataset.mode).sort()"); assert tabs == ['lyrics', 'project', 'tracks'], tabs  # 1.7.2: tracks in the segmented pill, lyrics on the transport, project in the session drawer
         await page.click('[data-mode=lyrics]'); await page.wait_for_selector('.ly-text')
         ph = await page.get_attribute('.ly-text', 'placeholder'); assert ph == 'Add lyrics/notes here...', ph
         await page.screenshot(path=os.path.join(SHOTS, 'v166-lyrics-empty.png'))
@@ -209,7 +210,7 @@ async def main():
         # saved with the project (autosave path)
         saved = await page.evaluate(f"(async () => {{ const st = await import('./js/state.js'); await st.saveProject(); const all = await window.__lumalab.store.listProjects(); return all.find(x => x.id === {A}.project.id)?.lyrics; }})()"); assert saved and saved.startswith('Sa ilalim'), saved
         # ---- Project tab
-        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view')
+        await session(page); await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view')
         rows = await page.evaluate("[...document.querySelectorAll('.pj-row span')].map(s => s.textContent)"); print('  project rows', rows); assert 'Tempo' in rows and 'Mastering' in rows and 'Lyrics' in rows
         await page.screenshot(path=os.path.join(SHOTS, 'v166-project-tab.png'))
         m0 = await page.evaluate("window.__lumalab.engine.metronome"); await page.click('.pj-row[data-act=metro]'); assert await page.evaluate("window.__lumalab.engine.metronome") != m0

@@ -2,6 +2,7 @@
 Run: npm run build && python3 tests/e2e/v130.py"""
 import asyncio, http.server, threading, functools, sys, os
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8767
 def serve():
     h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=DIST)
@@ -50,7 +51,7 @@ async def main():
         n = await page.evaluate(f"{J}.app.project.clips.filter(c=>c.kind==='notes').reduce((a,c)=>a+c.pattern.notes.length,0)"); ok(n >= 2, f'keyboard recorded {n} notes')
         await page.click('.sheet-close')
         # chain blend + preset preview + edit
-        await page.click('.tl-row[data-track] [data-act=fx]'); await page.click('.fxs [data-all]'); await page.select_option('[data-preset]', 'Studio'); await page.wait_for_timeout(200)
+        await fx_rack(page); await page.click('.fxs [data-all]'); await page.select_option('[data-preset]', 'Studio'); await page.wait_for_timeout(200)
         await page.evaluate("(()=>{const r=document.querySelector('[data-blend]'); r.value=40; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
         bl = await page.evaluate(f'{J}.app.project.tracks[0].fxBlend'); ok(abs(bl - 0.4) < 1e-9, 'chain blend 40%')
         await page.click('[data-savepreset]'); await page.fill('.dlg input', 'Mine'); await page.click('.dlg .btn.primary'); await page.wait_for_timeout(200); await page.click('.sheet-close')

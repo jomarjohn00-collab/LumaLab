@@ -4,10 +4,14 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.7.1** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.7.2** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.7.2
+
+A rebuilt studio: near-black screens with flat lavender accents, a segmented Tracks · Beat Maker · Instruments · Mixer pill, compact track headers with a mini strip (M · S · FX · volume), the Beat Maker step sequencer under the timeline, a new Add track sheet (screen recording audio, import, vocals, MIDI, beats, virtual instruments), Presets & effects with an Auto Tune card, a 12-slot effect chain, Add effect (all 88 effects) and a preset gallery, and a reworked piano roll. Tap the LumaLab logo in the studio for the project menu (save, export, settings). See CHANGELOG.md.
 
 ## What's new in 1.7.1
 

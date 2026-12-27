@@ -3,6 +3,7 @@ Run: npm run build && SHOTS=out/dir python3 tests/e2e/shots.py
 Also fails on console errors and on horizontal overflow (page wider than the viewport)."""
 import asyncio, http.server, threading, functools, sys, os, math, struct, wave, tempfile
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 PORT = 8766
@@ -56,8 +57,8 @@ async def main():
             await shot('newtrack')
             await page.click('[data-type=drums]'); await page.wait_for_selector('.seq-grid'); await page.wait_for_timeout(300)
             await shot('drums')
-            await page.click('.sheet-close'); await page.wait_for_timeout(200)
-            await page.click('.tl-row[data-track] [data-act=fx]'); await page.wait_for_timeout(500)
+            await page.click('[data-dock-close]'); await page.wait_for_timeout(200)
+            await fx_rack(page); await page.wait_for_timeout(500)
             await shot('fx')
             await page.click('.fxs [data-close]'); await page.wait_for_timeout(300)
             await page.click('[data-act=mixer]'); await page.wait_for_timeout(500)
