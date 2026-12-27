@@ -10,6 +10,7 @@
 Run: npm run build && python3 tests/e2e/v170.py"""
 import asyncio, http.server, threading, functools, os, re, sys, shutil, tempfile
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 HERE = os.path.dirname(__file__)
 APPV = 'LumaLab ' + __import__('json').load(open(os.path.join(HERE, '..', '..', 'package.json')))['version']  # current app version
 DIST = os.path.join(HERE, '..', '..', 'dist'); PORT = 8790
@@ -72,7 +73,7 @@ async def main():
         ok(cl['label'] == '' and 'jairu' not in cl['txt'] and cl['canvas'] and cl['h'] > 30, f"imported clip shows no file name, waveform kept ({cl})")
         src = await page.evaluate(f"{J}.app.project.clips[0].source?.name || ''")
         ok('jairu' in src, 'the file name is still remembered in the clip source')
-        await page.click('[data-mode=project]'); await page.wait_for_selector('.pj-row')
+        await session(page); await page.click('[data-mode=project]'); await page.wait_for_selector('.pj-row')
         for fs in ('1', '1.35'):
             await page.evaluate(f"document.documentElement.style.setProperty('--fs', '{fs}')"); await page.wait_for_timeout(150)
             bad = await page.evaluate("() => [...document.querySelectorAll('.pj-row')].filter(r => { const a = r.getBoundingClientRect(), v = r.querySelector('b').getBoundingClientRect(), s = r.querySelector('svg').getBoundingClientRect(); return a.right > innerWidth + 0.5 || v.right > innerWidth || s.right > innerWidth; }).map(r => r.innerText)")
@@ -82,7 +83,7 @@ async def main():
         await page.click('[data-mode=tracks]'); await page.wait_for_timeout(300)
 
         # ---------- 4. effects sheet ----------
-        await page.click('.tl-row[data-track] [data-act=fx]'); await page.wait_for_selector('.fxs.open')
+        await fx_rack(page)
         hd = await page.evaluate("() => ({ track: !!document.querySelector('.fxs [data-tsel]'), close: !!document.querySelector('.fxs [data-close]'), presets: document.querySelector('.fxs-count').innerText, chip: document.querySelector('.fxs-chip').innerText })")
         ok(hd['track'] and hd['close'] and re.match(r'\d+ presets', hd['presets']), f'sheet header: track selector, close, preset pack {hd}')
         tid = await page.evaluate(f"{J}.app.project.tracks[0].id")
@@ -92,7 +93,7 @@ async def main():
         ok(len(types) == 10, f'ten effects added in chain order {types}')
         slots = await page.evaluate("[...document.querySelectorAll('.fxs-slot:not(.add) small')].map(e => e.innerText)")
         ok(slots[:3] == ['Noise remover', 'De-esser', 'Chorus'] and slots[-1].startswith('Pitch'), f'slot tiles in chain order {slots}')
-        chip = await page.evaluate("document.querySelector('.tl-row[data-track] .fx-chip, .tl-row[data-track] .fx-mini').innerText")
+        chip = await page.evaluate("(() => { const r = document.querySelector('.tl-row[data-track]'), c = r.querySelector('.fx-chip, .fx-mini'); return c ? c.innerText : (r.querySelector('.trk-icon')?.getAttribute('aria-label') || ''); })()")  # 1.7.2 compact header: the count is in the header's label
         ok('FX 10' in chip, f'track header shows the FX count chip ({chip})')
         # tune panel
         lit = await page.evaluate("[...document.querySelectorAll('.fxs-piano .pk.lit')].map(k => k.innerText)")
@@ -143,7 +144,7 @@ async def main():
         for _ in range(4): await page.evaluate("document.querySelectorAll('.sheet-wrap .sheet-close').forEach(b => b.click())"); await page.wait_for_timeout(260)
         cols = await page.evaluate(f"{J}.app.project.tracks.map(t => t.color)")
         ok(len(set(cols)) == len(cols), f'tracks get distinct colours {cols}')
-        await page.locator('.tl-row[data-track] [data-act=fx]').first.click(); await page.wait_for_selector('.fxs.open')
+        await fx_rack(page)
         await page.locator('.fxs-slot', has_text='EQ').click()
         t2 = await page.evaluate(f"{J}.app.project.tracks[1].id")
         await page.select_option('.fxs [data-duck]', t2); await page.wait_for_timeout(300)

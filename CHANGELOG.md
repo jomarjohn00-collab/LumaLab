@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.2 — 2026-12-27
+
+LumaLab Studio 1.7.2 — a rebuilt studio: near-black screens with flat lavender accents, teal beats and a big red record button; a Beat Maker under the timeline, a new Add track sheet, a Presets & effects screen with an effect chain, Add effect, a preset gallery and a reworked piano roll. Every earlier feature stays (video-audio import, recording, cloud save, profiles / invites / chat, automation, freeze, mastering …).
+
+### Changed — studio layout
+- **Top bar**: song time · LumaLab logo · tempo. Second row: back arrow, a segmented pill (**Tracks · Beat Maker · Instruments · Mixer**) and the loop button. Tapping the logo opens the **session drawer** (project name, Save / Save & Auto-Mix, Export, Publish, Project settings, time signature, key, count-in, snap, speed / key shift, metronome, keyboard, FX AI, monitoring, AI, maximize). On phones the studio is full screen (the tab bar returns on the other screens).
+- **Timeline**: bar ruler, fixed centre playhead, compact track headers (type icon + number) on phones; tap a header for the **mini strip** (name, M, S, FX, volume, … menu). Clips are dark with a track-coloured outline and waveform — vocals lavender, beats teal (beats now show their rendered waveform). New tracks get colours by type, always distinct.
+- **Tool row**: input, **+ FX**, **Auto Tune**, vocal presets, **Import**. **Transport**: mixer, undo, back to start, record, play, redo, lyrics & notes.
+- **Add track**: Screen recording (the audio of a video from Photos — no video editing), Import audio, Record vocals, MIDI (keyboard + recording), Beat Maker, Virtual instruments, New project. **Import beat**: Screen recording / Browse Files.
+- **Beat Maker** (panel under the timeline): kit, Pattern 1… / new pattern, MIDI pads (GM notes 36/38/42/39 play and record), steps 1-8 / 9-16, Kick · Snare · Hi-Hat · Clap; makes a looping drum track that plays in sync and updates while playing. **Instruments** tab (Electric Piano, Glass Lead, Soft Pad, Pluck, Sub / 808 / Acid Bass → piano roll, Play keyboard) and a compact **Mixer** tab.
+- **Presets & effects**: player bar (play, scrub, track, monitor, Bypass), tabs Vocal · My presets · Library · Plug-ins · Chain; Auto Tune card (on/off, Natural ↔ Hard, scale, key, amount); custom effect chain up to 12 (power, reorder, remove), Blend, Save preset, Post preset (shares a preset file), the selected effect's parameters with reset, **Apply to track**. **Add effect** lists all 88 engine effects with one-line descriptions, favourites, Preset library / Plug-ins / All / Recommended. Preset gallery with abstract artwork (Dream Pop, Late Night, Tape Diary, Top Shelf, Deep Stack, Stereo Sky, Prismatic, Glass Booth, Night Drive). "Knobs" opens the 1.7.0 big-knob rack; the full panel and FX browser stay available.
+- **Piano roll**: instrument picker, Done, length (1–8 bars), grid 1/16…1 bar, zoom, its own undo / redo, play; note names on the keys and notes, every bar in one scrolling grid.
+- **Look**: default accent is LumaLab Lavender (#a59bff; the old default red switches over once, any other colour you picked stays, red is still a preset), near-black palette, flat surfaces, lavender sliders; responsive from 320 px phones to desktop with safe areas.
+
+### Tests
+- `tests/v172.test.mjs` (gallery chains are real effects with in-range parameters, Beat Maker pads, instruments, Auto Tune mapping, type colours, lavender accent, studio hooks, no video editor). Browser tests use `tests/e2e/ui172.py` helpers for the new layout (mini strip, session drawer, FX → Presets & effects → Knobs).
+
 ## 1.7.1 — 2026-12-27
 
 LumaLab Studio 1.7.1 — responsive phone/tablet layouts, Settings → Appearance (LumaLab black by default + any accent colour), Custom FX with artwork synced as My FX, a new FX browser and pro effect editors, Smart Auto-Mix, the AI Vocal Enhancer, mastering controls with LUFS / true-peak meters, and the AutoTune timing fix.

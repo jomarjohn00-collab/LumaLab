@@ -10,6 +10,7 @@
 Run: npm run build && python3 tests/e2e/v167.py"""
 import asyncio, http.server, threading, functools, os, sys, math, struct, wave, tempfile
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8777
 SHOTS = os.environ.get('SHOTS', os.path.join(os.path.dirname(__file__), 'shots')); os.makedirs(SHOTS, exist_ok=True)
 J = 'window.__lumalab'
@@ -60,9 +61,10 @@ async def main():
             await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
             await page.click('[data-q=record]'); await page.wait_for_selector('.studio'); await page.wait_for_timeout(300)
             await page.evaluate(f"(()=>{{const a={J}.app; a.project.name='My Song Demo Take'; a.emit('change');}})()")
-            r = await page.evaluate(OVERFLOW)
+            await session(page); r = await page.evaluate(OVERFLOW)
             ok(not r['bad'] and r['page'] <= 1, f'{W}px studio: everything on screen {r["bad"]} (page overflow {r["page"]})')
             ok(r['title'] >= 70, f'{W}px title keeps {r["title"]} px')
+            await close_session(page)
             await page.click('[data-act=rec]'); await page.wait_for_timeout(1800)
             r = await page.evaluate(OVERFLOW)
             ok(not r['bad'], f'{W}px recording panel: Count-in / Pause / Stop on screen {r["bad"]}')
@@ -120,7 +122,8 @@ async def main():
                 await page.click('[data-act=undo]'); n1 = await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==='{tid}').fx.length")
                 ok(n1 == n0, f'undo restores the previous chain ({n1} == {n0})')
                 # +Fx vocal style without a confirm
-                await page.click('.st-tools [data-act=selfx]'); await page.wait_for_selector('.fxpanel')
+                await page.click('.st-tools [data-act=selfx]'); await page.wait_for_selector('.pfx [data-rack]')  # 1.7.2: +FX opens Presets & effects
+                await page.click('.pfx [data-rack]'); await page.wait_for_selector('.fxs.open'); await page.click('.fxs [data-all]'); await page.wait_for_selector('.fxpanel')
                 await page.click('[data-style="Natural"]'); await page.wait_for_timeout(300)
                 ok(await page.query_selector('.confirm, .dlg-confirm') is None and await page.evaluate(f"{J}.app.project.tracks.find(t=>t.id==='{tid}').style?.name") == 'Natural', 'vocal style applied with no confirm')
                 lines = await page.evaluate("[...document.querySelectorAll('.vs-btn small')].map(e => Math.round(e.getBoundingClientRect().height))")

@@ -3,6 +3,7 @@ track height from the Project tab, maximize.
 Run: npm run build && python3 tests/e2e/v160.py"""
 import asyncio, http.server, threading, functools, os
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8767
 SHOTS = os.environ.get('SHOTS', os.path.join(os.path.dirname(__file__), 'shots')); os.makedirs(SHOTS, exist_ok=True)
 def serve():
@@ -41,7 +42,7 @@ async def main():
         await page.screenshot(path=os.path.join(SHOTS, 'scrub.png'))
         await page.evaluate("window.__lumalab.engine.seek(0)"); await page.evaluate("document.querySelector('#tl').scrollLeft = 0"); await page.wait_for_timeout(300)
         # automation lane from the track menu
-        await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('text=Volume automation')
+        await track_menu(page); await page.click('text=Volume automation')
         await page.wait_for_selector('.auto-svg'); print('· volume lane open')
         box = await page.locator('.auto-svg').bounding_box()
         z = await page.evaluate(f"{A}.settings.zoom")
@@ -81,23 +82,24 @@ async def main():
         await page.evaluate(PINCH, [150, 250, 300, 0.5]); await page.wait_for_timeout(400); z3 = await page.evaluate(f"{A}.settings.zoom"); assert z3 < z2 * 0.7, z3
         # track height lives in the Project tab
         h0 = await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight")
-        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
+        await session(page); await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
         before = await page.inner_text('.project-view [data-act=vzoom]'); await page.click('.project-view [data-act=vzoom]'); await page.wait_for_timeout(300)
         after = await page.inner_text('.project-view [data-act=vzoom]'); print('  project tab track height', before.split()[-2:], '->', after.split()[-2:]); assert before != after, (before, after)
         await page.click('[data-mode=tracks]'); await page.wait_for_selector('.tl-row[data-track]'); await page.wait_for_timeout(300)
         h1 = await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight"); print('  track height', h0, '->', h1); assert h1 > h0
         # back to 100 % (steps 60/100/160/260/400 %)
-        await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
+        await session(page); await page.click('[data-mode=project]'); await page.wait_for_selector('.project-view [data-act=vzoom]')
         for _ in range(4): await page.click('.project-view [data-act=vzoom]'); await page.wait_for_timeout(150)
         assert abs(await page.evaluate(f"{A}.settings.trackScale") - 1) < 1e-6
         await page.click('[data-mode=tracks]'); await page.wait_for_selector('.tl-row[data-track]'); await page.wait_for_timeout(300)
         # maximize
-        await page.click('[data-act=maximize]'); await page.wait_for_timeout(500)
+        await session(page); await page.click('[data-act=maximize]'); await page.wait_for_timeout(500)
         assert await page.evaluate("document.body.classList.contains('studio-max')"); assert not await page.locator('#nav').is_visible()
         await page.screenshot(path=os.path.join(SHOTS, 'maximized.png'))
-        await page.click('[data-act=maximize]'); await page.wait_for_timeout(300); assert await page.locator('#nav').is_visible(); print('· ctrl+wheel zoom / pinch / Project-tab track height / maximize ok')
+        await session(page); await page.click('[data-act=maximize]'); await page.wait_for_timeout(300); assert not await page.evaluate("document.body.classList.contains('studio-max')") and await page.locator('.st-back').is_visible();  # 1.7.2: phones leave the studio with the back arrow (no tab bar)
+        print('· ctrl+wheel zoom / pinch / Project-tab track height / maximize ok')
         # collapse from the menu
-        await page.click('.tl-row[data-track] [data-act=trackmenu]'); await page.click('text=Collapse'); await page.wait_for_timeout(200)
+        await track_menu(page); await page.click('text=Collapse'); await page.wait_for_timeout(200)
         assert await page.evaluate("document.querySelector('.tl-row[data-track]').offsetHeight") <= 44
         bad = [e for e in errors if 'favicon' not in e and 'supabase' not in e.lower()]
         assert not bad, bad

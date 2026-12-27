@@ -2,7 +2,7 @@
 import { app } from './state.js';
 import { setLang } from './i18n.js';
 import { appearanceVars } from './model/appearance.js';
-export const VERSION = '1.7.1';
+export const VERSION = '1.7.2';
 
 export function isLowEnd() {
   const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;
@@ -25,7 +25,7 @@ export function applyTheme() {
   const low = s.lowPower === 'on' || (s.lowPower === 'auto' && isLowEnd());
   root.classList.toggle('lowfx', low);
   const light = root.dataset.theme === 'light';
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', light ? '#f4f4f7' : root.dataset.theme === 'dark' ? '#121216' : root.dataset.theme === 'midnight' ? '#08080c' : '#000000');
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', light ? '#f4f4f7' : root.dataset.theme === 'dark' ? '#121216' : root.dataset.theme === 'midnight' ? '#08080c' : '#0b0b0e');
   document.querySelector('meta[name=color-scheme]')?.setAttribute('content', light ? 'light' : 'dark');
 }
 

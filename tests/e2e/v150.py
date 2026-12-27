@@ -6,6 +6,7 @@
 Needs ffmpeg to make the test videos. Run: npm run build && python3 tests/e2e/v150.py"""
 import asyncio, http.server, threading, functools, sys, os, subprocess, tempfile, base64
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist'); PORT = 8769
 J = 'window.__lumalab'
 def serve():
@@ -38,12 +39,12 @@ async def main():
         await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
         # ---- solid identity
         st = await page.evaluate("""(() => { const c = document.querySelector('.qa'); const s = getComputedStyle(c); return [getComputedStyle(document.body).backgroundColor, s.backgroundColor, s.borderTopColor, s.backdropFilter || s.webkitBackdropFilter || 'none'] })()""")
-        ok(st[0] == 'rgb(0, 0, 0)' and st[1] == 'rgb(17, 17, 17)' and st[2] == 'rgb(37, 37, 37)' and st[3] in ('none', ''), f'pure black UI, #111 cards, #252525 borders, no blur {st}')
+        ok(st[0] == 'rgb(11, 11, 14)' and st[1] == 'rgb(23, 23, 28)' and st[2] == 'rgb(42, 42, 49)' and st[3] in ('none', ''), f'1.7.2 studio palette: near-black UI, dark grey cards and borders, no blur {st}')
         # ---- studio "+♪" import of an MP4 (Android picker must offer audio AND video)
         await page.click('[data-q=record]'); await page.wait_for_selector('.studio')
         tracks0 = await page.evaluate(f'{J}.app.project.tracks.length')
         await page.evaluate(f'{J}.engine.seek(1.5)')
-        async with page.expect_file_chooser() as fc_info: await page.click('.st-bar [data-act=import]')
+        async with page.expect_file_chooser() as fc_info: await page.click('.st-tools [data-act=import]')
         fc = await fc_info.value
         acc = await fc.element.get_attribute('accept')
         ok(acc.startswith('audio/*,video/*') and 'video/mp4' in acc and 'video/quicktime' in acc and fc.is_multiple(), f'picker accepts audio + video ({acc[:60]}…)')
@@ -72,13 +73,13 @@ async def main():
         # ---- MOV + WebM through the same path (also the add-row button)
         for key in ('mov', 'webm'):
             n0 = await page.evaluate(f'{J}.app.project.tracks.length')
-            async with page.expect_file_chooser() as fc_info: await page.click('.add-row [data-act=import]')
+            async with page.expect_file_chooser() as fc_info: await page.click('.st-tools [data-act=import]')
             await (await fc_info.value).set_files(media[key])
             await page.wait_for_function(f'{J}.app.project.tracks.length > {n0} || !!document.querySelector(".import-card.failed")', timeout=30000)
             ok(await page.evaluate(f'{J}.app.project.tracks.length') == n0 + 1, f'{key.upper()} video audio imported on a new track')
         # ---- a video with no audio: clear error, nothing added
         n0 = await page.evaluate(f'{J}.app.project.tracks.length')
-        async with page.expect_file_chooser() as fc_info: await page.click('.st-bar [data-act=import]')
+        async with page.expect_file_chooser() as fc_info: await page.click('.st-tools [data-act=import]')
         await (await fc_info.value).set_files(media['silent'])
         await page.wait_for_selector('.import-card.failed', timeout=30000)
         t = await page.inner_text('.import-card'); ok('no audio track' in t and await page.evaluate(f'{J}.app.project.tracks.length') == n0, f'no-audio video → clear error ({t.splitlines()[-2] if len(t.splitlines()) > 1 else t})')

@@ -2,6 +2,7 @@
 Run: npm run build && python3 tests/e2e/smoke.py   (needs: pip install playwright && python3 -m playwright install chromium)"""
 import asyncio, http.server, threading, functools, sys, os, json
 from playwright.async_api import async_playwright
+import sys as _sys, os as _os; _sys.path.insert(0, _os.path.dirname(__file__)); from ui172 import strip, session, close_session, fx_rack, track_menu, nav  # 1.7.2 studio layout
 
 DIST = os.path.join(os.path.dirname(__file__), '..', '..', 'dist')
 PORT = 8765
@@ -52,7 +53,7 @@ async def main():
         await step('redo', page.click('[data-act=redo]'))
         n = await page.evaluate("window.__lumalab.app.project.clips.length"); assert n == 2, n
         # effects: apply preset with autotune
-        await step('open fx', page.click('.tl-row[data-track] [data-act=fx]'))
+        await step('open fx', fx_rack(page))
         await step('fx sheet → all settings', page.click('.fxs [data-all]'))  # 1.7.0: the chip opens the effects sheet
         await page.select_option('[data-preset]', 'Modern Pop')
         await page.wait_for_timeout(300)
@@ -76,9 +77,9 @@ async def main():
         await page.click('[data-type=drums]')
         await page.wait_for_selector('.seq-grid')
         await page.click('.cell[data-r=clap][data-i="4"]')
-        await page.click('[data-play]'); await page.wait_for_timeout(800)
+        await page.click('[data-act=play]'); await page.wait_for_timeout(800)
         await page.screenshot(path=os.path.join(SHOTS, 'drums.png'))
-        await page.click('.sheet-close')
+        await page.click('[data-act=play]'); await page.click('[data-dock-close]')  # 1.7.2: the Beat Maker is the panel under the timeline
         # synth track + piano roll
         await step('add synth track', page.click('[data-act=addtrack]'))
         await page.click('[data-type=synth]')
@@ -96,7 +97,7 @@ async def main():
         await page.click('[data-mode=tracks]')
         await page.screenshot(path=os.path.join(SHOTS, 'studio.png'))
         # export WAV
-        await step('export wav', page.click('[data-act=export]'))
+        await session(page); await step('export wav', page.click('[data-act=export]'))
         async with page.expect_download(timeout=60000) as dl:
             await page.click('[data-go]')
         d = await dl.value; path = await d.path(); size = os.path.getsize(path)
@@ -110,7 +111,7 @@ async def main():
         print('  exported', d.suggested_filename, os.path.getsize(path), 'bytes', head); assert head[:3] == b'ID3' or head[0] == 0xff
         await page.wait_for_timeout(800)
         # mastering
-        await step('mastering', page.click('[data-nav=mastering]'))
+        await step('mastering', nav(page, 'mastering'))
         await page.click('[data-preset="Hip-Hop"]')
         await page.click('[data-run]')
         await page.wait_for_selector('.m-stats', timeout=60000)
@@ -118,7 +119,7 @@ async def main():
         await page.click('[data-abplay]'); await page.wait_for_timeout(500); await page.click('[data-ab=A]'); await page.click('[data-abplay]')
         await page.screenshot(path=os.path.join(SHOTS, 'mastering.png'))
         # projects persistence
-        await step('projects', page.click('[data-nav=projects]'))
+        await step('projects', nav(page, 'projects'))
         await page.wait_for_selector('.prow')
         await page.reload(); await page.wait_for_selector('#view'); await page.wait_for_function('window.__lumalab && window.__lumalab.app.project', timeout=20000)  # boot reopens the last project asynchronously
         cnt = await page.evaluate("window.__lumalab.store.listProjects().then(l=>l.length)"); assert cnt >= 1
