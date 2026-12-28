@@ -2,13 +2,13 @@
 import { History, createProject, uid } from './model/project.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
-import { bt, latencyHintFor } from './audio/bluetooth.js';
+import { bt, resolveLatencyHint } from './audio/bluetooth.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
   accent: '#a59bff', background: 'black', lowPower: 'auto', autosave: true,
   inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
-  latencyMs: null, sampleRate: 'auto', latencyHint: 'balanced',
+  latencyMs: null, sampleRate: 'auto', latencyHint: 'auto', monitorLowLatency: true,
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
   userPresets: [], customFx: [], recentFx: [], styleIntensity: 0.7,
@@ -29,6 +29,8 @@ export const app = new (class extends EventTarget {
     if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
     // 1.7.2: the studio look is lavender — the old default red becomes the new default (any other colour the user picked stays)
     if (!this.settings.v172) { if (this.settings.accent === '#f31b2c') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v172 = true; }
+    // 1.7.3: 'auto' buffer — stable playback buffer on the Android app, low latency only while live monitoring
+    if (!this.settings.v173) { if (this.settings.latencyHint === 'balanced') this.settings.latencyHint = 'auto'; this.settings.v173 = true; }
     this._snapTimer = null; this._saveTimer = null;
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -54,6 +56,7 @@ export function changed({ render = true } = {}) {
   app.dirty = true;
   engine.project = app.project;
   engine.sync();
+  app.emit('audiochange'); // 1.7.3: the live monitor follows effect edits
   if (render) app.emit('change');
   scheduleSnapshot();
 }
@@ -119,7 +122,7 @@ export async function newProject(name) {
 
 export function engineOpts() {
   const s = app.settings;
-  return { latencyHint: latencyHintFor(s.latencyHint || 'balanced', bt.output && bt.source === 'native', s.btBuffer !== false), sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
+  return { latencyHint: resolveLatencyHint(s, { btOutput: bt.output && bt.source === 'native', native: !!globalThis.Capacitor?.isNativePlatform?.() }), sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
 }
 
 export { uid };

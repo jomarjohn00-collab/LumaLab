@@ -349,7 +349,10 @@ export async function mountArtistProfile(el, username, user) {
     const m = e.target.closest('[data-more]'); if (m) return menu(m, [
       ...(isSelf ? [
         { label: 'Follow requests', icon: 'users', action: () => followRequestsSheet(reload) },
+        { label: 'Badges', icon: 'star', action: () => import('./badges.js').then(m => m.openBadges({ tab: 'mine' })) }, // 1.7.3
+        { label: 'Apply for a badge', icon: 'verified', action: () => import('./badges.js').then(m => m.openBadges({ tab: 'apply' })) },
         { label: 'Apply for verification', icon: 'verified', action: () => verificationSheet(p) },
+        ...(priv.admin || priv.owner ? [{ label: 'Founder: give a badge', icon: 'send', action: () => import('./badges.js').then(m => m.openBadges({ tab: 'give' })) }, { label: 'Founder: badge requests', icon: 'check', action: () => import('./badges.js').then(m => m.openBadges({ tab: 'requests' })) }] : []),
         ...(priv.admin || priv.owner ? [{ label: 'Admin: verification requests', icon: 'check', action: () => reviewQueueSheet() }] : []),
       ] : [
         p.blocked_by_me ? { label: 'Unblock', icon: 'block', action: async () => { await people.unblock(p.id); reload(); } }

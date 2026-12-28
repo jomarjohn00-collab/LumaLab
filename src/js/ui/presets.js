@@ -178,7 +178,7 @@ function bind(s) {
     const t = T(); if (!t) return; const d = b.dataset;
     const locked = app.readOnly || !app.canEditTrack(t);
     if (d.pplay !== undefined) { await engine.init(); await engine.resume(); if (engine.playing) engine.stop(); else await engine.play(engine.pos); return; }
-    if (d.pmon !== undefined) { app.saveSettings({ monitoring: !app.settings.monitoring }); b.classList.toggle('on', !!app.settings.monitoring); return toast(app.settings.monitoring ? 'Monitoring on — use headphones' : 'Monitoring off', 1400); }
+    if (d.pmon !== undefined) { const S = await import('./studio.js'); await S.setMonitoring(!app.settings.monitoring, { trackId: t.id }); b.classList.toggle('on', !!app.settings.monitoring); return; } // 1.7.3: really opens the mic
     if (d.pbypass !== undefined) {
       if (st.bypass) restoreBypass(); else { st.bypass = Object.fromEntries(t.fx.map(f => [f.id, f.enabled])); t.fx.forEach(f => (f.enabled = false)); changed({ render: false }); }
       b.classList.toggle('on', !!st.bypass); b.setAttribute('aria-pressed', String(!!st.bypass)); return;

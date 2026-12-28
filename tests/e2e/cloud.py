@@ -72,8 +72,8 @@ async def main():
         # Local mode
         page = await b.new_page(viewport={'width': 412, 'height': 860})
         await page.goto(f'http://127.0.0.1:{PORT}/#account'); await page.wait_for_selector('.account .card')
-        t = await page.inner_text('.account'); ok('Local mode' in t and 'unavailable' in t, 'Local mode explains that cloud + AI are off')
-        ok(await page.is_disabled('[data-openai]'), 'AI button disabled in Local mode')
+        t = await page.inner_text('.account'); ok('Local mode' in t and ('Free AI' in t or 'Offline help' in t), 'Local mode explains that cloud is off and how the AI answers (1.7.3)')
+        ok(not await page.is_disabled('[data-openai]'), '1.7.3: AI assistant still opens in Local mode (offline help / free AI / own key)')
         await page.close()
         # fake cloud
         page = await b.new_page(viewport={'width': 1280, 'height': 860})

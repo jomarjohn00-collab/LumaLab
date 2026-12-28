@@ -8,6 +8,7 @@ import { normalizeUsername } from './model/social-rules.js';
 const ok = ({ data, error }) => { if (error) { const e = new Error(friendly(error.message || String(error))); e.status = error.status; e.code = error.code; e.raw = error.message; throw e; } return data; };
 /** turn database errors into something a person can act on */
 export function friendly(m) {
+  if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m) && /give_badge|respond_badge|badge_offers|badge_application|can_issue_badges|bug_reports/i.test(m)) return 'This feature needs the LumaLab 1.7.3 database update (supabase/migrations/…_v173_badges_bugs.sql).';
   if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m)) return /badge|verification|follow_request|profile_projects|profile_settings|discover|privileges|activity/i.test(m) ? 'This feature needs the LumaLab 1.6.8 database update (supabase/migrations/…_v168_profiles.sql).' : 'This feature needs the LumaLab 1.5 database update (run supabase/migrations/…_v150_social.sql in Supabase).';
   if (/duplicate key|already exists|taken/i.test(m)) return /username/i.test(m) ? 'That username is taken' : m.replace(/^duplicate key.*$/i, 'Already done');
   if (/JWT|not authenticated|Sign in first/i.test(m)) return 'Sign in first';
@@ -229,4 +230,20 @@ export const artists = {
   async withdraw(id) { return ok(await (await sb()).from('verification_requests').delete().eq('id', id)); },
   async queue(status) { return ok(await (await sb()).rpc('verification_queue', { p_status: status || null })) || []; },
   async review(id, status, note) { return ok(await (await sb()).rpc('review_verification', { p_id: id, p_status: status, p_note: note || null })); },
+};
+
+/* ---------------- 1.7.3 badges: offers (accept / decline), applications, founder review ----------------
+ * supabase/migrations/20261229120000_v173_badges_bugs.sql. Without that update every call throws a friendly
+ * "needs the 1.7.3 database update" error, which the badge screens show instead of breaking. */
+export const missingSchema = e => /1\.7\.3 database update|does not exist|could not find the function|schema cache/i.test(e?.message || e?.raw || '');
+export const badgeHub = {
+  async canIssue() { try { const r = await (await client()).rpc('can_issue_badges'); if (!r.error) return r.data === true; } catch { /* */ } try { const p = await (await client()).rpc('my_privileges'); return !!(p.data?.owner || p.data?.admin); } catch { return false; } },
+  async give(username, badge, note) { await me(); return ok(await (await client()).rpc('give_badge', { p_username: normalizeUsername(username), p_badge: badge, p_note: note || null })); },
+  async offers() { await me(); return ok(await (await client()).rpc('my_badge_offers')) || []; },
+  async respond(badge, accept) { const u = await me(); const r = ok(await (await client()).rpc('respond_badge', { p_badge: badge, p_accept: !!accept })); bcache.delete(u.id); vcache.delete(u.id); return r; },
+  async apply(a) { const u = await me(); return ok(await (await client()).from('badge_applications').insert({ ...a, user_id: u.id })); },
+  async mine() { const u = await me(); return ok(await (await client()).from('badge_applications').select('*').eq('user_id', u.id).order('created_at', { ascending: false })) || []; },
+  async withdraw(id) { return ok(await (await client()).from('badge_applications').delete().eq('id', id)); },
+  async queue(status = 'pending') { await me(); return ok(await (await client()).rpc('badge_application_queue', { p_status: status })) || []; },
+  async review(id, approve, note) { return ok(await (await client()).rpc('review_badge_application', { p_id: id, p_approve: !!approve, p_note: note || null })); },
 };

@@ -151,22 +151,75 @@ export const shares = {
   async revoke(id) { return ok(await (await client()).from('project_shares').delete().eq('id', id)); },
 };
 
-/* ---------------- AI assistant (Supabase Edge Function) ---------------- */
-export async function aiStatus() {
-  if (!cloudConfigured) return { ok: false, reason: 'local', text: 'Cloud is not configured for this build, so the AI assistant is unavailable. LumaLab works fully offline without it.' };
-  let s; try { s = await auth.session(); } catch (e) { return { ok: false, reason: 'error', text: e.message }; }
-  if (!s) return { ok: false, reason: 'signin', text: 'Sign in to use the AI assistant.' };
+/* ---------------- AI assistant ----------------
+ * 1.7.3: works without deploying anything. Order: the user's own key (OpenRouter / OpenAI-compatible, stored only in
+ * this browser) → the "ai-assistant" Edge Function when it is deployed → a free no-key public endpoint → built-in
+ * offline help. See model/ai-help.js. */
+const AI_KEY = 'lumalab.ai.v1';
+export const aiSettings = {
+  get() { try { return { provider: 'auto', url: '', key: '', model: '', free: true, ...JSON.parse(localStorage.getItem(AI_KEY) || '{}') }; } catch { return { provider: 'auto', url: '', key: '', model: '', free: true }; } },
+  set(patch) { const v = { ...this.get(), ...patch }; localStorage.setItem(AI_KEY, JSON.stringify(v)); edgeCache = null; return v; },
+  clearKey() { return this.set({ key: '' }); },
+};
+let edgeCache = null; // { at, ok, model, text }
+async function edgeStatus() {
+  if (!cloudConfigured || TEST) return { ok: false, text: 'Cloud is not configured for this build.' };
+  if (edgeCache && Date.now() - edgeCache.at < 5 * 60000) return edgeCache;
+  let s; try { s = await auth.session(); } catch (e) { return { ok: false, text: e.message }; }
+  if (!s) return { ok: false, text: 'Sign in to use the server assistant.' };
   try {
-    const r = await fetch(`${C.SUPABASE_URL}/functions/v1/${aiFunction}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${s.access_token}` }, body: JSON.stringify({ ping: true }) });
-    if (r.status === 404) return { ok: false, reason: 'nofn', text: `The "${aiFunction}" Edge Function is not deployed on this Supabase project.` };
+    const r = await fetch(`${C.SUPABASE_URL}/functions/v1/${aiFunction}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${s.access_token}` }, body: JSON.stringify({ ping: true }), signal: AbortSignal.timeout?.(8000) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { ok: false, reason: 'server', text: j.error || `AI service error (${r.status})` };
-    return { ok: true, model: j.model || '', text: `Connected${j.model ? ' · ' + j.model : ''}` };
-  } catch { return { ok: false, reason: 'offline', text: 'Could not reach the AI service (offline?).' }; }
+    edgeCache = r.status === 404 ? { at: Date.now(), ok: false, text: `The "${aiFunction}" Edge Function is not deployed.` } : !r.ok ? { at: Date.now(), ok: false, text: j.error || `AI service error (${r.status})` } : { at: Date.now(), ok: true, model: j.model || '', text: `Server assistant${j.model ? ' · ' + j.model : ''}` };
+  } catch { edgeCache = { at: Date.now(), ok: false, text: 'Could not reach the server assistant.' }; }
+  return edgeCache;
 }
-export async function askAI(task, question, context) {
-  const s = await auth.session(); if (!s) throw new Error('Sign in to use the AI assistant');
+async function askEdge(task, question, context) {
+  const s = await auth.session(); if (!s) throw new Error('Sign in to use the server assistant');
   const r = await fetch(`${C.SUPABASE_URL}/functions/v1/${aiFunction}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${s.access_token}` }, body: JSON.stringify({ task, question, context }) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `AI service error (${r.status})`);
   return j;
+}
+async function askOpenAI(url, key, model, task, question, context, { timeoutMs = 45000 } = {}) {
+  const { requestBody, replyText } = await import('./model/ai-help.js');
+  const headers = { 'Content-Type': 'application/json' };
+  if (key) { headers.Authorization = `Bearer ${key}`; if (/openrouter\.ai/.test(url)) { headers['HTTP-Referer'] = C.PUBLIC_URL || 'https://jomarjohn00-collab.github.io/LumaLab/'; headers['X-Title'] = 'LumaLab Studio'; } }
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(requestBody(task, question, context, model)), signal: ac.signal });
+    const raw = await r.text(); let j; try { j = JSON.parse(raw); } catch { j = raw; }
+    if (!r.ok) throw new Error((j && (j.error?.message || j.error)) || `AI service error (${r.status})`);
+    const reply = replyText(j); if (!reply) throw new Error('The AI service returned an empty answer');
+    return { reply, model: j?.model || model };
+  } catch (e) { throw new Error(e?.name === 'AbortError' ? 'The AI service took too long' : (e?.message || 'AI request failed')); }
+  finally { clearTimeout(t); }
+}
+/** which way the assistant answers right now: { ok, mode: 'key'|'edge'|'free'|'offline', online, text } */
+export async function aiStatus() {
+  const st = aiSettings.get();
+  if (st.provider === 'offline') return { ok: true, mode: 'offline', online: false, text: 'Offline help — answers how-to questions about LumaLab (no internet needed).' };
+  if (st.key) { const host = (() => { try { return new URL(st.url || 'https://openrouter.ai').host; } catch { return 'your provider'; } })(); return { ok: true, mode: 'key', online: true, model: st.model, text: `Using your own key (${host}${st.model ? ' · ' + st.model : ''}).` }; }
+  const e = await edgeStatus();
+  if (e.ok) return { ok: true, mode: 'edge', online: true, model: e.model, text: `Connected · ${e.text}` };
+  if (st.free !== false && (typeof navigator === 'undefined' || navigator.onLine !== false)) return { ok: true, mode: 'free', online: true, text: 'Free AI (no key needed — shared service, can be slow). Add your own key in AI settings for faster answers. Works offline for how-to questions too.' };
+  return { ok: true, mode: 'offline', online: false, text: 'Offline help — answers how-to questions about LumaLab. Connect to the internet or add an API key for full answers.' };
+}
+/** ask the assistant; falls back along the provider order and finally answers from the offline help */
+export async function askAI(task, question, context) {
+  const m = await import('./model/ai-help.js');
+  const st = aiSettings.get(), e = st.key || st.provider === 'offline' ? { ok: false } : await edgeStatus();
+  const order = m.providerOrder({ key: st.key, provider: st.provider, edge: e.ok, free: st.free !== false });
+  let lastErr = null;
+  for (const p of order) {
+    try {
+      if (p === 'key') return { ...(await askOpenAI(st.url || m.OPENROUTER_URL, st.key, st.model || (st.url ? m.DEFAULT_MODELS.custom : m.DEFAULT_MODELS.openrouter), task, question, context)), via: 'key' };
+      if (p === 'edge') return { ...(await askEdge(task, question, context)), via: 'edge' };
+      if (p === 'free') return { ...(await askOpenAI(m.FREE_AI_URL, '', m.DEFAULT_MODELS.free, task, question, context, { timeoutMs: 40000 })), via: 'free' };
+      if (p === 'offline') {
+        if (task === 'fxchain' || task === 'lyrics') throw lastErr || new Error('This needs an online AI (no connection right now).');
+        return { ...m.offlineAnswer(task, question), via: 'offline', note: lastErr ? `Online AI unavailable (${lastErr.message}) — offline help:` : '' };
+      }
+    } catch (err) { lastErr = err; }
+  }
+  throw lastErr || new Error('AI request failed');
 }

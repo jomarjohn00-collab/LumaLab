@@ -89,6 +89,7 @@ export function mountStudio(container) {
       <button class="chip" data-act="fxai" title="LUMA FX AI — describe a sound, get an effect chain">${icon('wand')}<span>FX AI</span></button>
       <button class="chip toggle" data-act="monitor" title="Hear yourself while recording (use headphones)">${icon('headphones')}<span>Monitor</span></button>
       <button class="chip" data-act="ai" title="AI music assistant" aria-label="AI assistant">${icon('sparkle')}<span>AI</span></button>
+      <button class="chip" data-act="bug" title="Report a bug to the LumaLab team" aria-label="Report a bug">${icon('flag')}<span>Report a bug</span></button>
       <button class="chip" data-act="maximize" title="Maximize the studio" aria-label="Maximize studio"><b data-maxi>⤢</b></button>
     </div>
     <div class="st-body"><div class="st-main" id="st-main"></div><aside class="st-insp glass" id="st-insp" aria-label="Track inspector"></aside></div>
@@ -647,7 +648,8 @@ async function onClick(e) {
     case 'selfx': return openPresets(app.selectedTrack);
     case 'styles': return openPresets(app.selectedTrack, { tab: 'library' });
     case 'autopitch': return toggleAutoPitch();
-    case 'monitor': { const on = !app.settings.monitoring; app.saveSettings({ monitoring: on }); if (recorder.isOpen) recorder.setMonitoring(on, engine.graph.strip(app.selectedTrack), monOpts()); renderHeader(); toast(on ? 'Monitoring on — use headphones to avoid feedback' : 'Monitoring off', 1800); return; }
+    case 'bug': return import('./bugreport.js').then(m => m.openBugReport()); // 1.7.3
+    case 'monitor': { await setMonitoring(!app.settings.monitoring); renderHeader(); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
     case 'headmode': { const order = ['wide', 'auto', 'compact'], cur = app.settings.trackHeader || 'wide'; app.saveSettings({ trackHeader: order[(order.indexOf(cur) + 1) % 3] }); headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide'; renderMain(); return; }
@@ -1069,6 +1071,44 @@ function startLoop() {
 export const recOpts = (o = {}) => { const st = app.settings; return { deviceId: st.inputDeviceId, channels: st.recordChannels, gain: st.inputGain, bluetoothMic: !!st.btMic,
   processing: { echoCancellation: !!st.aec, noiseSuppression: !!st.ns, autoGainControl: !!st.agc }, peakProtect: !!st.peakProtect, ...o }; };
 const monOpts = () => ({ mode: app.settings.monitorMode || 'fx', volume: app.settings.monitorVolume ?? 0.8 });
+/** 1.7.3: route the open microphone to the monitor through the (selected) track's own effects = its voice preset */
+function applyMonitor(trackId = app.selectedTrack) {
+  if (!recorder.isOpen) return;
+  const t = track(trackId);
+  recorder.setMonitoring(!!app.settings.monitoring, t ? engine.graph.strip(t.id) : null, { ...monOpts(), fx: t && !t.frozen ? t.fx : [] });
+}
+// the monitored chain follows preset / effect edits (including knob drags, which don't re-render)
+app.addEventListener('audiochange', () => { if (recorder.monitoring) { const t = track(live?.trackId || app.selectedTrack); recorder.updateMonitorFx(t && !t.frozen ? t.fx : []); } });
+let headphonesShown = false;
+/**
+ * 1.7.3 live monitoring on/off from anywhere (tool row, Voice presets, Presets & effects, Input sheet). Turning it on
+ * resumes the audio engine inside the tap (autoplay rules), switches to the low-latency buffer when the buffer setting
+ * is Auto, asks for the microphone (Android permission), opens it and routes it through the track's voice preset.
+ * Turning it off closes the microphone again unless a take is running.
+ */
+export async function setMonitoring(on, { trackId, keepOpen = false, quiet = false } = {}) {
+  await engine.init(engineOpts()); await engine.resume();
+  app.saveSettings({ monitoring: !!on });
+  const want = engineOpts().latencyHint;
+  if (engine.latencyHint && want !== engine.latencyHint && !engine.playing && recorder.state === 'idle') {
+    const was = recorder.isOpen; recorder.close();
+    try { await engine.restart(engineOpts()); } catch (e) { console.warn('restart', e); }
+    if (was && !on) await openInput();
+  }
+  if (on) {
+    if (!(await openInput())) { app.saveSettings({ monitoring: false }); return false; }
+    await engine.resume();
+    applyMonitor(trackId || live?.trackId || app.selectedTrack);
+    if (!quiet) toast(`${headphonesShown ? 'Monitoring on' : 'Monitoring on — wear headphones so the speaker doesn’t feed back into the mic'}`, headphonesShown ? 1400 : 3200);
+    headphonesShown = true;
+  } else {
+    if (recorder.isOpen) recorder.setMonitoring(false);
+    if (!keepOpen && recorder.isOpen && recorder.state === 'idle' && !$('#in-dev')) recorder.close();
+    if (!quiet) toast('Monitoring off', 1200);
+  }
+  if (root?.isConnected) renderHeader();
+  return true;
+}
 const RECORD_PURPOSES = { music: ['Music / instrument (clean, nothing added)', { aec: false, ns: false, agc: false }], voice: ['Voice / podcast (noise suppression + auto gain)', { aec: false, ns: true, agc: true }], noisy: ['Noisy room / call quality (everything on)', { aec: true, ns: true, agc: true }] };
 const purposeOf = st => Object.entries(RECORD_PURPOSES).find(([, [, v]]) => !!st.aec === v.aec && !!st.ns === v.ns && !!st.agc === v.agc)?.[0] || 'custom';
 let accentCache = ''; window.addEventListener('lumalab-theme', () => { accentCache = ''; }); const accent = () => (accentCache ||= getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#f31b2c');
@@ -1137,8 +1177,7 @@ async function toggleRecord() {
   const t = recordTarget();
   if (t?.frozen && !(await frozenGuard(t, 'record on it'))) return;
   refreshStudio();
-  const strip = engine.graph.strip(t.id);
-  recorder.setMonitoring(app.settings.monitoring, strip, monOpts());
+  applyMonitor(t.id);
   const from = engine.pos;
   live = { trackId: t.id, from, pos: from, peaks: new LivePeaks(engine.ctx.sampleRate), el: null };
   const lane = $(`.tl-row[data-track="${t.id}"] .tl-lane`, root);
@@ -1154,7 +1193,7 @@ async function finishRecording() {
   const res = await recorder.stop();
   // release the microphone as soon as the take ends: while it is open Android stays in "call" mode, which mutes or
   // reroutes Bluetooth earbuds, so playback after recording would be silent. It reopens on the next record.
-  if (!$('#in-dev')) recorder.close();
+  if (!$('#in-dev') && !app.settings.monitoring) recorder.close(); // 1.7.3: keep listening while monitoring is on
   try { L?.wake?.release(); } catch { /* */ }
   L?.el?.remove();
   updateTransport();
@@ -1290,7 +1329,7 @@ export async function openInputSheet() {
     <p class="small muted" id="in-info"></p>
     <p class="small muted">Use headphones while monitoring to avoid feedback (LumaLab turns monitoring off if it hears a feedback howl). Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
     <div class="row-end"><button class="btn ghost sm" id="in-diag">${icon('gauge')} Diagnostics</button></div>
-  </div>`, { title: 'Input & recording', onClose: () => { cancelAnimationFrame(loop); if (recorder.state === 'idle') recorder.setMonitoring(false); } });
+  </div>`, { title: 'Input & recording', onClose: () => { cancelAnimationFrame(loop); if (recorder.state === 'idle' && !app.settings.monitoring) recorder.close(); } }); // 1.7.3: monitoring stays on after closing
   const fill = async () => {
     const list = await Recorder.listInputs(), sel = $('#in-dev', s.body);
     sel.innerHTML = list.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === recorder.deviceId ? 'selected' : ''}>${d.usb ? 'USB · ' : ''}${esc(d.label)}</option>`).join('') || '<option value="">Default microphone</option>';
@@ -1304,16 +1343,16 @@ export async function openInputSheet() {
     const id = e.target.value, label = e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '';
     app.saveSettings({ inputDeviceId: id, inputLabel: label });
     await recorder.open(recOpts({ deviceId: id }));
-    recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts());
+    applyMonitor();
     toast(`Input: ${recorder.deviceLabel}`); showInfo();
   };
   $('#in-gain', s.body).oninput = e => { const v = +e.target.value; recorder.setGain(v); app.saveSettings({ inputGain: v }); $('#in-gv', s.body).textContent = `${(20 * Math.log10(Math.max(1e-4, v))).toFixed(1)} dB`; };
-  const reopen = async () => { await recorder.open(recOpts()); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
+  const reopen = async () => { await recorder.open(recOpts()); applyMonitor(); showInfo(); };
   const showInfo = () => { const i = recorder.info || {}, el = $('#in-info', s.body); if (!el) return;
     const ml = recorder.monitorLatencyMs();
     el.textContent = `Microphone: ${i.inputRate ? i.inputRate / 1000 + ' kHz' : 'rate not reported'} · engine ${engine.ctx.sampleRate / 1000} kHz${i.resampling ? ' (resampled)' : ''} · ${i.channelCount || '?'} ch · input latency ${i.latency != null ? Math.round(i.latency * 1000) + ' ms' : 'not reported'}${app.settings.monitoring && ml != null ? ` · monitoring ≈ ${ml} ms${ml > 40 ? ' — high, use Direct mode / wired headphones' : ''}` : ''}`; };
-  $('#in-mon', s.body).onchange = e => { app.saveSettings({ monitoring: e.target.checked }); recorder.setMonitoring(e.target.checked, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
-  $('#in-monmode', s.body).onchange = e => { app.saveSettings({ monitorMode: e.target.value }); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo(); };
+  $('#in-mon', s.body).onchange = async e => { await setMonitoring(e.target.checked, { keepOpen: true, quiet: true }); e.target.checked = !!app.settings.monitoring; showInfo(); };
+  $('#in-monmode', s.body).onchange = e => { app.saveSettings({ monitorMode: e.target.value }); applyMonitor(); showInfo(); };
   $('#in-monvol', s.body).oninput = e => { const v = +e.target.value; app.saveSettings({ monitorVolume: v }); recorder.setMonitorVolume(v); $('#in-mvv', s.body).textContent = Math.round(v * 100) + '%'; };
   $('#in-purpose', s.body).onchange = async e => { const v = RECORD_PURPOSES[e.target.value]?.[1]; if (!v) return; app.saveSettings(v); for (const k of ['ns', 'aec', 'agc']) $('#in-' + k, s.body).checked = v[k]; await reopen(); };
   for (const k of ['ns', 'aec', 'agc']) $('#in-' + k, s.body).onchange = async e => { app.saveSettings({ [k]: e.target.checked }); $('#in-purpose', s.body).value = purposeOf(app.settings); await reopen(); };
@@ -1325,7 +1364,7 @@ export async function openInputSheet() {
   $('#in-btlat', s.body)?.addEventListener('input', e => { app.saveSettings({ btLatencyMs: +e.target.value }); $('#in-btv', s.body).textContent = `${e.target.value} ms`; });
   $('#in-btbuf', s.body)?.addEventListener('change', async e => { app.saveSettings({ btBuffer: e.target.checked }); if (!engine.playing && recorder.state === 'idle') { await engine.restart(engineOpts()); await openInput(); } toast(e.target.checked ? 'Larger buffer on Bluetooth' : 'Buffer follows the Audio buffer setting'); });
   $('#in-bt', s.body).onchange = async e => { app.saveSettings({ btMic: e.target.checked }); await reopen(); toast(e.target.checked ? 'Recording from the Bluetooth headset mic' : 'Song plays on your earbuds, recording from the phone mic'); };
-  recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); showInfo();
+  applyMonitor(); showInfo();
   $('#in-meter', s.body).onclick = () => (recorder.clipped = false);
   let loop = 0, adviceTick = 0;
   const buf = new Float32Array(2048);
@@ -1355,8 +1394,8 @@ export async function changeSampleRate(value) {
   if (value === 'mic' && !micRate) { toast("The microphone doesn't report its sample rate here — keeping the current rate"); return; }
   if (rate && engine.ctx?.sampleRate === rate) return toast(`Already running at ${rate / 1000} kHz`);
   const wasOpen = recorder.isOpen; recorder.close();
-  await engine.restart({ latencyHint: app.settings.latencyHint, sampleRate: rate, outputDeviceId: app.settings.outputDeviceId });
-  if (wasOpen) { await recorder.open(recOpts()); recorder.setMonitoring(app.settings.monitoring, engine.graph.strip(app.selectedTrack), monOpts()); }
+  await engine.restart({ ...engineOpts(), sampleRate: rate });
+  if (wasOpen) { await recorder.open(recOpts()); applyMonitor(); }
   toast(`Audio engine now runs at ${engine.ctx.sampleRate / 1000} kHz`);
 }
 

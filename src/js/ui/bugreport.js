@@ -8,8 +8,20 @@ import { app } from '../state.js';
 import { VERSION } from '../theme.js';
 import { engine } from '../audio/engine.js';
 import { isNative, LumaAudio, shareOrDownload } from '../audio/native.js';
-import { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport } from '../model/bugreport-core.js';
-export { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport };
+import { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport, reportRow, mailtoUrl } from '../model/bugreport-core.js';
+import { logText, errorLog } from '../errors.js';
+export { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport, reportRow };
+
+/** 1.7.3: keep a copy in Supabase (public.bug_reports, insert-only for app users) when the cloud is configured */
+export async function storeReport(row) {
+  try {
+    const c = await import('../cloud.js'); if (!c.cloudConfigured) return { ok: false, reason: 'local' };
+    const sb = await c.client(); let uid = null; try { uid = (await c.auth.user())?.id || null; } catch { /* signed out */ }
+    const r = await sb.from('bug_reports').insert({ ...row, user_id: uid });
+    if (r.error) return { ok: false, reason: /relation .*bug_reports|does not exist|schema cache/i.test(r.error.message || '') ? 'missing-table' : r.error.message };
+    return { ok: true };
+  } catch (e) { return { ok: false, reason: e?.message || 'error' }; }
+}
 const MAX_SHOT = 4 * 1024 * 1024;
 
 /** app + device details attached to every report (no personal data) */
@@ -94,20 +106,24 @@ export async function emailFallback({ subject, text, shot }) {
     const file = new File([shot], 'lumalab-screenshot.jpg', { type: shot.type || 'image/jpeg' });
     if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: subject, text: `To: ${BUG_INBOX}\n\n${text}` }); return 'share'; } catch (e) { if (e?.name === 'AbortError') return 'cancelled'; } }
   }
-  location.href = `mailto:${BUG_INBOX}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text + (shot ? '\n\n(Attach the screenshot you saved.)' : ''))}`;
+  location.href = /* mailto: */ mailtoUrl(subject, text + (shot ? '\n\n(Attach the screenshot you saved.)' : ''));
   return 'mailto';
 }
 
-export function openBugReport() {
+export function openBugReport({ message = '', includeLog = false } = {}) {
   let shot = null, shotUrl = '';
+  const log = logText();
   const info = deviceInfo();
   const s = sheet(`<form class="dlg bugform" novalidate>
       <p class="small muted">Tell us what went wrong. Your report goes straight to the LumaLab team with the app version and device details below — your projects and audio are not sent.</p>
-      <label class="ctl"><span>What happened? <small class="muted" data-cnt>0/4000</small></span><textarea class="field" name="message" rows="5" maxlength="4000" placeholder="What did you do, what did you expect, and what happened instead?" required></textarea></label>
+      <label class="ctl"><span>What happened? <small class="muted" data-cnt>0/4000</small></span><textarea class="field" name="message" rows="4" maxlength="4000" placeholder="What went wrong? What did you expect instead?" required>${esc(message)}</textarea></label>
+      <label class="ctl"><span>Steps to reproduce <small class="muted">(optional)</small></span><textarea class="field" name="steps" rows="3" maxlength="2000" placeholder="1. Open the studio&#10;2. Tap Record&#10;3. …"></textarea></label>
       <label class="ctl"><span>Your e-mail <small class="muted">(optional — only if you want a reply)</small></span><input class="field" type="email" name="email" maxlength="120" autocomplete="email" placeholder="you@example.com"></label>
       <div class="ctl"><span>Screenshot <small class="muted">(optional)</small></span>
         <div class="row-gap"><button type="button" class="btn sm" data-pick>${icon('upload')} Add image</button><button type="button" class="btn sm" data-capture>${icon('eye')} Capture app screen</button></div>
         <div class="bug-shot" data-shot hidden><img alt="Screenshot preview"><button type="button" class="icon-btn sm" data-noshot aria-label="Remove screenshot">${icon('x')}</button></div></div>
+      <label class="switch"><input type="checkbox" name="withlog" ${includeLog || errorLog.length ? 'checked' : ''} ${log ? '' : 'disabled'}><span></span>Include the error log${log ? ` (${errorLog.length} recent error${errorLog.length === 1 ? '' : 's'})` : ' (no errors recorded)'}</label>
+      ${log ? `<details class="bug-info"><summary class="small">Error log</summary><pre class="small mono">${esc(log.slice(-3000))}</pre></details>` : ''}
       <details class="bug-info"><summary class="small">Included automatically</summary><pre class="small mono">${esc(infoText(info))}</pre></details>
       <div class="row-end"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-send>${icon('share')} Send report</button></div>
       <div class="bug-fallback" data-fb hidden></div>
@@ -121,7 +137,8 @@ export function openBugReport() {
     const box = $('[data-shot]', f); box.hidden = !b; if (b) $('img', box).src = shotUrl;
   };
   const subjectOf = () => `LumaLab bug report — ${info.app_version} · ${info.platform}`;
-  const bodyOf = () => `${ta.value.trim()}\n\n— ${infoText(deviceInfo())}`;
+  const withLog = () => (f.withlog?.checked ? log : '');
+  const bodyOf = () => `${ta.value.trim()}${f.steps.value.trim() ? `\n\nSteps:\n${f.steps.value.trim()}` : ''}\n\n— ${infoText(deviceInfo())}${withLog() ? `\n\nError log:\n${withLog().slice(-1500)}` : ''}`;
   f.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.cancel !== undefined) return s.close();
@@ -159,9 +176,12 @@ export function openBugReport() {
     if (message.length < 5) { toast('Describe the problem first'); ta.focus(); return; }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('That e-mail address looks wrong'); return; }
     const btn = $('[data-send]', f); btn.disabled = true; btn.textContent = 'Sending…';
-    const r = await sendReport(buildReport({ message, email, info: deviceInfo(), shot }));
+    const info2 = deviceInfo(), steps = f.steps.value.trim(), lg = withLog();
+    const r = await sendReport(buildReport({ message, email, info: info2, shot, steps, log: lg }));
+    const saved = await storeReport(reportRow({ message, email, info: info2, steps, log: lg, hasShot: !!shot, delivered: r.ok }));
     btn.disabled = false; btn.innerHTML = `${icon('share')} Send report`;
     if (r.ok) { toast('Bug report sent — thank you!', 3500); s.close(); return; }
+    if (saved.ok) toast('Saved to the LumaLab team’s report list', 2500);
     const fb = $('[data-fb]', f); fb.hidden = false;
     fb.innerHTML = `<p class="small"><b>Couldn't send it directly</b> (${esc(r.activation ? 'the LumaLab inbox still has to confirm the report service' : r.message || 'network error')}). Send it with your e-mail app instead${shot ? ' — the screenshot is attached' : ''}:</p>
       <div class="row-gap"><button type="button" class="btn primary sm" data-email>${icon('share')} Send with e-mail app</button><button type="button" class="btn ghost sm" data-copy>${icon('copy')} Copy report</button></div>`;
