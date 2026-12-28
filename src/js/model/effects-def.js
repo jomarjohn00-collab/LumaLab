@@ -519,6 +519,7 @@ export const V175_DEFAULTS = {
   maximizer: { threshold: -9, ceiling: -0.3, character: 0.5 },                                       // loud
   roomVerb: { amount: 0.42, length: 0.3, darkness: 0.92 },                                           // small dark room
   punch: { punch: 0.8, grit: 0.3 },
+  pitch: { semitones: 5 },                                                                          // a fourth up (0 st = an untouched, delayed copy of the voice)
 };
 for (const [t, ov] of Object.entries(V175_DEFAULTS)) for (const [k, v] of Object.entries(ov)) if (EFFECTS[t]?.params[k]) EFFECTS[t].params[k].def = v;
 

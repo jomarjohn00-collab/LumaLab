@@ -12,7 +12,7 @@ LumaLab Studio 1.7.5 — every effect and mastering preset really changes the so
 - A permission audit against the live database with real throw-away accounts (owner, invitee, stranger, link joiner): **114 / 114** checks pass — every action a person may do works, and strangers stay blocked (`scripts/live-rls-audit.mjs`; 52 of 100 checks failed before this release).
 
 ### Fixed — effects and mastering
-- **Every effect does something the moment you add it.** Several effects started "flat" (all EQs at 0 dB, the DJ filter fully open, Tape Stop only every 4 bars, a 60 Hz notch, a narrow widener, a gate/expander that never closed …), so adding them changed nothing. Each now starts at its own musical setting; saved projects keep their settings.
+- **Every effect does something the moment you add it.** Several effects started "flat" (all EQs at 0 dB, the DJ filter fully open, Tape Stop only every 4 bars, a 60 Hz notch, a narrow widener, a gate/expander that never closed, Pitch Shift at 0 semitones …), so adding them changed nothing. Each now starts at its own musical setting; saved projects keep their settings.
 - **No two effects sound alike any more:** look-alike effects (compressors, de-essers, reverbs, limiter vs maximizer …) start with their own character.
 - **All 19 mastering presets have their own sound** (EQ curve, compression, width and saturation re-voiced; the eight quick masters included).
 - Checked by rendering a test signal through all 87 effects and 19 mastering presets with the real Web Audio chain (the same code as playback and export): each one differs from the dry sound and from every other one (3,741 effect pairs, 171 mastering pairs) — `tests/e2e/v175_fx.py`.
