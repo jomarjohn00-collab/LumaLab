@@ -55,6 +55,7 @@ export class AutoTuneCore {
     this.hop = Math.round(sampleRate * 0.0107);
     this.sinceDet = Math.round(this.hop * ((AutoTuneCore.instances++ * 0.37) % 1)); // stagger detections between instances
     this.period = 0; this.freq = 0; this.targetMidi = -1; this.detMidi = 0;
+    this.stable = 0; this.octCount = 0; this.unv = 0; // 1.7.5 detection guards
     this.curShift = 0;  // semitones currently applied by correction
     this.heldMs = 0; this.heldNote = -1; // how long the current target note has been held (humanize)
     this.transMs = 0; this.vibPh = 0;     // 1.7.1 note-transition timer, vibrato phase
@@ -69,8 +70,20 @@ export class AutoTuneCore {
     const L = this.detLen, w = this.detWin;
     for (let i = 0; i < L; i++) w[i] = this.det[(this.detPos + i) % L];
     const r = yin(w, this.dsr, { threshold: this.p.threshold, minFreq: this.minFreq, maxFreq: this.maxFreq, scratch: this.detScratch });
-    this.freq = r.freq;
-    this.period = r.freq > 0 ? this.sr / r.freq : 0;
+    // 1.7.5: steadier detection — the cause of sudden "chipmunk"/octave jumps and of grains switching on and off:
+    //  * an octave jump (YIN's classic error on breathy or bright notes) is only believed after 3 detections in a row
+    //    (~32 ms); until then the last stable pitch is kept;
+    //  * a single unvoiced detection inside a sung note is bridged (keeps the grain size stable).
+    let f = r.freq;
+    if (f > 0 && this.stable > 0) {
+      const oct = Math.log2(f / this.stable);
+      if (Math.abs(oct) > 0.8) { if (++this.octCount < 3) f = this.stable; else this.octCount = 0; } else this.octCount = 0;
+    } else this.octCount = 0;
+    if (f > 0) { this.stable = f; this.unv = 0; }
+    else if (this.stable > 0 && ++this.unv < 2) f = this.stable;
+    else this.stable = 0;
+    this.freq = f;
+    this.period = f > 0 ? this.sr / f : 0;
   }
 
   process(input, output) {
