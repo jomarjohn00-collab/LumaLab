@@ -622,7 +622,7 @@ async function onClick(e) {
   if (!app.canEditProject && PROJECT_EDIT_ACTS.has(act)) return toast('Only the owner or an Editor can change project settings');
   switch (act) {
     case 'session': return toggleSession();
-    case 'back': if (recorder.state !== 'idle') return toast('Stop recording first'); return app.emit('navigate', 'home');
+    case 'back': if (recorder.state !== 'idle') return toast('Stop recording first'); return leaveStudio(); // 1.7.5: Save / Discard / Cancel
     case 'strip': { stripOpen = stripOpen === t.id ? null : t.id; if (stripOpen) app.selectedClip = null; selectTrack(t.id, false); renderMain(); updateClipbar(); return; } // the clip toolbar would cover the strip
     case 'renametrack': { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); return; }
     case 'play': return togglePlay();
@@ -1577,4 +1577,30 @@ function bindInspector() {
     const led = e.target.closest('.meter'); if (led) { const id = led.dataset.meter, s = id === 'master' ? engine.graph?.master : engine.graph?.strip(id); if (s) s.clip = false; led.classList.remove('clip'); }
   });
   new ResizeObserver(() => { if (box.childElementCount === 0) renderInspector(); }).observe(box);
+}
+
+
+/** 1.7.5: leaving the studio with edits since the last Save asks Save / Discard / Cancel (like the reference) */
+export async function leaveStudio() {
+  const S = await import('../state.js');
+  // only for projects saved with Save at least once (new projects autosave on the device and have nothing to go back to)
+  if (app.readOnly || !app.project?.details || !S.hasUnsavedEdits()) return app.emit('navigate', 'home');
+  const s = sheet(`<div class="dlg leave-dlg"><p>Do you want to save all changes before leaving Studio?</p>
+    <div class="row-end"><button class="btn ghost" data-lc>Cancel</button><button class="btn ghost danger" data-ld>Discard</button><button class="btn primary" data-ls>Save</button></div></div>`, { title: 'Leave Studio', cls: 'compact' });
+  s.body.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.lc !== undefined) return s.close();
+    if (b.dataset.ld !== undefined) {
+      s.close();
+      const { confirmDlg } = await import('./dom.js');
+      if (!(await confirmDlg('Discard all changes?', 'All your changes since the last save will be lost.', { ok: 'Discard Changes', danger: true }))) return;
+      await S.discardToSavedPoint(); toast('Changes discarded'); return app.emit('navigate', 'home');
+    }
+    if (b.dataset.ls !== undefined) {
+      s.close();
+      const F = await import('./projectflow.js'), D = await import('../model/project-details.js');
+      if (D.needsDetails(app.project)) return F.newProjectSheet({ onSaved: () => { toast('Project saved'); app.emit('navigate', 'home'); } });
+      await S.saveProject(); toast('Project saved'); return app.emit('navigate', 'home');
+    }
+  };
 }

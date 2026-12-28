@@ -168,6 +168,16 @@ async def main():
           return { len: out.length === n, lat, inTune: inT / Math.max(1, tot), frames: tot }; }""")
         ok(at['len'] and at['frames'] > 60, f"8. AutoPitch worklet keeps the exact length (latency {at['lat']} samples, compensated by the mixer)")
         ok(at['inTune'] >= 0.95, f"9. AutoPitch worklet snaps a sliding tone to C major ({at['inTune']:.0%} of frames within 20 cents)")
+        # ---------- 9b leave the studio: Save / Discard / Cancel ----------
+        tid = await ev(SETUP)
+        await ev("window.__lumalab.app.emit('navigate', 'studio')"); await page.wait_for_selector('.studio .tl-row[data-track]')
+        await ev("""async () => { const S = await import('./js/state.js'); const { app } = window.__lumalab; app.project.details = { description: '', genres: [] }; app.project.name = 'Saved song'; await S.saveProject(); S.commit('rename track', p => { p.tracks[0].name = 'Edited'; }); }""")
+        await page.click('.studio [data-act=back]'); await page.wait_for_selector('.leave-dlg')
+        btns = await ev("[...document.querySelectorAll('.leave-dlg button')].map(b => b.textContent.trim())")
+        await snap(page, 'v175-leave-studio.png')
+        await page.click('.leave-dlg [data-ld]'); await page.wait_for_selector('.sheet button:has-text("Discard Changes")'); await page.click('.sheet button:has-text("Discard Changes")'); await page.wait_for_timeout(400)
+        after = await ev("({ name: window.__lumalab.app.project.tracks[0].name, view: window.__lumalab.app.view })")
+        ok(btns == ['Cancel', 'Discard', 'Save'] and after['name'] != 'Edited' and after['view'] != 'studio', f"9b. leaving the studio with unsaved edits asks Cancel / Discard / Save; Discard goes back to the last save ({btns}, {after})")
         await ctx.close()
 
         # ---------- 10-13 collaboration with a fake Supabase client ----------
