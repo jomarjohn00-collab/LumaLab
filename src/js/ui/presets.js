@@ -11,6 +11,7 @@ import { SCALE_LABELS, NOTE_NAMES, tunerScale } from '../dsp/scales.js';
 import { projectDuration } from '../model/project.js';
 import { fmt, toSlider, fromSlider } from './fxfmt.js';
 import { addEffect, applyPreset, applyUserPreset } from './fxpanel.js';
+import { listPresets, savePreset, deletePreset, toggleFavorite, presetImage, presetNameError, blobToDataUrl, syncPresets, PRESET_NAME_MAX } from '../model/fx-presets.js';
 
 import { GALLERY, MAX_CHAIN, RECOMMENDED, shortDesc, hardOf, tuneFromHard } from '../model/studio172.js';
 export { GALLERY, MAX_CHAIN };
@@ -26,6 +27,7 @@ export function openPresets(trackId, { tab = 'chain' } = {}) {
   const t = track(trackId); st.sel = t?.fx.find(f => !isTuner(f))?.id || null;
   bind(s);
   render();
+  cloudSyncPresets();
   return s;
 }
 
@@ -37,7 +39,8 @@ function render() {
   const wrap = $('.pfx-wrap', st.s.body);
   $('.sheet-head h2', st.s.el).textContent = st.view === 'add' ? 'Add effect' : 'Presets & effects';
   st.s.el.querySelector('.sheet')?.classList.toggle('pfx-add', st.view === 'add');
-  wrap.innerHTML = playerHtml(t) + (st.view === 'add' ? addHtml(t) : tabsHtml(t) + `<div class="pfx-body">${tabBody(t)}</div>` + footerHtml(t));
+  const grid = ['fav', 'mine', 'new', 'vocal', 'library'].includes(st.tab);
+  wrap.innerHTML = playerHtml(t) + (st.view === 'add' ? addHtml(t) : tabsHtml(t) + `<div class="pfx-body">${tabBody(t)}</div>` + (grid ? dockHtml() : footerHtml(t)));
   updatePlayer();
 }
 
@@ -70,27 +73,110 @@ function restoreBypass() {
 /* ---------- tabs ---------- */
 function tabsHtml(t) {
   const n = chainOf(t).length + (t.fx.some(isTuner) ? 1 : 0);
-  const tabs = [['vocal', 'Vocal'], ['mine', 'My presets'], ['library', `${icon('globe')}Library`], ['plugins', 'Plug-ins'], ['chain', `Chain${n ? ` <i class="pfx-badge">${n}</i>` : ''}`]];
-  return `<nav class="pfx-tabs" role="tablist">${tabs.map(([id, l]) => `<button class="${id === st.tab ? 'on' : ''}" data-ptab="${id}" role="tab" aria-selected="${id === st.tab}">${l}</button>`).join('')}</nav>`;
+  // 1.7.5: preset browser like the reference — ★ favourites · My Presets · New · Recommended, then the library, plug-ins and the chain
+  const tabs = [['fav', `${icon('star')}<span class="sr">Favourites</span>`], ['mine', 'My Presets'], ['new', 'New <i class="pfx-dot"></i>'], ['vocal', 'Recommended'], ['library', 'Library'], ['plugins', 'Plug-ins'], ['chain', `Chain${n ? ` <i class="pfx-badge">${n}</i>` : ''}`]];
+  return `<nav class="pfx-tabs" role="tablist">${tabs.map(([id, l]) => `<button class="${id === st.tab ? 'on' : ''}" data-ptab="${id}" role="tab" aria-selected="${id === st.tab}" ${id === 'fav' ? 'aria-label="Favourites"' : ''}>${l}</button>`).join('')}</nav>`;
 }
+const myPresets = () => listPresets(app.settings.userPresets || []);
+const favGallery = () => app.settings.favPresets || [];
+const userItem = (u, i) => ({ id: u.id, name: u.name, desc: u.desc || chainSummary(u.chain || []), chain: u.chain || [], art: artFor(u.name, i), image: presetImage(u), kind: 'user', fav: !!u.fav, mine: true });
+const galleryItem = g => ({ ...g, kind: 'gallery', fav: favGallery().includes(g.name) });
 function tabBody(t) {
   if (st.tab === 'chain') return chainHtml(t);
-  if (st.tab === 'library') return galleryHtml(GALLERY.map(g => ({ ...g, kind: 'gallery' })), { search: true });
-  if (st.tab === 'vocal') return Object.entries(CHAIN_CATEGORIES).map(([cat, names]) => `<h3 class="pfx-h">${esc(cat)}</h3>` + galleryHtml(names.filter(n => CHAIN_PRESETS[n]).map((n, i) => ({ name: n, desc: chainSummary(CHAIN_PRESETS[n]), chain: CHAIN_PRESETS[n], art: artFor(n, i), kind: 'chain' })))).join('');
+  if (st.tab === 'library') return galleryHtml(GALLERY.map(galleryItem), { search: true });
+  if (st.tab === 'new') return galleryHtml(GALLERY.slice(-9).reverse().map(g => ({ ...galleryItem(g), isNew: true })));
+  if (st.tab === 'vocal') return Object.entries(CHAIN_CATEGORIES).map(([cat, names]) => `<h3 class="pfx-h">${esc(cat)}</h3>` + galleryHtml(names.filter(n => CHAIN_PRESETS[n]).map((n, i) => ({ name: n, desc: chainSummary(CHAIN_PRESETS[n]), chain: CHAIN_PRESETS[n], art: artFor(n, i), kind: 'chain', fav: favGallery().includes(n) })))).join('');
+  if (st.tab === 'fav') {
+    const items = [...myPresets().filter(u => u.fav).map(userItem), ...GALLERY.filter(g => favGallery().includes(g.name)).map(galleryItem), ...Object.keys(CHAIN_PRESETS).filter(n => favGallery().includes(n)).map((n, i) => ({ name: n, desc: chainSummary(CHAIN_PRESETS[n]), chain: CHAIN_PRESETS[n], art: artFor(n, i), kind: 'chain', fav: true }))];
+    return items.length ? galleryHtml(items) : `<div class="pfx-empty"><p><b>No favourites yet</b></p><p class="muted small">Tap the ${icon('star')} on any preset to keep it here.</p></div>`;
+  }
   if (st.tab === 'mine') {
-    const ups = app.settings.userPresets || [];
-    return ups.length ? galleryHtml(ups.map((u, i) => ({ name: u.name, desc: u.desc || chainSummary(u.chain || []), chain: u.chain || [], art: artFor(u.name, i), kind: 'user' })))
-      : `<div class="pfx-empty"><p><b>No presets yet</b></p><p class="muted small">Build a chain on the Chain tab and tap <b>Save preset</b>.</p><button class="btn ll-outline" data-ptab="chain">Open chain</button></div>`;
+    const ups = myPresets();
+    return ups.length ? galleryHtml(ups.map(userItem), { create: true })
+      : `<div class="pfx-empty"><p><b>No presets yet</b></p><p class="muted small">Build a chain, then tap <b>Create</b> to save it with a name and a photo.</p><button class="btn primary" data-pcreate>${icon('plus')} Create preset</button></div>`;
   }
   if (st.tab === 'plugins') return effectList(t, 'plugins');
   return '';
 }
 const chainSummary = ch => (ch || []).map(([ty]) => EFFECTS[ty]?.name).filter(Boolean).slice(0, 3).join(' · ');
 function artFor(name, i) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; const G = GALLERY[(h + i) % GALLERY.length].art; return [G[(h >> 3) % 3], G[(h >> 5) % 3 === (h >> 3) % 3 ? ((h >> 5) + 1) % 3 : (h >> 5) % 3], G[2]]; }
-function galleryHtml(items, { search = false } = {}) {
-  const t = T(), cur = t?.fxPreset || '';
-  return `${search ? `<div class="pfx-search"><label class="ll-search">${icon('search')}<input data-pq placeholder="Search presets or effects" value="${esc(st.q)}" aria-label="Search presets or effects"></label><button class="link" data-pcreate>${icon('plus')} Create</button></div>` : ''}
-    <div class="pfx-gal">${items.filter(g => !st.q || (g.name + ' ' + g.desc).toLowerCase().includes(st.q.toLowerCase())).map(g => `<button class="pg-card ${cur === g.name || cur === 'u:' + g.name ? 'on' : ''}" data-pkind="${g.kind}" data-pname="${esc(g.name)}"><span class="pg-art" style="${artCss(g.art)}"><i class="pg-n">${g.chain.length} FX</i></span><b>${esc(g.name)}</b><small>${esc(g.desc)}</small></button>`).join('')}</div>`;
+function galleryHtml(items, { search = false, create = false } = {}) {
+  const t = T(), cur = t?.fxPreset || '', q = st.q.toLowerCase();
+  const card = g => `<div class="pg-card ${cur === g.name || cur === 'u:' + g.name ? 'on' : ''}">
+      <button class="pg-hit" data-pkind="${g.kind}" data-pname="${esc(g.name)}" aria-label="Apply ${esc(g.name)}"><span class="pg-art ${g.image ? 'photo' : ''}" style="${g.image ? '' : artCss(g.art)}">${g.image ? `<img src="${esc(g.image)}" alt="" loading="lazy" decoding="async">` : `<i class="pg-n">${g.chain.length} FX</i>`}${g.isNew ? '<i class="pg-new">New</i>' : ''}</span><b>${esc(g.name)}</b></button>
+      <button class="pg-star ${g.fav ? 'on' : ''}" data-pfav="${esc(g.kind === 'user' ? g.id : g.name)}" data-pfkind="${g.kind}" aria-label="${g.fav ? 'Remove from favourites' : 'Add to favourites'}" aria-pressed="${!!g.fav}">${icon('star')}</button>
+      ${g.mine ? `<button class="pg-more" data-pmore="${esc(g.id)}" aria-label="Preset options for ${esc(g.name)}">${icon('more')}</button>` : ''}</div>`;
+  const list = items.filter(g => !q || (g.name + ' ' + (g.desc || '')).toLowerCase().includes(q));
+  return `${search || st.searchOpen ? `<div class="pfx-search"><label class="ll-search">${icon('search')}<input data-pq placeholder="Search presets" value="${esc(st.q)}" aria-label="Search presets"></label></div>` : ''}
+    <div class="pfx-gal">${create ? `<button class="pg-card pg-create" data-pcreate aria-label="Create preset"><span class="pg-art">${icon('plus')}</span><b>Create</b></button>` : ''}${list.map(card).join('')}</div>
+    ${list.length || create ? '' : '<p class="muted small pad">Nothing matches.</p>'}`;
+}
+/** bottom bar of the preset browser: Generate (AI) · Create · Search */
+function dockHtml() {
+  return `<div class="pfx-dock"><button class="pfx-gen" data-pgen>${icon('sparkle')} Generate <i>AI</i></button><button class="pfx-new" data-pcreate>${icon('plus')} Create</button><button class="icon-btn pfx-find ${st.searchOpen ? 'on' : ''}" data-psearch aria-label="Search presets">${icon('search')}</button></div>`;
+}
+
+/* ---------- create / edit a preset with a name and a photo ---------- */
+async function presetSheet(t, id = null) {
+  const u = id ? myPresets().find(x => x.id === id) : null;
+  let image = u ? presetImage(u) : '', imgChanged = false;
+  const s = sheet(`<div class="dlg preset-make">
+      <button class="pm-photo ${image ? 'has' : ''}" data-pmphoto aria-label="${image ? 'Change photo' : 'Add photo'}">${image ? `<img src="${esc(image)}" alt="">` : `${icon('image')}<span>Add photo</span>`}</button>
+      ${image ? '<button class="link danger small" data-pmnophoto>Remove photo</button>' : ''}
+      <label class="ctl"><span>Name <small class="muted" data-pmcnt>${(u?.name || '').length}/${PRESET_NAME_MAX}</small></span><input class="field" data-pmname maxlength="${PRESET_NAME_MAX}" value="${esc(u?.name || (presetLabel(t) === 'Custom chain' ? '' : presetLabel(t)))}" placeholder="My vocal preset" autocomplete="off"></label>
+      <p class="small muted">${u ? `${u.chain.length} effect${u.chain.length === 1 ? '' : 's'}: ${esc(u.chain.map(([ty, , , c]) => (ty === 'custom' ? c?.name : EFFECTS[ty]?.name) || ty).join(' → '))}` : `Saves the ${t.fx.length} effect${t.fx.length === 1 ? '' : 's'} on “${esc(t.name)}” and its Blend.`}</p>
+      ${u && t.fx.length ? `<label class="check"><input type="checkbox" data-pmupd> Replace its effects with the ones on “${esc(t.name)}”</label>` : ''}
+      <div class="row-end">${u ? `<button class="btn ghost danger" data-pmdel>${icon('trash')} Delete</button>` : ''}<button class="btn primary" data-pmsave>${icon('check')} Save</button></div></div>`, { title: u ? 'Edit preset' : 'Create preset', cls: 'compact' });
+  const name = $('[data-pmname]', s.body); name.oninput = () => { $('[data-pmcnt]', s.body).textContent = `${name.value.length}/${PRESET_NAME_MAX}`; };
+  const paint = () => { const b = $('[data-pmphoto]', s.body); b.classList.toggle('has', !!image); b.innerHTML = image ? `<img src="${esc(image)}" alt="">` : `${icon('image')}<span>Add photo</span>`; };
+  s.body.addEventListener('click', async e => {
+    if (e.target.closest('[data-pmphoto]')) { const { pickAndCrop } = await import('./artist.js'); const blob = await pickAndCrop('preset'); if (!blob) return; image = await blobToDataUrl(blob); imgChanged = true; paint(); return; }
+    if (e.target.closest('[data-pmnophoto]')) { image = ''; imgChanged = true; paint(); e.target.closest('[data-pmnophoto]').remove(); return; }
+    if (e.target.closest('[data-pmdel]')) { const { confirmDlg } = await import('./dom.js'); if (confirmDlg && !(await confirmDlg('Delete preset?', `“${u.name}” will be removed from My Presets.`, { ok: 'Delete', danger: true }))) return; removePreset(u.id); s.close(); return; }
+    if (e.target.closest('[data-pmsave]')) {
+      const n = name.value.trim(), err = presetNameError(n, app.settings.userPresets || [], u?.id || null); if (err) return toast(err);
+      const patch = { id: u?.id, name: n, author: app.settings.username || '' };
+      if (!u || $('[data-pmupd]', s.body)?.checked) { patch.chain = t.fx.map(f => [f.type, { ...f.params }, f.enabled, f.custom]); patch.blend = t.fxBlend ?? 1; patch.desc = chainSummary(t.fx.map(f => [f.type])); }
+      if (imgChanged) { patch.image = image || null; patch.imageUrl = ''; }
+      const list = savePreset(app.settings.userPresets || [], patch);
+      app.saveSettings({ userPresets: list });
+      if (u && u.name !== n && app.project) for (const x of app.project.tracks) if (x.fxPreset === 'u:' + u.name) x.fxPreset = 'u:' + n;
+      if (!u || $('[data-pmupd]', s.body)?.checked) commit('Preset name', () => { t.fxPreset = 'u:' + n; });
+      s.close(); st && (st.tab = 'mine'); render(); toast(`Saved “${n}” to My Presets`); cloudSyncPresets(); return;
+    }
+  });
+  return s;
+}
+function removePreset(id) {
+  const { list, removed } = deletePreset(app.settings.userPresets || [], id); if (!removed) return;
+  app.saveSettings({ userPresets: list, presetTrash: [...(app.settings.presetTrash || []), { id, at: Date.now() }].slice(-200) });
+  render(); toast(`Deleted “${removed.name}”`); cloudSyncPresets();
+}
+function presetActions(t, id) {
+  const u = myPresets().find(x => x.id === id); if (!u) return;
+  const s = sheet(`<div class="plist pm-actions"><div class="pm-head">${presetImage(u) ? `<img src="${esc(presetImage(u))}" alt="">` : ''}<b>${esc(u.name)}</b></div>
+    <button class="vrow card" data-pa="apply">${icon('check')}<div><b>Apply to “${esc(t.name)}”</b></div></button>
+    <button class="vrow card" data-pa="edit">${icon('edit')}<div><b>Edit name &amp; photo</b></div></button>
+    <button class="vrow card" data-pa="fav">${icon('star')}<div><b>${u.fav ? 'Remove from favourites' : 'Add to favourites'}</b></div></button>
+    <button class="vrow card danger" data-pa="delete">${icon('trash')}<div><b>Delete</b></div></button></div>`, { title: 'Preset', cls: 'compact' });
+  s.body.onclick = async e => {
+    const b = e.target.closest('[data-pa]'); if (!b) return; const a = b.dataset.pa; s.close();
+    if (a === 'apply') { applyUserPreset(t.id, u.name); if (u.blend != null) commit('Blend', () => { T().fxBlend = u.blend; }); st.tab = 'chain'; st.sel = chainOf(T())[0]?.id || null; return render(); }
+    if (a === 'edit') return presetSheet(t, u.id);
+    if (a === 'fav') { app.saveSettings({ userPresets: toggleFavorite(app.settings.userPresets || [], u.id) }); return render(); }
+    if (a === 'delete') { const { confirmDlg } = await import('./dom.js'); if (confirmDlg && !(await confirmDlg('Delete preset?', `“${u.name}” will be removed from My Presets.`, { ok: 'Delete', danger: true }))) return; removePreset(u.id); }
+  };
+}
+let syncing = false;
+/** push / pull My Presets to the account (quietly; works offline without it) */
+export async function cloudSyncPresets() {
+  if (syncing) return; syncing = true;
+  try {
+    const C = await import('../cloud.js'); if (!C.cloudConfigured) return;
+    const u = await C.auth.user().catch(() => null); if (!u) return;
+    const r = await syncPresets({ list: app.settings.userPresets || [], trash: app.settings.presetTrash || [], client: await C.client(), userId: u.id });
+    app.saveSettings({ userPresets: r.list, presetTrash: r.trash, presetsSyncedAt: Date.now() }); if (st && ['mine', 'fav'].includes(st.tab)) render();
+  } catch (e) { console.warn('preset sync', e); } finally { syncing = false; }
 }
 
 /* ---------- chain ---------- */
@@ -112,7 +198,7 @@ function autoTuneCard(t) {
 function chainHtml(t) {
   const ch = chainOf(t), sel = ch.find(f => f.id === st.sel) || null, bl = Math.round((t.fxBlend ?? 1) * 100);
   return `${autoTuneCard(t)}
-    <h2 class="pfx-title">${esc(presetLabel(t))}</h2>
+    ${presetHead(t)}
     <div class="pfx-chainhead"><b>Effect chain</b><span class="muted">${ch.length} / ${MAX_CHAIN}</span><span class="spacer"></span><button class="link" data-rack title="Big-knob rack with live meters">${icon('gauge')} Knobs</button><button class="link" data-padd ${ch.length >= MAX_CHAIN ? 'disabled' : ''}>${icon('plus')} Add effect</button></div>
     <div class="pfx-chain">${ch.map((f, i) => `<div class="pfx-fx ${f.id === st.sel ? 'sel' : ''} ${f.enabled ? '' : 'off'}" data-fxid="${f.id}">
         <button class="pfx-pow ${f.enabled ? 'on' : ''}" data-fxpow aria-label="${f.enabled ? 'Turn off' : 'Turn on'}" aria-pressed="${f.enabled}">${icon('power')}</button>
@@ -121,6 +207,10 @@ function chainHtml(t) {
     <label class="pfx-blend"><span>Blend <b>${bl}%</b></span><input type="range" class="ll-range" min="0" max="100" step="1" value="${bl}" data-pblend style="--v:${bl}%" aria-label="Blend"></label>
     <div class="pfx-btns"><button class="btn ll-outline" data-psave>${icon('bookmark')} Save preset</button><button class="btn ll-outline" data-ppost>${icon('send')} Post preset</button></div>
     ${sel ? paramCard(sel) : ''}`;
+}
+function presetHead(t) {
+  const u = t.fxPreset?.startsWith('u:') ? myPresets().find(x => x.name === t.fxPreset.slice(2)) : null, img = u && presetImage(u);
+  return `<div class="pfx-headrow">${img ? `<img class="pfx-headimg" src="${esc(img)}" alt="">` : ''}<div><h2 class="pfx-title">${esc(presetLabel(t))}</h2>${u ? `<small class="muted">by ${esc(app.settings.username ? '@' + app.settings.username : 'you')}</small>` : ''}</div></div>`;
 }
 const fxName = f => (f.type === 'custom' ? f.custom?.name : EFFECTS[f.type]?.name) || f.type;
 const presetLabel = t => (t.fxPreset ? t.fxPreset.replace(/^u:/, '') : t.style?.name || 'Custom chain');
@@ -185,8 +275,16 @@ function bind(s) {
     }
     if (d.ptab) { st.tab = d.ptab; st.q = ''; return render(); }
     if (d.rack !== undefined) { const { openFxSheet } = await import('./fxsheet.js'); restoreBypass(); s.close(); return openFxSheet(t.id); } // the big-knob rack replaces this sheet
-    if (d.pcreate !== undefined) { const m = await import('./customfx.js'); return (m.openCustomFxCreator || m.openCreator || (() => toast('Open Effects → My FX to create one')))(); }
+    if (d.pcreate !== undefined) { if (locked) return toast('You cannot edit this track'); return presetSheet(t); } // 1.7.5: name + photo
     if (locked && (d.pkind || d.paddType || d.fxpow !== undefined || d.fxup !== undefined || d.fxdown !== undefined || d.fxdel !== undefined || d.psave !== undefined || d.presetReset !== undefined || d.pchoice)) { restoreBypass(); return toast('You cannot edit this track'); }
+    if (d.pfav) {
+      if (d.pfkind === 'user') app.saveSettings({ userPresets: toggleFavorite(app.settings.userPresets || [], d.pfav) });
+      else { const f = favGallery(); app.saveSettings({ favPresets: f.includes(d.pfav) ? f.filter(x => x !== d.pfav) : [...f, d.pfav] }); }
+      return render();
+    }
+    if (d.pmore) return presetActions(t, d.pmore);
+    if (d.pgen !== undefined) { const { openFxAI } = await import('./fxai.js'); return openFxAI(t.id); }
+    if (d.psearch !== undefined) { st.searchOpen = !st.searchOpen; if (!st.searchOpen) st.q = ''; render(); $('[data-pq]', st.s.body)?.focus(); return; }
     if (d.pkind) {
       restoreBypass();
       if (d.pkind === 'gallery') applyGallery(t, d.pname); else if (d.pkind === 'user') applyUserPreset(t.id, d.pname); else applyPreset(t.id, d.pname);
@@ -213,12 +311,7 @@ function bind(s) {
     }
     if (d.presetReset !== undefined) { const pf = t.fx.find(x => x.id === st.sel); if (!pf || !EFFECTS[pf.type]) return; const keep = {}; for (const k of ['key', 'scale', 'bpm', 'source']) if (k in pf.params) keep[k] = pf.params[k]; commit(`Reset ${fxName(pf)}`, () => { pf.params = { ...defaultParams(pf.type), ...keep }; }); return render(); }
     if (d.pchoice) { const pf = t.fx.find(x => x.id === st.sel); if (!pf) return; const p = EFFECTS[pf.type].params[d.pchoice], v = p.options.find(o => String(o[0]) === d.v)?.[0]; commit(p.label, () => { pf.params[d.pchoice] = v; t.fxPreset = ''; }); return render(); }
-    if (d.psave !== undefined) {
-      const n = await prompt('Save preset', presetLabel(t) === 'Custom chain' ? `${t.name} preset` : presetLabel(t)); if (!n) return;
-      const ups = (app.settings.userPresets || []).filter(u => u.name !== n);
-      ups.unshift({ name: n, desc: chainSummary(t.fx.map(f => [f.type])), chain: t.fx.map(f => [f.type, { ...f.params }, f.enabled, f.custom]) });
-      app.saveSettings({ userPresets: ups }); commit('Preset name', () => { t.fxPreset = 'u:' + n; }); render(); return toast(`Saved “${n}” to My presets`);
-    }
+    if (d.psave !== undefined) return presetSheet(t); // 1.7.5: name + photo, synced to the account
     if (d.ppost !== undefined) {
       const name = presetLabel(t), blob = new Blob([JSON.stringify(exportPresets([{ name, desc: chainSummary(t.fx.map(f => [f.type])), chain: t.fx.map(f => [f.type, { ...f.params }, f.enabled, f.custom]) }]), null, 2)], { type: 'application/json' });
       const file = new File([blob], `${name}.lumalab-preset.json`, { type: 'application/json' });
