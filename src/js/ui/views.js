@@ -461,7 +461,7 @@ export async function mountSettings(el) {
     </section>
     <section class="glass pad-box"><h2>${t('Audio engine')}</h2>
       <div class="two"><label class="ctl"><span>Sample rate</span><select class="field" data-sr>${['auto', 44100, 48000].map(v => `<option value="${v}" ${String(st.sampleRate) === String(v) ? 'selected' : ''}>${v === 'auto' ? 'Device default' : v / 1000 + ' kHz'}</option>`).join('')}</select></label>
-      <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency (may crackle on slower phones)</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced (recommended)</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
+      <label class="ctl"><span>Buffer</span><select class="field" data-lh><option value="auto" ${(st.latencyHint || 'auto') === 'auto' ? 'selected' : ''}>Auto — stable, low latency while monitoring (recommended)</option><option value="interactive" ${st.latencyHint === 'interactive' ? 'selected' : ''}>Low latency (may crackle on slower phones)</option><option value="balanced" ${st.latencyHint === 'balanced' ? 'selected' : ''}>Balanced</option><option value="playback" ${st.latencyHint === 'playback' ? 'selected' : ''}>Stable (fewer dropouts)</option></select></label></div>
       <p class="small muted" id="eng-info"></p>
     </section>
     <section class="glass pad-box"><h2>${t('Projects & export')}</h2>

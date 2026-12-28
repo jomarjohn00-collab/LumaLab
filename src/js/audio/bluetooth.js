@@ -61,3 +61,18 @@ export function compensationMs({ manualMs = null, measuredMs = 0, outputLatencyM
 
 /** latencyHint to use: a larger buffer ("playback") while Bluetooth is the output, unless the user picked one */
 export const latencyHintFor = (setting = 'balanced', btOutput = false, auto = true) => (btOutput && auto && setting === 'balanced' ? 'playback' : setting);
+
+/**
+ * 1.7.3 audio buffer choice. 'auto' (default): while live monitoring is on (and not over Bluetooth) the smallest buffer
+ * ('interactive') so you hear yourself without an echo; otherwise the Android app uses the large, crackle-free 'playback'
+ * buffer and browsers 'balanced'. A fixed choice (interactive / balanced / playback) is respected, except that Bluetooth
+ * output still gets the larger buffer when "bigger buffer on Bluetooth" is on.
+ */
+export function resolveLatencyHint(s = {}, { btOutput = false, native = false } = {}) {
+  const setting = s.latencyHint || 'auto';
+  if (setting !== 'auto') return latencyHintFor(setting, btOutput, s.btBuffer !== false);
+  if (btOutput && s.btBuffer !== false) return 'playback';
+  if (s.monitoring && s.monitorLowLatency !== false) return 'interactive';
+  return native ? 'playback' : 'balanced';
+}
+

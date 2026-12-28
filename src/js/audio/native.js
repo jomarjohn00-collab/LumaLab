@@ -91,3 +91,19 @@ export async function setAudioActive(on) {
   const p = LumaAudio(); if (!p?.setAudioActive) return;
   try { await p.setAudioActive({ active: on }); } catch { /* older shell */ }
 }
+
+/**
+ * 1.7.3 Android notification for in-app events (badge offers, badge decisions) while the app is running.
+ * Uses @capacitor/local-notifications; asks for the Android 13+ notification permission once. No-op on the web.
+ */
+let notifPerm = null, notifTap = false;
+export async function notifyLocal({ title, body, extra = {} }) {
+  const LN = isNative() ? C().Plugins?.LocalNotifications : null; if (!LN) return false;
+  try {
+    if (notifPerm == null) { let p = await LN.checkPermissions(); if (p.display === 'prompt' || p.display === 'prompt-with-rationale') p = await LN.requestPermissions(); notifPerm = p.display === 'granted'; }
+    if (!notifPerm) return false;
+    if (!notifTap) { notifTap = true; LN.addListener?.('localNotificationActionPerformed', a => { if (a?.notification?.extra?.open === 'badges') import('../ui/badges.js').then(m => m.openBadges({ tab: 'mine' })); }); }
+    await LN.schedule({ notifications: [{ id: Math.floor(Date.now() % 2000000000), title: String(title).slice(0, 80), body: String(body).slice(0, 200), extra }] });
+    return true;
+  } catch { return false; }
+}

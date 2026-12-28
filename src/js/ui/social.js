@@ -5,7 +5,9 @@ import { $, $$, esc, icon, toast, sheet, menu, confirmDlg, fmtDate } from './dom
 import { app, openProject, saveProject } from '../state.js';
 import { store } from '../store/db.js';
 import { cloudConfigured, auth, projects as cloudProjects, shares } from '../cloud.js';
-import { people, collab, notifications, chat, chatRead, watch, presence, profilesById, inviteUrl, friendly, admin } from '../social.js';
+import { people, collab, notifications, chat, chatRead, watch, presence, profilesById, inviteUrl, friendly, admin, badgeHub } from '../social.js';
+import { splitBody } from '../model/badge-apply.js';
+import { badgeName } from '../model/profile-rules.js';
 import { ROLE_LABEL, ROLE_HELP, INVITE_ROLES, INVITE_MESSAGE_MAX, usernameError, normalizeUsername, pushRecent, relTime, profilePath, can, canEditTrack } from '../model/social-rules.js';
 import { setTrackAuthor } from '../model/project.js';
 
@@ -170,6 +172,9 @@ const NOTE = {
   follow_request: a => `<b>${a}</b> asked to follow you`,
   follow_accepted: a => `<b>${a}</b> accepted your follow request`,
   badge: (a, n) => `You received the <b>${esc(n.body || 'a')}</b> badge`,
+  badge_offer: (a, n) => { const [k, name] = splitBody(n.body); return `<b>${a}</b> offered you the <b>${esc(name || badgeName(k))}</b> badge`; },
+  badge_reply: (a, n) => { const [st, k] = splitBody(n.body); return `<b>${a}</b> ${st === 'accepted' ? 'accepted' : 'declined'} the <b>${esc(badgeName(k))}</b> badge`; },
+  badge_application: (a, n) => { const [st, k] = splitBody(n.body); return `Your <b>${esc(badgeName(k))}</b> badge request was <b>${st === 'approved' ? 'approved' : 'declined'}</b>`; },
   verification: (a, n) => { const [st, cat] = String(n.body || '').split(':'); return `Your ${esc((cat || '').replace('_', ' '))} verification was <b>${st === 'approved' ? 'approved' : 'not approved'}</b>`; },
 };
 
@@ -179,14 +184,16 @@ export async function mountInbox(el) {
   let invites = {};
   const load = async () => {
     try {
-      const [list, inv] = await Promise.all([notifications.list(), collab.received().catch(() => [])]);
+      const [list, inv, offers] = await Promise.all([notifications.list(), collab.received().catch(() => []), badgeHub.offers().catch(() => [])]);
       invites = Object.fromEntries(inv.map(i => [i.id, i]));
+      const offerKeys = new Set(offers.map(o => o.badge)); // 1.7.3 badge offers still waiting for an answer
       const actors = await profilesById(list.map(n => n.actor)).catch(() => ({}));
       body.innerHTML = list.length ? list.map(n => {
         const a = actors[n.actor], who = a?.username ? handleV(a) : 'Someone';
         const pending = n.type === 'invite' && n.share_id && invites[n.share_id];
         return `<div class="note card ${n.read_at ? '' : 'unread'}" data-note="${n.id}" data-type="${n.type}" data-project="${esc(n.project_id || '')}" data-actor="${esc(a?.username || '')}">
           ${avatar(a)}<div class="note-txt"><p>${(NOTE[n.type] || (() => esc(n.type)))(who, n)}</p>
+          ${n.type === 'badge_offer' ? (offerKeys.has(splitBody(n.body)[0]) ? `<p class="small muted">It shows on your profile only if you accept.</p><div class="row-gap"><button class="btn primary sm" data-bacc="${esc(splitBody(n.body)[0])}">Accept</button><button class="btn ghost sm" data-bdec="${esc(splitBody(n.body)[0])}">Decline</button></div>` : '<p class="small muted">Answered</p>') : ''}
           ${pending ? `<p class="small muted">As ${esc(ROLE_LABEL[pending.role] || pending.role)} — ${esc(ROLE_HELP[pending.role] || '')}${pending.message ? `<br>“${esc(pending.message)}”` : ''}</p><div class="row-gap"><button class="btn primary sm" data-acc="${n.share_id}">Accept</button><button class="btn ghost sm" data-dec="${n.share_id}">Decline</button></div>` : n.type === 'invite' ? '<p class="small muted">Answered or cancelled</p>' : ''}
           <small class="muted">${relTime(n.created_at)}</small></div>
           <button class="icon-btn sm" data-del="${n.id}" aria-label="Delete notification">${icon('x')}</button></div>`;
@@ -201,6 +208,7 @@ export async function mountInbox(el) {
   body.onclick = async e => {
     const b = e.target.closest('button');
     try {
+      if (b?.dataset.bacc || b?.dataset.bdec) { b.disabled = true; const k = b.dataset.bacc || b.dataset.bdec; await badgeHub.respond(k, !!b.dataset.bacc); toast(b.dataset.bacc ? `${badgeName(k)} badge added to your profile` : 'Badge declined'); return load(); }
       if (b?.dataset.acc || b?.dataset.dec) { b.disabled = true; await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); toast(b.dataset.acc ? 'Invitation accepted — find the project under Library → Shared' : 'Invitation declined'); return load(); }
       if (b?.dataset.del) { await notifications.remove(b.dataset.del); b.closest('.note').remove(); return updateBadge(); }
     } catch (err) { if (b) b.disabled = false; return toast(friendly(err.message)); }
@@ -208,6 +216,8 @@ export async function mountInbox(el) {
     if (n.classList.contains('unread')) { n.classList.remove('unread'); notifications.markRead(n.dataset.note).then(updateBadge).catch(() => { }); }
     if (n.dataset.type === 'follow_request') return import('./artist.js').then(m => m.followRequestsSheet(() => load()));
     if (['follow', 'follow_accepted'].includes(n.dataset.type) && n.dataset.actor) return goProfile(n.dataset.actor);
+    if (['badge_offer', 'badge_application'].includes(n.dataset.type)) return import('./badges.js').then(m => m.openBadges({ tab: 'mine' }));
+    if (n.dataset.type === 'badge_reply') return import('./badges.js').then(m => m.openBadges({ tab: 'give' }));
     if (['badge', 'verification'].includes(n.dataset.type)) { try { const me = (await people.mine()).profile; if (me?.username) return goProfile(me.username); } catch { } return; }
     if (n.dataset.project && ['project_update', 'invite_accepted', 'joined', 'role_changed'].includes(n.dataset.type)) return openCloudProject(n.dataset.project);
   };
@@ -226,7 +236,9 @@ export async function startBadge() {
   const u = await auth.user().catch(() => null); if (!u) return;
   setTrackAuthor(u.id);
   updateBadge();
-  badgeWatch = await watch({ table: 'notifications', filter: `user_id=eq.${u.id}`, onEvent: () => updateBadge(), pollMs: 60000 }).catch(() => null);
+  const offersCheck = () => import('./badges.js').then(m => m.checkBadgeOffers()).catch(() => { }); // 1.7.3 badge offers → prompt + Android notification
+  offersCheck();
+  badgeWatch = await watch({ table: 'notifications', filter: `user_id=eq.${u.id}`, onEvent: () => { updateBadge(); offersCheck(); }, pollMs: 60000 }).catch(() => null);
 }
 export function stopBadge() { badgeWatch?.stop(); badgeWatch = null; setTrackAuthor(null); $$('[data-badge=inbox]').forEach(b => (b.hidden = true)); }
 

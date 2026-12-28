@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.7.3 — 2026-12-28
+
+LumaLab Studio 1.7.3 — live monitoring you can actually hear, fewer crackles, a Voice presets picker with 16 distinct presets, bug reports that reach the team, an AI assistant that works without a server, and badges you can give, accept or apply for.
+
+### Fixed
+- **Live monitoring**: turning monitoring on now really sends your voice to the output, through the selected voice preset, even when the track is muted or another track is soloed; it re-attaches when the project's mixer is rebuilt, follows effect edits live, keeps running after a take, and closes the mic when turned off. A headphones hint shows while monitoring. On Android the volume keys control media volume (what monitoring uses) and the WebView's microphone request is granted directly once Android's permission is given.
+- **Crackle reduction — Auto buffer**: the new default audio buffer (**Auto**) uses a stable playback buffer on the Android app and switches to low latency only while live monitoring; anyone on the old "Balanced" default moves to Auto once (other choices stay).
+- **Notification cards**: the layout of notification cards is fixed (text, actions and time no longer crowd or overlap).
+
+### Added
+- **Voice presets** (studio tool row → **Auto Tune**): a picker with **16 distinct presets** in categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). Each preset is its own real chain — its own pitch-correction character followed by its own tone, dynamics and space effects — and a big **Pitch Correction Intensity** knob moves the correction between the preset's light and heavy ends (strength, retune speed and Flex Tune together). Fine-tune opens the detailed controls.
+- **Report a bug**: reports (what happened, steps to reproduce, optional e-mail, optional screenshot, app version and device details) go straight to the founder's e-mail and are also stored in the Supabase `bug_reports` table when signed in. A crash catcher keeps recent errors and offers — once per distinct error, at most once a minute — to send them as a report; nothing is sent unless you tap Report.
+- **AI assistant fallbacks**: the assistant now tries, in order, your own API key (Settings → AI: OpenRouter or any OpenAI-compatible endpoint, kept on the device), the `ai-assistant` Supabase Edge Function when it is deployed, a free no-key public service, and finally built-in offline help that answers "how do I …" questions about LumaLab with no network at all.
+- **Badges**:
+  - The founder / LumaLab admins **give a badge by username**; the recipient gets a notification (and an Android notification while the app runs) and chooses **Accept** or **Decline** — it shows on their profile only after they accept, and the giver is told the answer.
+  - **Applications** for **Verified**, **Beta Tester**, **Community** and **Platform Authority** (reason, specialty and portfolio links; Beta Tester is one short question). Applicants can withdraw a pending request.
+  - The founder's **Requests** list: approve or decline each application in one tap; the applicant is notified.
+  - New badges **Verified** and **Platform Authority**.
+
+### Database — `supabase/migrations/20261229120000_v173_badges_bugs.sql`
+- Badge offers (`user_badges.status` gains `pending` / `declined`, `give_badge`, `respond_badge`), `badge_applications` with `badge_application_queue` / `review_badge_application`, the `bug_reports` table (insert-only for app users, readable by admins), and the new notification types `badge_offer`, `badge_reply`, `badge_application`. Additive and re-runnable; `supabase/schema.sql` includes it.
+
+### Android
+- Adds `@capacitor/local-notifications` for badge notifications (asks for the Android 13+ notification permission once).
+
+### Tests
+- `tests/v173.test.mjs` (voice presets, AI fallbacks, badge applications, bug reports, Auto buffer), `tests/sql/v173_badges.test.sql`, and the browser test `tests/e2e/v173.py` (monitoring reaches the output, voice presets, bug report, offline AI, badge offers / applications / founder requests, 390 px screenshots).
+
 ## 1.7.2 — 2026-12-27
 
 LumaLab Studio 1.7.2 — a rebuilt studio: near-black screens with flat lavender accents, teal beats and a big red record button; a Beat Maker under the timeline, a new Add track sheet, a Presets & effects screen with an effect chain, Add effect, a preset gallery and a reworked piano roll. Every earlier feature stays (video-audio import, recording, cloud save, profiles / invites / chat, automation, freeze, mastering …).

@@ -19,8 +19,9 @@ test('every musician role from the brief exists, grouped, and matches the databa
 });
 
 test('every badge from the brief exists with a distinct colour+shape and matches the database catalogue', () => {
-  assert.equal(Object.keys(BADGES).length, 4 + 7 + 8 + 8);
-  for (const [k, [name, cat, color]] of Object.entries(BADGES)) assert.ok(mig.includes(`('${k}', '${name}', '${cat}', '${color}'`), `badge ${k} in SQL`);
+  assert.equal(Object.keys(BADGES).length, 4 + 9 + 8 + 8); // 1.7.3: + Verified, Platform Authority (v173 migration)
+  const mig173 = readFileSync(new URL('../supabase/migrations/20261229120000_v173_badges_bugs.sql', import.meta.url), 'utf8');
+  for (const [k, [name, cat, color]] of Object.entries(BADGES)) assert.ok((mig + mig173).includes(`('${k}', '${name}', '${cat}', '${color}'`), `badge ${k} in SQL`);
   const sig = Object.entries(BADGES).map(([, [n, c, col, g]]) => `${c}|${col}|${g}`);
   assert.equal(new Set(sig).size, sig.length, 'no two badges look the same');
   assert.equal(badgeName('founder'), 'Founder / Owner');

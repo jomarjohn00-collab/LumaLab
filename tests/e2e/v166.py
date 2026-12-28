@@ -200,8 +200,8 @@ async def main():
         w = await page.input_value('.lyas [data-word]'); chips = await page.evaluate("[...document.querySelectorAll('.lyas [data-rhymes] .chip')].map(b => b.textContent)"); print('  rhymes for', w, chips[:8])
         assert w == 'tonight' and 'light' in chips, chips
         await page.wait_for_function("!/Checking/.test(document.querySelector('[data-aistate]').textContent)", timeout=10000)
-        ai = await page.inner_text('[data-aistate]'); print('  AI state:', ai); assert 'not configured' in ai or 'Sign in' in ai or 'Connected' in ai
-        if 'Connected' not in ai: assert await page.locator('[data-ai=next]').is_disabled()
+        ai = await page.inner_text('[data-aistate]'); print('  AI state:', ai); assert 'not configured' in ai or 'Sign in' in ai or 'Connected' in ai or 'Free AI' in ai or 'Offline help' in ai  # 1.7.3: free AI / offline help without a deploy
+        if 'Connected' not in ai and 'Free AI' not in ai: assert await page.locator('[data-ai=next]').is_disabled()
         await page.screenshot(path=os.path.join(SHOTS, 'v166-lyrics-assistant.png'))
         await page.click('.lyas [data-ins=light]'); await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
         ly = await page.evaluate(f"{A}.project.lyrics"); assert ly.endswith('light'), ly

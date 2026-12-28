@@ -11,7 +11,15 @@
 //  * optional peak protection (labelled, off by default), browser noise suppression / echo cancellation / AGC are
 //    user choices (off by default for music), monitoring has a volume and a Direct (dry, lowest latency) mode
 //  * the take is written to IndexedDB every few seconds so an interrupted recording can be recovered
+// 1.7.3 live monitoring (Android: "monitoring on, but I hear nothing"):
+//  * the monitor no longer goes through the track strip (a muted track, another soloed track or the strip's own
+//    mute/solo gate silenced it) nor through the mastering stage (look-ahead latency). It has its own path:
+//    mic -> monitor volume -> [a private copy of the track's effect chain = the voice preset] -> master.final
+//    (after mastering, before the -0.3 dBFS safety limiter, so a loud voice can't hurt your ears) -> output
+//  * the chain follows effect / preset changes while you listen, and re-attaches when the mixer graph is rebuilt
 import { engine } from './engine.js';
+import { buildChain, disposeChain } from './effects.js';
+import { fxSignature } from './graph.js';
 import { setRecordRoute } from './native.js';
 import { store } from '../store/db.js';
 
@@ -26,6 +34,7 @@ export class Recorder extends EventTarget {
     this.chunks = []; this.frames = 0; this.peak = 0; this.recStartCtx = 0; this.timelineStart = 0;
     this.info = {}; this.stats = this._freshStats(); this.disconnects = 0; this.monitorMode = 'fx'; this.monitorVolume = 0.8;
     this._opening = null; this._persist = Promise.resolve(); this._pending = []; this._pendingFrames = 0; this._onDeviceChange = () => this._checkDevice();
+    engine.addEventListener?.('graph', () => this.reattachMonitor());
   }
   _freshStats() { return { clipped: 0, dropouts: 0, clicks: 0, allocs: 0, gaps: 0, maxLagMs: 0, peakHold: 0, peakL: 0, peakR: 0 }; }
 
@@ -82,6 +91,7 @@ export class Recorder extends EventTarget {
     this.capture = new AudioWorkletNode(ctx, 'lumalab-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: this.channels, channelCountMode: 'explicit', processorOptions: { channels: this.channels } });
     this.capture.port.onmessage = e => this._onCapture(e.data);
     this.monitor = ctx.createGain(); this.monitor.gain.value = 0;
+    this.monOut = ctx.createGain(); this.monChain = null; this.monSig = '';
     const sink = ctx.createGain(); sink.gain.value = 0;
     this.source.connect(this.gain);
     let pre = this.gain;
@@ -102,7 +112,9 @@ export class Recorder extends EventTarget {
 
   close() {
     navigator.mediaDevices?.removeEventListener?.('devicechange', this._onDeviceChange);
-    try { this.source?.disconnect(); this.gain?.disconnect(); this.protect?.disconnect(); this.capture?.disconnect(); this.monitor?.disconnect(); } catch { /* */ }
+    try { this.source?.disconnect(); this.gain?.disconnect(); this.protect?.disconnect(); this.capture?.disconnect(); this.monitor?.disconnect(); this.monOut?.disconnect(); } catch { /* */ }
+    try { disposeChain(this.monChain); } catch { /* */ }
+    this.monChain = null; this.monSig = ''; this.monOut = null; this.monitoring = false;
     if (this.capture) this.capture.port.onmessage = null;
     const had = !!this.stream;
     this.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
@@ -113,23 +125,52 @@ export class Recorder extends EventTarget {
   setGain(v) { if (this.gain) this.gain.gain.setTargetAtTime(v, engine.ctx.currentTime, 0.02); }
 
   /**
-   * route the input to a track strip's FX input (monitor through effects, mode 'fx') or straight to the output
-   * (mode 'direct': dry, lowest latency, no CPU for effects). Volume is capped at 100 % to protect your ears.
+   * Live monitoring. mode 'fx': through a private copy of the track's effects (its voice preset) · 'direct': dry,
+   * lowest latency. Both end at master.final (post-mastering, pre safety limiter) — never through the track strip, so
+   * mute / solo can't silence it. Volume is capped at 100 % to protect your ears.
+   * @param {boolean} on
+   * @param {object} [strip]  the track strip (kept for latency info / older callers)
+   * @param {{mode?:string, volume?:number, fx?:object[]}} [o]  fx: the track's effect list for mode 'fx'
    */
-  setMonitoring(on, strip, { mode = this.monitorMode, volume = this.monitorVolume } = {}) {
+  setMonitoring(on, strip, { mode = this.monitorMode, volume = this.monitorVolume, fx } = {}) {
     if (!this.monitor) return;
+    const ctx = engine.ctx;
     this.monitorMode = mode; this.monitorVolume = Math.max(0, Math.min(1, volume)); this.monitoring = !!on;
-    try { this.monitor.disconnect(); } catch { /* */ }
-    if (on) this.monitor.connect(mode === 'direct' ? engine.ctx.destination : (strip?.input || engine.graph.master.input));
-    this.monitor.gain.setTargetAtTime(on ? this.monitorVolume : 0, engine.ctx.currentTime, 0.02);
     this.monitorStrip = strip || null;
+    if (fx !== undefined) this.monFx = fx || [];
+    if (!this.monOut) { this.monOut = ctx.createGain(); }
+    try { this.monOut.disconnect(); } catch { /* */ }
+    this.monOut.connect(engine.graph?.master?.final || ctx.destination);
+    this._routeMonitor(mode === 'fx' ? (this.monFx || []) : []);
+    this.monitor.gain.cancelScheduledValues(ctx.currentTime);
+    this.monitor.gain.setTargetAtTime(on ? this.monitorVolume : 0, ctx.currentTime, 0.02);
   }
+  /** (re)build the monitor path for an effect list; cheap when the chain's structure didn't change */
+  _routeMonitor(fx) {
+    const ctx = engine.ctx, list = (fx || []).filter(f => f && f.enabled !== false), sig = fxSignature(list);
+    if (this.monChain && sig === this.monSig) { // same structure: update parameters in place
+      for (const f of list) { const inst = this.monChain.instances?.find(x => x.id === f.id); try { inst?.update?.({ ...f.params }, f); } catch { /* */ } }
+      return;
+    }
+    try { this.monitor.disconnect(); } catch { /* */ }
+    try { disposeChain(this.monChain); } catch { /* */ }
+    this.monChain = null; this.monSig = sig;
+    if (list.length) {
+      try { this.monChain = buildChain(ctx, list, this.monitor, this.monOut); return; }
+      catch (e) { console.warn('monitor chain', e); this.monChain = null; }
+    }
+    this.monitor.connect(this.monOut);
+  }
+  /** the monitored track's effects changed (preset picked, effect edited) */
+  updateMonitorFx(fx) { this.monFx = fx || []; if (this.monitoring && this.monitor && this.monitorMode === 'fx') this._routeMonitor(this.monFx); }
+  /** the mixer graph was rebuilt (another project): re-attach the monitor output */
+  reattachMonitor() { if (!this.monOut || !engine.ctx) return; try { this.monOut.disconnect(); } catch { /* */ } try { this.monOut.connect(engine.graph?.master?.final || engine.ctx.destination); } catch { /* */ } }
   setMonitorVolume(v) { this.monitorVolume = Math.max(0, Math.min(1, v)); if (this.monitoring && this.monitor) this.monitor.gain.setTargetAtTime(this.monitorVolume, engine.ctx.currentTime, 0.02); }
 
   /** estimated time from voice to ear while monitoring (ms), from what the platform reports */
   monitorLatencyMs() {
     const ctx = engine.ctx; if (!ctx) return null;
-    const fx = this.monitorMode === 'fx' && this.monitorStrip ? (this.monitorStrip.chain?.latency || 0) + (engine.graph?.master.chain.latency || 0) : 0;
+    const fx = this.monitorMode === 'fx' ? (this.monChain?.latency || 0) : 0;
     return Math.round(((this.info.latency || 0) + (ctx.baseLatency || 0) + (ctx.outputLatency || 0) + fx) * 1000);
   }
 

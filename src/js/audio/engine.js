@@ -23,7 +23,7 @@ export class Engine extends EventTarget {
     // (crackles) as soon as a few effects run; recording stays aligned through the measured latency compensation
     const o = { latencyHint: opts.latencyHint || 'balanced' };
     if (opts.sampleRate) o.sampleRate = opts.sampleRate;
-    this.ctx = new AudioContext(o);
+    this.ctx = new AudioContext(o); this.latencyHint = o.latencyHint;
     await ensureWorklets(this.ctx);
     this.metroBus = this.ctx.createGain(); this.metroBus.gain.value = 0.6;
     this._newGraph();
@@ -73,6 +73,7 @@ export class Engine extends EventTarget {
   /** 1.6.6: one mixer graph per project; the metronome joins after the mastering stage, before the safety limiter */
   _newGraph() {
     this.graph = new MixGraph(this.ctx, { buffers: this.buffers });
+    this.dispatchEvent(new Event('graph')); // 1.7.3: the live monitor re-attaches to the new graph
     try { this.metroBus.disconnect(); } catch { /* */ }
     this.metroBus.connect(this.graph.master.final);
   }

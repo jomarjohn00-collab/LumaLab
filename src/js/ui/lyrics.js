@@ -110,9 +110,10 @@ export async function openLyricsAssistant(ta) {
   let st = { ok: false, text: 'The AI assistant is unavailable in this build.' };
   try { const c = await import('../cloud.js'); st = await c.aiStatus(); } catch (e) { st = { ok: false, text: e.message || st.text }; }
   if (!s.el.isConnected) return;
-  $('[data-aistate]', s.body).textContent = st.ok ? `Connected${st.model ? ' · ' + st.model : ''}. Your lyrics are sent to the assistant only when you tap a button.` : `${st.text} The offline rhyme helper above still works.`;
-  s.body.querySelectorAll('[data-ai]').forEach(b => { b.disabled = !st.ok; });
-  if (!st.ok) return;
+  const online = st.ok && st.online !== false; // 1.7.3: offline help can't write lyrics
+  $('[data-aistate]', s.body).textContent = online ? `${st.mode === 'free' ? 'Free AI' : 'Connected'}${st.model ? ' · ' + st.model : ''}. Your lyrics are sent to the assistant only when you tap a button.` : `${st.text} The offline rhyme helper above still works.`;
+  s.body.querySelectorAll('[data-ai]').forEach(b => { b.disabled = !online; });
+  if (!online) return;
   s.body.querySelectorAll('[data-ai]').forEach(b => b.onclick = async () => {
     const out = $('[data-aiout]', s.body), kind = b.dataset.ai, lyrics = (app.project.lyrics || '').slice(-3000);
     const q = { next: `Suggest the next 4 lines that continue these lyrics in the same language (English, Filipino or Taglish as written), keeping rhythm and rhyme. Lyrics so far:\n${lyrics}`, rhymes: `Give 12 rhymes or near rhymes (same language as the line) for the last word of this lyric line, then 3 alternative line endings: "${line}"`, rewrite: `Rewrite this lyric ${sel ? 'passage' : 'line'} 3 different ways, same meaning and language, singable, with stronger imagery: "${sel || line}"` }[kind];

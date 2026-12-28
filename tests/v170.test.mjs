@@ -62,7 +62,7 @@ test('ducking: deeper with the amount; graph builds a keyed sidechain and refuse
 });
 
 test('bug report: multipart to FormSubmit with message, device info and the screenshot attached', async () => {
-  assert.equal(BUG_INBOX, 'jomarjohn00@gmail.com'); assert.equal(BUG_ENDPOINT, 'https://formsubmit.co/ajax/jomarjohn00@gmail.com');
+  assert.equal(BUG_INBOX, 'jairu6767@gmail.com'); assert.equal(BUG_ENDPOINT, 'https://formsubmit.co/ajax/jairu6767@gmail.com'); // 1.7.3: founder's inbox
   const info = { app_version: 'LumaLab 1.7.0', platform: 'Android app', device: 'Pixel', screen: '412×915' };
   const fd = buildReport({ message: 'Crash when I tap X', email: 'me@x.io', info, shot: new Blob([new Uint8Array([255, 216, 255])], { type: 'image/jpeg' }) });
   assert.equal(fd.get('message'), 'Crash when I tap X'); assert.equal(fd.get('_replyto'), 'me@x.io'); assert.equal(fd.get('_captcha'), 'false');

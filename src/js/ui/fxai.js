@@ -40,13 +40,13 @@ export function openFxAI(targetId = app.selectedTrack) {
       <div class="chips fxai-ex">${FXAI_EXAMPLES.map(x => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form class="fxai-in" data-form><input class="field" data-q placeholder="Describe the sound you want…" maxlength="300" autocomplete="off"><button class="btn primary" type="submit">${icon('sparkle')}</button></form>
       <div class="row-gap small"><label class="check"><input type="checkbox" data-analyze ${app.project.clips.some(c => c.trackId === tgt.id && c.kind === 'audio') ? '' : 'disabled'}> Analyze “${esc(tgt.name)}” first (measures level, noise floor, brightness, sibilance)</label>
-        <label class="check" data-srvwrap hidden><input type="checkbox" data-server> Use the AI model on this app's server</label></div>
+        <label class="check" data-srvwrap hidden><input type="checkbox" data-server> Use the online AI model</label></div>
       <div data-rack></div>
     </div>`, { title: 'Luma AI Vocal Assistant', full: true, onClose: () => { if (previewing) { /* keep whatever was previewed; the bar decides */ } } });
   const $c = sel => $(sel, s.body);
 
   // server model available? (Supabase Edge Function connected) — optional
-  import('../cloud.js').then(m => m.aiStatus()).then(st => { serverOk = !!st.ok; $c('[data-srvwrap]').hidden = !serverOk; }).catch(() => { });
+  import('../cloud.js').then(m => m.aiStatus()).then(st => { serverOk = !!(st.ok && st.online); $c('[data-srvwrap]').hidden = !serverOk; }).catch(() => { });
 
   const renderChat = () => {
     $c('[data-chat]').innerHTML = hist.length ? hist.slice(-12).map(m => `<div class="fxai-msg ${m.role}"><p>${esc(m.text)}</p>${m.meta ? `<small class="muted">${esc(m.meta)}</small>` : ''}</div>`).join('')

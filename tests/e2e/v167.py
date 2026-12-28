@@ -110,6 +110,7 @@ async def main():
                 ok(abs(await page.evaluate(f"{AP}.params.strength") - 0.37) < 1e-6 and (await page.inner_text('[data-appct]')) == '37%', 'intensity knob 37 %')
                 await page.evaluate("(()=>{const r=document.querySelector('[data-apk]'); r.value=0; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
                 ok((await page.inner_text('[data-appct]')) == '1%', 'intensity never below 1 %')
+                await page.click('[data-apadv]')  # 1.7.3: the tuner controls live under "Fine-tune"
                 for k, v in (('speed', 80), ('humanize', 0.5), ('formant', -2), ('mix', 0.75)):
                     await page.evaluate(f"(()=>{{const r=document.querySelector('[data-app={k}]'); r.value={v}; r.dispatchEvent(new Event('input',{{bubbles:true}}));}})()")
                     ok(abs(await page.evaluate(f"{AP}.params.{k}") - v) < 1e-6, f'{k} = {v}')

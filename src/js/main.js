@@ -162,8 +162,9 @@ async function boot() {
     if ((st === 'suspended' || st === 'interrupted') && engine.playing) { stopAllAudio(); toast('Audio was interrupted — playback stopped. Press play to continue.'); }
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && engine.ctx && engine.ctx.state !== 'running' && engine.ctx.state !== 'closed') engine.resume(); });
-  window.addEventListener('error', e => console.error('LumaLab error', e.error || e.message));
-  window.addEventListener('unhandledrejection', e => console.error('LumaLab rejection', e.reason));
+  window.addEventListener('error', e => console.warn('LumaLab error', e.error || e.message));
+  window.addEventListener('unhandledrejection', e => console.warn('LumaLab rejection', e.reason));
+  import('./errors.js').then(m => m.installErrorCapture()).catch(() => { }); // 1.7.3: offer to report crashes
   window.__lumalab = { app, engine, store, stopAllAudio };
 }
 

@@ -23,6 +23,7 @@ export const BADGES = {
   admin: ['Administrator', 'authority', '#e5342b', 'shield'],
   moderator: ['Moderator', 'authority', '#9b5cf6', 'shield'],
   staff: ['Official Staff', 'authority', '#22c55e', 'shield'],
+  verified: ['Verified', 'verified', '#1d9bf0', 'check'], // 1.7.3
   verified_artist: ['Verified Artist', 'verified', '#2f8cff', 'check'],
   verified_producer: ['Verified Producer', 'verified', '#a259ff', 'check'],
   verified_musician: ['Verified Musician', 'verified', '#1fbf6a', 'check'],
@@ -30,6 +31,7 @@ export const BADGES = {
   verified_songwriter: ['Verified Songwriter', 'verified', '#e8b10e', 'check'],
   verified_engineer: ['Verified Audio Engineer', 'verified', '#b8c0cc', 'check'],
   official_creator: ['Official LumaLab Creator', 'verified', '#ff3b47', 'logo'],
+  platform_authority: ['Platform Authority', 'verified', '#f59e0b', 'star'], // 1.7.3
   og_creator: ['OG Creator', 'community', '#ff8a3d', 'star'],
   elite_creator: ['Elite Creator', 'community', '#c084fc', 'diamond'],
   top_creator: ['Top Creator', 'community', '#f43f5e', 'trophy'],
