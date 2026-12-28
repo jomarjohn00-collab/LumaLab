@@ -484,6 +484,45 @@ Object.assign(PRE, {
 });
 export const FX_PRESETS = PRE;
 
+/**
+ * 1.7.5: every effect does something audible the moment it is added. Before, several effects started "flat" or
+ * outside the signal (all EQs at 0 dB, the DJ filter fully open, Tape Stop only every 4 bars, a 60 Hz notch, a narrow
+ * widener …) so adding them changed nothing and they felt broken; and look-alike effects started with the same
+ * settings, so they sounded the same. Each one now starts at its own musical setting (tests/e2e/v175_fx.py renders
+ * every effect and checks that it differs from the dry sound and from every other effect). Saved projects keep their
+ * own settings; only newly added effects start here.
+ */
+export const V175_DEFAULTS = {
+  eq3: { low: 3, lowFreq: 120, mid: -3, midFreq: 500, high: 3.5, highFreq: 8000 },                  // "smile"
+  geq: { g100: -2, g200: -1, g400: -2.5, g800: 0, g1600: 2, g3200: 4, g6400: 3, g12800: 2 },          // presence
+  eq5: { low: 3.5, lowFreq: 100, lm: 1.5, lmFreq: 300, mid: -2, midFreq: 1500, hm: -2.5, hmFreq: 4000, high: -4, highFreq: 9000 }, // warm / dark
+  eq8: { g1: -7, g2: -4, g3: 0, g4: 3, g5: 4.5, g6: 2, g7: -3, g8: -6 },                             // mid-forward
+  eq10: { hp: 90, g3: -2, g5: -3, g8: 3, g9: 3, g10: 4 },                                            // clean vocal + air
+  eqTone: { low: -3, mid: 2.5, high: 4 },                                                            // vocal presence
+  parametric: { lowCut: 60, f1: 90, g1: 6, q1: 0.8, f2: 320, g2: -5, q2: 1.2, g3: 0, f4: 9000, g4: -2, highCut: 15000 }, // bass weight, less mud
+  sweepFilter: { cutoff: 0.3, resonance: 0.4 },                                                      // low-pass with a little peak
+  widener: { width: 1.8, haas: 12 },
+  tapestop: { every: 1, length: 2 },
+  transient: { attack: 0.7, sustain: -0.4 },
+  rider: { target: -16, range: 9, speed: 200 },
+  exciter: { amount: 0.6, drive: 0.6 },
+  gate: { threshold: -42, range: -70 },
+  expander: { threshold: -36, ratio: 3, range: -24 },
+  breath: { threshold: -34, reduction: -14 },
+  deesser: { frequency: 7000, threshold: -34, amount: 12 },
+  deEsser: { amount: 0.75, tone: 0.25 },
+  compressor: { threshold: -24, ratio: 4, attack: 10, release: 160, makeup: 5 },
+  proComp: { threshold: -32, ratio: 10, attack: 1, release: 70, knee: 2, makeup: 9 },               // hard, upfront
+  convolution: { ir: 'church', decay: 4.5, mix: 0.32 },
+  notch: { frequency: 1200, q: 3 },                                                                  // boxy ring (presets keep 50/60 Hz hum)
+  balancer: { amount: 0.25, volume: 0.7 },                                                          // gentle leveler, a bit louder
+  maximizer: { threshold: -9, ceiling: -0.3, character: 0.5 },                                       // loud
+  roomVerb: { amount: 0.42, length: 0.3, darkness: 0.92 },                                           // small dark room
+  punch: { punch: 0.8, grit: 0.3 },
+  pitch: { semitones: 5 },                                                                          // a fourth up (0 st = an untouched, delayed copy of the voice)
+};
+for (const [t, ov] of Object.entries(V175_DEFAULTS)) for (const [k, v] of Object.entries(ov)) if (EFFECTS[t]?.params[k]) EFFECTS[t].params[k].def = v;
+
 export function defaultParams(type) {
   const d = {}; for (const [k, p] of Object.entries(EFFECTS[type].params)) d[k] = p.def; return d;
 }

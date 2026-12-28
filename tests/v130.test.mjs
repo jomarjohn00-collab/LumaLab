@@ -30,10 +30,10 @@ test('spec vocal presets exist and only use known params within range', () => {
   for (const g of STYLE_GROUPS) for (const s of g.styles) for (const [t] of s.chain) assert.ok(EFFECTS[t], t);
 });
 
-test('graphic EQ has 8 octave bands at 0 dB by default', () => {
+test('graphic EQ has 8 octave bands (1.7.5: starts with an audible presence curve, not flat)', () => {
   const d = defaultParams('geq'); const bands = Object.keys(d).filter(k => /^g\d+$/.test(k));
   assert.deepEqual(bands.map(b => +b.slice(1)), [100, 200, 400, 800, 1600, 3200, 6400, 12800]);
-  assert.ok(bands.every(b => d[b] === 0));
+  assert.ok(bands.some(b => d[b] !== 0) && bands.every(b => Math.abs(d[b]) <= 6), 'a gentle, audible starting curve');
 });
 
 test('reverb characters differ: hall builds up slowly, plate is brighter than room', () => {
@@ -47,12 +47,12 @@ test('reverb characters differ: hall builds up slowly, plate is brighter than ro
   assert.equal(room.length, generateImpulse(sr, base)[0].length);
 });
 
-test('version metadata is the same everywhere (1.7.4)', () => {
+test('version metadata is the same everywhere (1.7.5)', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
-  assert.equal(pkg.version, '1.7.4');
-  assert.match(readFileSync(new URL('../src/js/theme.js', import.meta.url), 'utf8'), /VERSION = '1\.7\.4'/);
+  assert.equal(pkg.version, '1.7.5');
+  assert.match(readFileSync(new URL('../src/js/theme.js', import.meta.url), 'utf8'), /VERSION = '1\.7\.5'/);
   const g = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(g, /versionName "1\.7\.4"/); assert.match(g, /versionCode 10704/);
+  assert.match(g, /versionName "1\.7\.5"/); assert.match(g, /versionCode 10705/);
 });
 
 import { encodeFlac } from '../src/js/dsp/flac.js';

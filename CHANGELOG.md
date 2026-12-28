@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.7.5 — 2026-12-28
+
+LumaLab Studio 1.7.5 — every effect and mastering preset really changes the sound (and each one differently), a cleaner AutoPitch without the crackle or "sped-up" sound, a preset browser with your own presets (name + photo), and collaboration that works: invitations, invite links, Accept and Decline.
+
+### Fixed — collaboration and cloud save ("You don't have permission to do that")
+- **Root cause:** the first "Save to cloud" of every project failed in the database, so no project ever reached the cloud — and without a cloud copy, inviting people, creating the invite link, visibility and members all answered "You don't have permission to do that". Saving uses an upsert (`INSERT … ON CONFLICT DO UPDATE`), and for that PostgreSQL also checks the table's read policy against the new row; that policy looked the row up in the table, where a row that is still being inserted isn't visible yet. The owner can now always read their own projects (`supabase/migrations/20261230120000_v175_collab_presets.sql`, applied to the live project).
+- The 1.7.1 (My FX sync, profile appearance) and 1.7.3 (badges, badge applications, bug reports) database updates were never applied to the live project — that is why **Badges** showed "Badges need the LumaLab 1.7.3 database update" and bug reports weren't stored. Both are applied now (an empty unreleased 1.7.0 draft `bug_reports` table that blocked 1.7.3 is replaced automatically).
+- **Accept / Decline** on an invitation now also clears its notification, can't be answered twice, gives the collaborator access only on Accept, and tells the owner either way.
+- The invite chip shows the person's name and @username (e.g. "Owner @owner" — that account's username is literally "owner").
+- A permission audit against the live database with real throw-away accounts (owner, invitee, stranger, link joiner): **114 / 114** checks pass — every action a person may do works, and strangers stay blocked (`scripts/live-rls-audit.mjs`; 52 of 100 checks failed before this release).
+
+### Fixed — effects and mastering
+- **Every effect does something the moment you add it.** Several effects started "flat" (all EQs at 0 dB, the DJ filter fully open, Tape Stop only every 4 bars, a 60 Hz notch, a narrow widener, a gate/expander that never closed, Pitch Shift at 0 semitones …), so adding them changed nothing. Each now starts at its own musical setting; saved projects keep their settings.
+- **No two effects sound alike any more:** look-alike effects (compressors, de-essers, reverbs, limiter vs maximizer …) start with their own character.
+- **All 19 mastering presets have their own sound** (EQ curve, compression, width and saturation re-voiced; the eight quick masters included).
+- Checked by rendering a test signal through all 87 effects and 19 mastering presets with the real Web Audio chain (the same code as playback and export): each one differs from the dry sound and from every other one (3,741 effect pairs, 171 mastering pairs) — `tests/e2e/v175_fx.py`.
+
+### Fixed — AutoPitch crackle and "speed" sound
+- New pitch-synchronous shifter: grains are taken at marks that follow the voice's waveform and placed with sub-sample accuracy, so they add up in phase (the old fixed grid drifted against the voice on vibrato and slides and produced a grainy, crackly sound). Corrected notes are about 2–3× cleaner (measured), and with nothing to correct the voice passes through bit-exact.
+- **Hard Tune** now holds the note (vibrato flattened to ~2 cents instead of ~11), Classic in between, Natural keeps the vibrato.
+- Detection guards: a short octave mistake (the cause of sudden "chipmunk" jumps) is ignored until it is confirmed, and short dropouts inside a note are bridged.
+- Timing never changes: same length, constant latency (compensated by the mixer) — tested on a sliding tone with a gap.
+
+### Added — presets like the reference
+- **Presets & effects**: ★ Favourites · **My Presets** · **New** · **Recommended** · Library · Plug-ins · Chain, square photo cards in a three-column grid, and a **Generate AI · Create · Search** bar.
+- **Create preset** with a **name and a photo** (pick + crop), saved with the track's effects and Blend; edit name / photo, favourite, delete; the applied preset shows its photo and name above the chain. Presets sync to your account when signed in (`fx_presets` table, photos in the `preset-art` bucket, only you can change yours) and work offline without one.
+- **Leaving the studio** after editing a saved project asks **Cancel / Discard / Save**; Discard goes back to the last save (LumaLab still autosaves every edit on the device).
+
+### Database — `supabase/migrations/20261230120000_v175_collab_presets.sql`
+- projects read/insert policies (upsert fix), `respond_to_invite` (clears the notification, no double answers), `fx_presets` + `preset-art` bucket with owner-only RLS, owner SELECT policy on `fx-artwork`. Re-runnable; `supabase/schema.sql` includes it. Applied to the live project together with the 1.7.1 and 1.7.3 updates.
+
+### Tests
+- `tests/v175.test.mjs` (AutoPitch timing / scale snapping / cleanliness / CPU, effect defaults, mastering, presets, collaboration), `tests/sql/v175_collab.test.sql` (owner / invitee / stranger / link joiner as the signed-in role, with the same upserts the app sends), `tests/e2e/v175_fx.py` (rendered FX + mastering audit), `tests/e2e/v175.py` (preset browser with photo upload, AutoPitch worklet, leave-studio dialog, Accept / Decline, invite sheet, layout at 412×915, 360×780 and 800×1280) and `scripts/live-rls-audit.mjs`.
+
 ## 1.7.4 — 2026-12-28
 
 LumaLab Studio 1.7.4 — saving works like a real studio app (New Project, Project page, Project Actions), a Mastering sheet with eight quick masters and a preview, Smooth FX playback against crackle and the AutoPitch/FX "speed-up", and an FX AI button in the studio.

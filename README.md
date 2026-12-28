@@ -4,10 +4,18 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.7.4** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.7.5** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.7.5
+
+- **Collaboration works:** cloud save, invitations, invite links, visibility and members no longer fail with "You don't have permission"; Accept / Decline clear the invitation. Badges and bug reports work on the live database.
+- **Every effect and mastering preset really changes the sound, and each one differently** (87 effects, 19 masters — checked by rendering).
+- **Cleaner AutoPitch:** no crackle or "sped-up" sound, a real hard-tune hold, timing never changes.
+- **Preset browser with your own presets:** ★ / My Presets / New / Recommended, photo cards, Generate · Create · Search; create presets with a name and a photo (synced to your account).
+- **Leave Studio:** Cancel / Discard / Save after editing a saved project.
 
 ## What's new in 1.7.4
 

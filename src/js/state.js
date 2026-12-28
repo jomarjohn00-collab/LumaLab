@@ -97,13 +97,27 @@ export async function saveProject({ quiet = false } = {}) {
   await store.saveProject(app.project);
   try { await store.addVersion(snap, quiet ? 'auto' : 'manual'); } catch (e) { console.warn('version snapshot failed', e); }
   app.dirty = false;
+  if (!quiet) markSavedPoint();
   app.emit('saved', { quiet });
+}
+
+/* 1.7.5 "Save changes before leaving Studio?" — LumaLab still autosaves every edit on the device (nothing is ever lost),
+   and the studio remembers the project as it was when it was opened or last saved with Save, so leaving can offer
+   Save / Discard (back to that point) / Cancel like the reference app. */
+const projSig = p => { try { return JSON.stringify({ ...p, updated: 0, cloud: 0, version: 0, saved: 0, details: p.details ? { ...p.details, savedAt: 0 } : p.details }); } catch { return ''; } };
+export function markSavedPoint() { if (!app.project) return; app._savedSnap = structuredClone(app.project); app._savedSig = projSig(app.project); }
+export const hasUnsavedEdits = () => !!app.project && !!app._savedSig && projSig(app.project) !== app._savedSig;
+export async function discardToSavedPoint() {
+  if (!app._savedSnap) return false;
+  const p = structuredClone(app._savedSnap); clearTimeout(app._saveTimer);
+  app.project = p; app.history.reset(); app.dirty = false; engine.setProject(p); await store.saveProject(p); markSavedPoint(); app.emit('change');
+  return true;
 }
 
 export async function openProject(p) {
   if (app.project && app.dirty) await saveProject({ quiet: true });
   await engine.init(engineOpts());
-  app.project = p; app.history.reset(); app.dirty = false;
+  app.project = p; app.history.reset(); app.dirty = false; markSavedPoint();
   app.readOnly = false; app.canEditTrack = () => true; app.canEditProject = true; // set again by the collaboration strip for shared projects
   try { const r = JSON.parse(localStorage.getItem('lumalab.recent') || '[]').filter(x => x.id !== p.id); r.unshift({ id: p.id, at: Date.now() }); localStorage.setItem('lumalab.recent', JSON.stringify(r.slice(0, 20))); } catch { }
   app.selectedTrack = p.tracks[0]?.id || null; app.selectedClip = null;

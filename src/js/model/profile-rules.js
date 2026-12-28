@@ -130,7 +130,7 @@ export function audioFileError(f) {
   return '';
 }
 /** crop presets: output size in pixels */
-export const CROPS = { avatar: { w: 512, h: 512, round: true }, cover: { w: 1500, h: 500 }, artwork: { w: 800, h: 800 } };
+export const CROPS = { avatar: { w: 512, h: 512, round: true }, cover: { w: 1500, h: 500 }, artwork: { w: 800, h: 800 }, preset: { w: 320, h: 320 } };
 /**
  * Source rectangle for a crop. The frame has the output's aspect; zoom >= 1 scales the image beyond "cover";
  * (x, y) in -1..1 pans from one edge to the other. Always inside the image.

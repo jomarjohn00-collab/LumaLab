@@ -158,6 +158,16 @@ $$;
 grant execute on function public.badge_application_queue(text) to authenticated;
 
 -- 4. bug reports ----------------------------------------------------------------------------------------------------
+-- 1.7.5: an unreleased 1.7.0 draft created a different public.bug_reports (description/category/jsonb device) on some
+-- databases. If that draft table is there and EMPTY, replace it with the table below; a non-empty draft is renamed
+-- (kept) so nothing is lost.
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'bug_reports' and column_name = 'description')
+     and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'bug_reports' and column_name = 'message') then
+    if (select count(*) from public.bug_reports) = 0 then drop table public.bug_reports cascade;
+    else alter table public.bug_reports rename to bug_reports_v170_draft; end if;
+  end if;
+end $$;
 create table if not exists public.bug_reports (
   id uuid primary key default gen_random_uuid(),
   user_id uuid references auth.users(id) on delete set null,
