@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS = {
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
   favorites: [], snap: true, zoom: 60, onboarded: false,
   userPresets: [], customFx: [], recentFx: [], styleIntensity: 0.7,
-  monitorMode: 'fx', monitorVolume: 0.8, ns: false, aec: false, agc: false, peakProtect: false, splitMethod: 'ai',
+  smoothFx: true, monitorMode: 'fx', monitorVolume: 0.8, ns: false, aec: false, agc: false, peakProtect: false, splitMethod: 'ai',
   theme: 'amoled', fontSize: 'm', reducedMotion: 'auto', layout: 'standard', inspector: true, language: 'en', outputDeviceId: '', exportChannels: 'stereo',
 };
 
@@ -107,6 +107,7 @@ export async function openProject(p) {
   app.readOnly = false; app.canEditTrack = () => true; app.canEditProject = true; // set again by the collaboration strip for shared projects
   try { const r = JSON.parse(localStorage.getItem('lumalab.recent') || '[]').filter(x => x.id !== p.id); r.unshift({ id: p.id, at: Date.now() }); localStorage.setItem('lumalab.recent', JSON.stringify(r.slice(0, 20))); } catch { }
   app.selectedTrack = p.tracks[0]?.id || null; app.selectedClip = null;
+  engine.smoothFx = app.settings.smoothFx !== false; // 1.7.4
   engine.setProject(p);
   localStorage.setItem('lumalab.last', p.id);
   app.emit('project');

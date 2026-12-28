@@ -4,10 +4,17 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.7.2** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.7.4** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.7.4
+
+- **Saving like a studio app**: the cloud button opens Project Actions; the first Save asks for a cover, name, description, mastering and genres; "Project saved · View" opens the Project page with the current version and version history.
+- **Mastering sheet**: Universal, Fire, Clarity, Tape, Natural, Spatial, Cinematic and Punch, Light / Normal / Heavy, a preview of the real mix, Apply.
+- **Smooth FX playback** (default on): tracks with AutoPitch / effects play a pre-rendered copy of the same chain — no crackle and no timing jump when effects are on; edits are live until the new copy is ready.
+- **FX AI button** in the studio: analyzes the track and builds an effect chain that fits it, or makes the sound you describe.
 
 ## What's new in 1.7.2
 

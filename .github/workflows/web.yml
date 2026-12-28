@@ -78,6 +78,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v171.py
       - name: v1.7.3 checks (live monitoring through voice presets, Voice presets picker + intensity knob, bug report, offline AI assistant, badge offers / applications / founder requests)
         run: SHOTS=shots python tests/e2e/v173.py
+      - name: v1.7.4 checks (smooth FX playback = live chain timing, New Project / Project page / Project Actions save flow, Mastering tiles + preview, FX AI tool, phone/tablet layouts)
+        run: SHOTS=shots python tests/e2e/v174.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

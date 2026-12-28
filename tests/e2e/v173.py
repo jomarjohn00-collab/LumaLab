@@ -139,7 +139,7 @@ async def main():
         await snap(page, 'v173-bug-report.png')
         await page.click('.bug-sheet [data-send]'); await page.wait_for_timeout(800)
         body = sent.get('body', b'').decode('utf8', 'ignore')
-        ok('Monitoring was silent' in body and 'steps_to_reproduce' in body and 'Tap the headphones' in body and 'LumaLab 1.7.3' in body, 'bug report sent to FormSubmit with steps + version')
+        ok('Monitoring was silent' in body and 'steps_to_reproduce' in body and 'Tap the headphones' in body and ('LumaLab ' + __import__('json').load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'package.json')))['version']) in body, 'bug report sent to FormSubmit with steps + version')
         # AI assistant offline help
         await page.evaluate("localStorage.setItem('lumalab.ai.v1', JSON.stringify({ provider: 'offline' }))")
         await page.evaluate("import('./js/ui/account.js').then(m => m.openAssistant('help'))"); await page.wait_for_selector('.assistant [data-ask]')

@@ -33,16 +33,19 @@ export function openFxAI(targetId = app.selectedTrack) {
   if (!app.project) return toast('Open a project first');
   let tgt = track(targetId); if (!tgt) return toast('Select a track first');
   const hist = loadHist();
+  const hasAudio = app.project.clips.some(c => c.trackId === tgt.id && c.kind === 'audio'); // 1.7.4
   let suggestions = [], cur = -1, variation = 0, lastPrompt = '', useServer = false, serverOk = false, previewing = false;
   const s = sheet(`<div class="fxai">
       <p class="small muted fxai-mode" data-mode>LUMA FX AI · rule-based assistant on this device — it builds chains from your words; it does not listen to audio unless you tick “Analyze”.</p>
+      <div class="fxai-quick"><button class="btn primary" data-auto ${hasAudio ? '' : 'disabled'}>${icon('wand')} Analyze “${esc(tgt.name)}” &amp; make FX</button><button class="btn ghost" data-create>${icon('plus')} Create your own FX</button></div>
+      <p class="small muted">${hasAudio ? 'Analyze listens to the real audio of the track (level, noise, brightness, sibilance, low end) and builds a chain that fits it. Or describe any sound below — voice, beat, guitar, anything.' : 'Record or import audio on this track to let FX AI analyze it. You can still describe a sound below.'}</p>
       <div class="fxai-chat" data-chat></div>
       <div class="chips fxai-ex">${FXAI_EXAMPLES.map(x => `<button class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <form class="fxai-in" data-form><input class="field" data-q placeholder="Describe the sound you want…" maxlength="300" autocomplete="off"><button class="btn primary" type="submit">${icon('sparkle')}</button></form>
-      <div class="row-gap small"><label class="check"><input type="checkbox" data-analyze ${app.project.clips.some(c => c.trackId === tgt.id && c.kind === 'audio') ? '' : 'disabled'}> Analyze “${esc(tgt.name)}” first (measures level, noise floor, brightness, sibilance)</label>
+      <div class="row-gap small"><label class="check"><input type="checkbox" data-analyze ${hasAudio ? 'checked' : 'disabled'}> Analyze “${esc(tgt.name)}” first (measures level, noise floor, brightness, sibilance)</label>
         <label class="check" data-srvwrap hidden><input type="checkbox" data-server> Use the online AI model</label></div>
       <div data-rack></div>
-    </div>`, { title: 'Luma AI Vocal Assistant', full: true, onClose: () => { if (previewing) { /* keep whatever was previewed; the bar decides */ } } });
+    </div>`, { title: 'FX AI', full: true, onClose: () => { if (previewing) { /* keep whatever was previewed; the bar decides */ } } });
   const $c = sel => $(sel, s.body);
 
   // server model available? (Supabase Edge Function connected) — optional
@@ -107,6 +110,8 @@ export function openFxAI(targetId = app.selectedTrack) {
   s.body.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.ex) return ask(b.dataset.ex);
+    if (b.dataset.auto !== undefined) { const a = $c('[data-analyze]'); if (a) a.checked = true; b.disabled = true; try { await ask(tgt.type === 'audio' ? `clean professional vocal that fits this voice` : 'professional mix polish'); } finally { b.disabled = false; } return; }
+    if (b.dataset.create !== undefined) return import('./customfx.js').then(m => m.openCustomFxCreator({ targetId: tgt.id }));
     if (b.dataset.regen !== undefined) { variation++; return ask(lastPrompt, { regen: true }); }
     // 1.7.1: edit any generated effect in its full editor, drop one, or run Smart Auto-Mix for beat/vocal balance
     if (b.dataset.full !== undefined) { const sg = suggestions[cur], i = +b.dataset.full, f = sg.chain[i]; return import('./fxeditor.js').then(m => m.openEffectEditor({ fx: { type: f.type, params: f.params, enabled: true }, mode: 'slot', subtitle: `Luma AI chain · effect ${i + 1}`, onChange: x => { f.params = x.params; }, onClose: () => renderRack() })); }

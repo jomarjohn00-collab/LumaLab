@@ -163,7 +163,7 @@ async def main():
         ok(amx['roles'] == ['vocal', 'instrumental'] and amx['clipsSame'], f"Auto-Mix roles {amx['roles']}, recordings untouched")
         ok(amx['before'] < -6 and abs(amx['after'] - 3.5) < 1.5 and amx['vol'][0] > 1, f"10. Auto-Mix actually rebalanced (measured re-renders, {amx['passes']} pass(es)): vocal {amx['before']:+.1f} dB -> {amx['after']:+.1f} dB vs beat (Vocal Forward target +3.5), vocal volume x{amx['vol'][0]:.2f}, beat x{amx['vol'][1]:.2f}")
         await page.goto(f'http://127.0.0.1:{PORT}/#studio'); await page.wait_for_selector('.studio'); await session(page)
-        await page.click('[data-act=save]'); await page.click('.popmenu button[data-i="1"]'); await page.wait_for_selector('.amx [data-run]')
+        await page.click('[data-act=projactions]'); await page.click('.pact-row[data-a=automix]'); await page.wait_for_selector('.amx [data-run]')  # 1.7.4: Save & Auto-Mix lives in Project Actions
         await page.click('.amx [data-prof="Vocal Forward"]'); await page.click('.amx [data-run]'); await page.wait_for_selector('.amx-table', timeout=90000)
         rows = await ev("document.querySelectorAll('.amx-table tbody tr').length"); ok(rows == 2, 'Save & Auto-Mix shows before/after loudness + the per-track plan')
         await shot('automix-412'); await page.click('.amx [data-savever]'); await page.wait_for_timeout(600)

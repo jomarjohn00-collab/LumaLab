@@ -15,7 +15,66 @@ export class Engine extends EventTarget {
     this.metronome = false; this.metroTimer = null; this.metroNext = 0;
     // v1.3.0 transport extras (live playback only; export always renders at 1x / original pitch)
     this.rate = 1; this.pitch = 0; this.pitchNode = null; this.loopTimer = null; this.nextLoop = null;
+    // 1.7.4 Smooth FX playback: tracks with effects play a pre-rendered copy (rendered offline, faster than real time)
+    this.smoothFx = true; this.preCache = new Map(); this.preFailed = new Set(); this.preTimer = 0; this.preBusy = false; this.preN = 0; this.holdPre = false;
   }
+
+  /**
+   * 1.7.4 Smooth FX playback (crackle + "speed-up" fix). Heavy live effects (AutoPitch / Auto Tune / harmony voices /
+   * stacked FX) run on the phone's real-time audio thread; when a block takes longer than its ~2.7 ms budget the output
+   * underruns (crackle), and every time an effect is switched on/off the chain latency changes. Instead, a track whose
+   * effects are settled is rendered once through the SAME effect chain in an OfflineAudioContext (not real time, so it can
+   * never underrun) and that audio is played with no live FX — exactly like a frozen track. Any edit to the track's
+   * effects or clips switches it straight back to the live chain (what you hear while tweaking is live), and ~0.7 s after
+   * the last edit it is rendered again. Recording / monitoring always uses the live chain.
+   */
+  preSig(t, p = this.project) {
+    const clips = p.clips.filter(c => c.trackId === t.id);
+    return JSON.stringify([t.fx, t.fxBlend ?? 1, clips, p.bpm, p.key, p.scale, this.ctx?.sampleRate || 0]);
+  }
+  preEligible(t, p = this.project) {
+    if (!t || t.type !== 'audio' || t.frozen || !t.fx?.some(f => f.enabled)) return false;
+    if (t.fx.some(f => f.enabled && (f.type === 'sidechain' || f.duck))) return false; // keyed by other tracks: stays live
+    const clips = p.clips.filter(c => c.trackId === t.id && c.kind === 'audio'); if (!clips.length) return false;
+    return Math.max(...clips.map(c => c.start + c.duration)) < 600; // at most 10 minutes per pre-rendered track
+  }
+  _applyPre() {
+    const g = this.graph, p = this.project; if (!g || !p) return;
+    const m = new Map();
+    if (this.smoothFx) for (const t of p.tracks) { const c = this.preCache.get(t.id); if (c && this.buffers.has(c.id) && this.preEligible(t, p) && c.sig === this.preSig(t, p)) m.set(t.id, c.id); }
+    g.pre = m;
+  }
+  _queuePre(delay = 700) {
+    clearTimeout(this.preTimer);
+    if (!this.smoothFx || !this.ctx || typeof OfflineAudioContext === 'undefined') return;
+    this.preTimer = setTimeout(() => this._runPre(), delay);
+  }
+  async _runPre() {
+    if (this.preBusy) return this._queuePre(400);
+    if (this.holdPre) return this._queuePre(1500);
+    this.preBusy = true;
+    try {
+      for (let guard = 0; guard < 16; guard++) {
+        const p = this.project; if (!p || !this.smoothFx) break;
+        const todo = p.tracks.find(t => { if (!this.preEligible(t, p)) return false; const sig = this.preSig(t, p); return this.preCache.get(t.id)?.sig !== sig && !this.preFailed.has(sig); });
+        if (!todo) break;
+        const sig = this.preSig(todo, p);
+        let buf;
+        try { const { renderFreeze } = await import('./render.js'); buf = await renderFreeze(p, todo.id, { sampleRate: this.ctx.sampleRate }); }
+        catch (e) { console.warn('smooth FX render', e); this.preFailed.add(sig); continue; }
+        if (this.project !== p || !p.tracks.includes(todo) || this.preSig(todo, p) !== sig) continue; // edited meanwhile: render again
+        const old = this.preCache.get(todo.id); if (old) this.buffers.delete(old.id);
+        const id = `pre_${todo.id}_${++this.preN}`; this.buffers.set(id, buf); this.preCache.set(todo.id, { sig, id });
+        this.preRenders = (this.preRenders || 0) + 1;
+        this.sync({ fromPre: true });
+        this.dispatchEvent(new Event('prerender'));
+      }
+      for (const [tid, c] of this.preCache) if (!this.project?.tracks.some(t => t.id === tid)) { this.buffers.delete(c.id); this.preCache.delete(tid); }
+    } finally { this.preBusy = false; }
+  }
+  setSmoothFx(on) { this.smoothFx = !!on; if (!on) { for (const c of this.preCache.values()) this.buffers.delete(c.id); this.preCache.clear(); } this.sync(); }
+  /** is this track currently playing its pre-rendered FX audio? */
+  isPrerendered(trackId) { return !!this.graph?.pre?.has(trackId); }
 
   async init(opts = {}) {
     if (this.ctx) return this.ctx;
@@ -66,8 +125,9 @@ export class Engine extends EventTarget {
   setProject(p) {
     this.stop();
     this.project = p; this.pos = 0;
+    for (const c of this.preCache.values()) this.buffers.delete(c.id); this.preCache.clear(); this.preFailed.clear(); // 1.7.4
     if (this.ctx) this.prepare(p).catch(() => { }); // 1.6.9: decode / rate-convert in the background so Play starts at once
-    if (this.graph) { this.graph.dispose(); this.pitchNode = null; this._newGraph(); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); }
+    if (this.graph) { this.graph.dispose(); this.pitchNode = null; this._newGraph(); this.graph.sync(p); if (this.pitch) this.setPitch(this.pitch); this._queuePre(); }
   }
 
   /** 1.6.6: one mixer graph per project; the metronome joins after the mastering stage, before the safety limiter */
@@ -86,11 +146,13 @@ export class Engine extends EventTarget {
    * suddenly ran 55-110 ms ahead of the beat (rushed, "faster") or dragged behind, until the next stop/play. Now any
    * latency change re-schedules the sources at the same song position with a 4 ms crossfade, so timing never moves.
    */
-  sync() {
+  sync({ fromPre = false } = {}) {
     if (!this.graph || !this.project) return;
-    const before = this.playing ? this._latSig() : null;
+    const before = this.playing ? this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join() : null;
+    this._applyPre();
     this.graph.sync(this.project);
-    if (this.playing && before !== null && before !== this._latSig()) this._resync();
+    if (this.playing && before !== null && before !== this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join()) this._resync();
+    if (!fromPre) this._queuePre();
   }
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
   _resync() {
@@ -157,7 +219,7 @@ export class Engine extends EventTarget {
     await this.resume();
     this.stopSources();
     await this.prepare(); // before sync: frozen tracks switch to their frozen audio once it is loaded
-    this.graph.sync(this.project);
+    this._applyPre(); this.graph.sync(this.project);
     const when = at ?? this.ctx.currentTime + 0.06;
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
     this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });

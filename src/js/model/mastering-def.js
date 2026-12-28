@@ -13,7 +13,20 @@ export const MASTERING_PRESETS = {
   Rap: { desc: 'Clear, upfront and loud with a solid low end.', eq: { low: 2, lowFreq: 85, mid: 1.5, midFreq: 3000, high: 1, highFreq: 10000 }, comp: { threshold: -20, ratio: 3.2, attack: 15, release: 150 }, width: 1.02, target: -10 },
   Bright: { desc: 'Open and crisp, extra air.', eq: { low: 0, lowFreq: 100, mid: 0.5, midFreq: 3000, high: 3, highFreq: 10000 }, comp: { threshold: -18, ratio: 2, attack: 25, release: 200 }, width: 1.1, target: -13 },
   Acoustic: { desc: 'Natural dynamics, airy detail.', eq: { low: 0, lowFreq: 100, mid: 0.5, midFreq: 3500, high: 1.5, highFreq: 12000 }, comp: { threshold: -14, ratio: 1.5, attack: 40, release: 300 }, width: 1.03, target: -16 },
+  // 1.7.4 quick-master tiles (Universal + these seven)
+  Fire: { desc: 'Hot and aggressive: big low end, bite and loudness.', eq: { low: 3, lowFreq: 75, mid: 1, midFreq: 2500, high: 2, highFreq: 9000 }, comp: { threshold: -22, ratio: 3.6, attack: 12, release: 140 }, width: 1.08, target: -9, sat: 0.35 },
+  Clarity: { desc: 'Clean and detailed: less mud, more presence and air.', eq: { low: -0.5, lowFreq: 120, mid: 1.5, midFreq: 3500, high: 2.5, highFreq: 11000 }, comp: { threshold: -17, ratio: 1.8, attack: 30, release: 220 }, width: 1.06, target: -13 },
+  Tape: { desc: 'Warm analog glue with soft saturation and rounded highs.', eq: { low: 1.8, lowFreq: 110, mid: 0, midFreq: 1500, high: -1.2, highFreq: 9000 }, comp: { threshold: -19, ratio: 2.2, attack: 35, release: 280 }, width: 1.0, target: -13, sat: 0.45 },
+  Natural: { desc: 'Transparent: keeps the dynamics, just finishes the mix.', eq: { low: 0.3, lowFreq: 100, mid: 0, midFreq: 1500, high: 0.6, highFreq: 11000 }, comp: { threshold: -13, ratio: 1.4, attack: 40, release: 300 }, width: 1.02, target: -15 },
+  Spatial: { desc: 'Wide and open: a bigger stereo image with airy highs.', eq: { low: 0.5, lowFreq: 100, mid: -0.5, midFreq: 1200, high: 2, highFreq: 12000 }, comp: { threshold: -17, ratio: 1.8, attack: 30, release: 240 }, width: 1.35, target: -13 },
+  Cinematic: { desc: 'Deep and dramatic: weighty lows, soft top, wide.', eq: { low: 2.5, lowFreq: 60, mid: -1, midFreq: 800, high: 1, highFreq: 10000 }, comp: { threshold: -18, ratio: 2, attack: 40, release: 320 }, width: 1.22, target: -14 },
+  Punch: { desc: 'Tight and punchy: drums hit harder, vocals stay upfront.', eq: { low: 2, lowFreq: 90, mid: 1, midFreq: 2000, high: 1, highFreq: 8000 }, comp: { threshold: -21, ratio: 3.2, attack: 25, release: 120 }, width: 1.04, target: -10, sat: 0.15 },
 };
+/** 1.7.4 the eight quick-master tiles, BandLab-style order */
+export const QUICK_MASTERS = ['Universal', 'Fire', 'Clarity', 'Tape', 'Natural', 'Spatial', 'Cinematic', 'Punch'];
+/** Intensity: Light / Normal / Heavy are positions on the same 0..100 scale */
+export const INTENSITY_STEPS = [['Light', 20], ['Normal', 50], ['Heavy', 85]];
+export const intensityLabel = v => (v < 35 ? 'Light' : v < 70 ? 'Normal' : 'Heavy');
 
 export const LUFS_TARGETS = [[-16, 'Podcast / Acoustic (-16)'], [-14, 'Streaming (-14)'], [-12, 'Loud streaming (-12)'], [-10, 'Hip-hop loud (-10)'], [-9, 'Club (-9)']];
 
@@ -28,7 +41,7 @@ export function scaledPreset(name, intensity = 50, m = {}) {
     eq: { ...p.eq, low: p.eq.low * k + n(m.eqLow, 0), mid: p.eq.mid * k + n(m.eqMid, 0), high: p.eq.high * k + n(m.eqHigh, 0) },
     comp: { ...p.comp, ratio: 1 + (p.comp.ratio - 1) * k * ck, threshold: p.comp.threshold },
     width: m.width != null && Number.isFinite(+m.width) ? Math.max(0, Math.min(1.6, +m.width)) : 1 + (p.width - 1) * k,
-    saturation: Math.max(0, Math.min(1, n(m.saturation, 0))), limiter: m.limiter !== false, outputDb: Math.max(-12, Math.min(0, n(m.outputDb, 0))),
+    saturation: Math.max(0, Math.min(1, n(m.saturation, (p.sat || 0) * k))), limiter: m.limiter !== false, outputDb: Math.max(-12, Math.min(0, n(m.outputDb, 0))),
     target: p.target,
   };
 }

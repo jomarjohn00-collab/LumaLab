@@ -1,0 +1,113 @@
+/* LumaLab 1.7.4 — Project Actions, New Project, Project page, Mastering sheet, FX AI tool, snackbar, tablet/phone fixes */
+.studio.ll .st-navr { justify-self: end; display: flex; align-items: center; gap: 2px; }
+.studio.ll .st-cloud { width: 44px; height: 44px; color: #e9e9ee; }
+.studio.ll .st-cloud svg { width: 22px; height: 22px; }
+.st-tools .fxai-tool { color: var(--ll-lav, var(--accent)); }
+
+/* snackbar ("Project saved · View") */
+.ll-snack { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); opacity: 0; z-index: 400;
+  display: flex; align-items: center; gap: 18px; min-width: min(92vw, 300px); max-width: 92vw; padding: 12px 14px 12px 16px; border-radius: 12px;
+  background: #f4f4f6; color: #111; box-shadow: 0 8px 30px rgba(0,0,0,.45); transition: opacity .2s, transform .2s; pointer-events: none; }
+.ll-snack.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.ll-snack span { flex: 1; font-size: 14px; }
+.ll-snack button { background: none; border: 0; color: #111; font-weight: 700; font-size: 14px; padding: 4px 6px; cursor: pointer; }
+
+/* Project Actions */
+.pact { display: flex; flex-direction: column; gap: 2px; }
+.pact-row { display: flex; align-items: center; gap: 14px; padding: 13px 10px; border: 0; border-radius: 12px; background: none; color: inherit; text-align: left; cursor: pointer; min-height: 52px; }
+.pact-row:hover, .pact-row:focus-visible { background: var(--surface-2, rgba(255,255,255,.06)); }
+.pact-row svg { width: 22px; height: 22px; flex: none; color: var(--accent); }
+.pact-row span { display: flex; flex-direction: column; min-width: 0; }
+.pact-row small { color: var(--muted); font-size: 12px; }
+
+/* New Project */
+.np-sheet .sheet-head { gap: 6px; }
+.np-sheet .np-ok { margin-left: auto; color: var(--accent); }
+.np-sheet .np-ok + .sheet-close { margin-left: 0; }
+.newproj { display: flex; flex-direction: column; gap: 14px; max-width: 640px; margin: 0 auto; width: 100%; padding-bottom: 24px; }
+.np-cover { position: relative; align-self: center; width: 96px; height: 96px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2, #17171b); color: var(--muted); display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
+.np-cover img { width: 100%; height: 100%; object-fit: cover; }
+.np-cover > svg { width: 38px; height: 38px; }
+.np-cover i { position: absolute; right: 4px; bottom: 4px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.7); display: grid; place-items: center; }
+.np-cover i svg { width: 13px; height: 13px; color: #fff; }
+.np-f { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.np-f > span { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; }
+.np-f > span em { font-style: normal; }
+.np-f textarea { resize: vertical; min-height: 84px; }
+.np-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2, #17171b); color: inherit; cursor: pointer; text-align: left; }
+.np-row b { flex: 1; font-weight: 500; }
+.np-row svg { width: 18px; height: 18px; }
+.np-genres { display: flex; flex-wrap: wrap; gap: 8px; }
+.np-g.on { background: var(--accent); color: #0b0b0f; border-color: var(--accent); }
+.np-more summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
+.np-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+
+/* Project page */
+.ppage { display: flex; flex-direction: column; gap: 10px; max-width: 720px; margin: 0 auto; width: 100%; }
+.pp-head { display: flex; gap: 14px; align-items: flex-start; }
+.pp-head h3 { margin: 2px 0 4px; font-size: 22px; overflow-wrap: anywhere; }
+.pp-head p { margin: 6px 0 0; }
+.pp-cover { width: 86px; height: 86px; flex: none; border-radius: 12px; overflow: hidden; background: var(--surface-2, #17171b); display: grid; place-items: center; color: var(--muted); }
+.pp-cover img { width: 100%; height: 100%; object-fit: cover; }
+.pp-cover svg { width: 34px; height: 34px; }
+.ppage h4 { margin: 10px 0 0; font-size: 15px; }
+.pp-collab { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pp-ver { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2, #141418); }
+.pp-ver > div:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pp-ver.cur { border: 1px solid var(--line); }
+.pp-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.pp-list { display: flex; flex-direction: column; gap: 6px; }
+
+/* Mastering */
+.mst { display: flex; flex-direction: column; gap: 12px; max-width: 640px; margin: 0 auto; width: 100%; padding-bottom: 12px; }
+.mst-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mst-top .switch b { margin-left: 4px; }
+.mst-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mst-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 92px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2, #141418); color: inherit; cursor: pointer; font-size: 13px; }
+.mst-tile .mt-ic { width: 34px; height: 34px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mst-tile.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.mst-tile:disabled { opacity: .4; cursor: default; }
+.mst-int-h { display: flex; justify-content: space-between; align-items: baseline; }
+.mst-int input { width: 100%; accent-color: var(--accent); }
+.mst-ticks { display: flex; justify-content: space-between; }
+.mst-ticks button { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 4px 2px; cursor: pointer; }
+.mst-ticks button.on { color: var(--fg, #fff); font-weight: 700; }
+.mst-prev { display: flex; align-items: center; gap: 10px; }
+.mst-prev .play { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--surface-2, #1c1c22); }
+.mst-wave { position: relative; flex: 1; height: 56px; cursor: pointer; min-width: 0; }
+.mst-wave canvas { width: 100%; height: 100%; display: block; }
+.mst-wave i { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; left: 0; pointer-events: none; }
+.mst-time { display: flex; justify-content: space-between; padding: 0 0 0 54px; }
+.btn.block { width: 100%; justify-content: center; }
+
+/* FX AI */
+.fxai-quick { display: flex; gap: 8px; flex-wrap: wrap; }
+.fxai-quick .btn { flex: 1 1 200px; justify-content: center; }
+
+/* tablets: two-column mastering tiles become four; sheets stay centred */
+@media (min-width: 700px) {
+  .mst-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sheet.full.np-sheet, .sheet.full.pp-sheet, .sheet.full.mst-sheet { max-width: 760px; margin-inline: auto; }
+}
+/* small phones */
+@media (max-width: 380px) {
+  .np-grid { grid-template-columns: 1fr 1fr; }
+  .mst-tile { min-height: 78px; }
+  .studio.ll .st-tools .tool.imp span { display: none; }
+  .studio.ll .st-tools .tool.imp { padding: 0 8px; }
+}
+/* phones: the FX AI pill shows its wand + "AI" so the tool row still fits in one line */
+@media (max-width: 460px) {
+  .studio.ll .st-tools { gap: 2px; padding: 6px 6px; }
+  .studio.ll .st-tools .fxai-tool { padding: 0 8px 0 7px; }
+  .studio.ll .st-tools .fxai-tool span { font-size: 0; }
+  .studio.ll .st-tools .fxai-tool span::after { content: 'AI'; font-size: calc(12px * var(--fs, 1)); }
+  .studio.ll .st-tools .tool.imp span { display: none; }
+  .studio.ll .st-tools .tool.imp { padding: 0 8px; }
+}
+/* the smallest phones: FX AI is the wand alone (its name is in the tooltip / screen-reader label) */
+@media (max-width: 359px) {
+  .studio.ll .st-tools .fxai-tool span { display: none; }
+  .studio.ll .st-tools .fxai-tool { width: 34px; padding: 0; }
+}
+.mst [data-apply] { position: sticky; bottom: calc(6px + env(safe-area-inset-bottom)); z-index: 2; box-shadow: 0 -10px 24px var(--bg, #000); }

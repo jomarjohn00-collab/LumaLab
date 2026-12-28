@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.7.4 — 2026-12-28
+
+LumaLab Studio 1.7.4 — saving works like a real studio app (New Project, Project page, Project Actions), a Mastering sheet with eight quick masters and a preview, Smooth FX playback against crackle and the AutoPitch/FX "speed-up", and an FX AI button in the studio.
+
+### Fixed — crackle and speed-up with AutoPitch / FX on
+- **Smooth FX playback** (Settings, on by default): a track whose effects are settled is rendered once through the same effect chain in an OfflineAudioContext — not in real time, so it can never underrun — and that audio plays with no live effects, like a frozen track. Heavy AutoPitch / Auto Tune / harmony chains no longer run on the phone's real-time audio thread during playback (the cause of crackle), and the chain latency stops changing under the song (the cause of the vocal suddenly running ahead — the "speed-up"). Any edit to the track's effects or clips switches straight back to the live chain, so what you hear while tweaking is live; ~0.7 s after the last edit a new copy replaces it. Recording and monitoring always use the live chain, and no swap happens while a take runs. Tracks with a sidechain effect stay live.
+- Tested in the browser: the pre-rendered playback lines up with the live chain to within 0.06 ms, and a deterministic chain renders bit-identically (194 dB).
+
+### Added — saving and projects
+- Studio cloud button → **Project Actions**: Save, Save & Auto-Mix, Publish, Export, Project details, Project page.
+- The first **Save** of a project opens **New Project**: cover image (cropped), Name, Description (0/250), Mastering, Genres (28, including OPM — up to 3) and Additional settings (tempo, key, scale), saved with ✓. Later saves are one tap.
+- **"Project saved · View"** opens the **Project page**: cover, name, owner, genres, description, collaborators (Invite), Current Version (Studio, Export, Publish) and Version History (Restore / Open as a copy). Also in the Library's project menu.
+
+### Added — Mastering sheet
+- On/off, Reset, EQ & controls, eight preset tiles (**Universal, Fire, Clarity, Tape, Natural, Spatial, Cinematic, Punch** — seven new presets), Intensity with Light / Normal / Heavy, a preview player with the song's waveform that plays the real mix through the mastering stage, and Apply (one undo step; closing without Apply puts the old mastering back). From the session drawer (Mastering) and from New Project.
+
+### Added — FX AI in the studio
+- **FX AI** button in the studio tool row. **Analyze & make FX** measures the selected track's real audio (level, noise floor, brightness, sibilance, low end) and builds a chain that fits it; you can also describe any sound, and **Create your own FX** opens the custom FX creator. Preview, edit every effect, Apply, Save preset.
+
+### Layout
+- Tool row fits on 320–460 px phones (FX AI shows as a compact "AI" pill); the new sheets are centred on tablets with four mastering tiles per row; the Mastering Apply button stays on screen.
+
+### Tests
+- `tests/v174.test.mjs` (project details, quick masters, smooth-FX wiring) and `tests/e2e/v174.py` (smooth FX timing and live/pre-rendered switching, the whole save flow, mastering, FX AI, and layout checks at 360, 412, 800×1280 and 1280×800).
+
 ## 1.7.3 — 2026-12-28
 
 LumaLab Studio 1.7.3 — live monitoring you can actually hear, fewer crackles, a Voice presets picker with 16 distinct presets, bug reports that reach the team, an AI assistant that works without a server, and badges you can give, accept or apply for.

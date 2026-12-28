@@ -178,6 +178,7 @@ async function projectMenu(anchor, id, el) {
     { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename project', p.name); if (!n) return; if (isOpen) { app.project.name = n; await saveProject(); } else { p.name = n; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Move to folder', icon: 'folder', action: async () => { const n = await prompt('Folder name (empty = none)', p.folder || '', { ok: 'Move' }); const v = n ?? ''; if (isOpen) { app.project.folder = v; await saveProject(); } else { p.folder = v; await store.saveProject(p); } mountProjects(el); } },
     { label: 'Duplicate', icon: 'copy', action: async () => { const src = isOpen ? app.project : p; const d = { ...structuredClone(src), id: uid('prj'), name: src.name + ' copy', created: Date.now() }; await store.saveProject(d); toast('Project duplicated'); mountProjects(el); } },
+    { label: 'Project page', icon: 'folder', action: async () => { if (isOpen && app.dirty) await saveProject({ quiet: true }); (await import('./projectflow.js')).openProjectPage(id); } },
     { label: 'Version history', icon: 'history', action: () => versionSheet(id, el) },
     { label: 'Publish music', icon: 'master', action: async () => { if (isOpen && app.dirty) await saveProject({ quiet: true }); (await import('./publish.js')).openPublish({ projectId: id }); } },
     { label: 'Invite collaborators', icon: 'userPlus', action: async () => { const { inviteSheet } = await import('./social.js'); if (isOpen) await saveProject({ quiet: true }); inviteSheet(isOpen ? app.project : p); } },
@@ -465,6 +466,7 @@ export async function mountSettings(el) {
       <p class="small muted" id="eng-info"></p>
     </section>
     <section class="glass pad-box"><h2>${t('Projects & export')}</h2>
+      <label class="switch"><input type="checkbox" data-smoothfx ${st.smoothFx !== false ? 'checked' : ''}><span></span>Smooth FX playback — tracks with AutoPitch / effects play a pre-rendered copy (no crackle, exact timing); edits switch back to live FX until the new copy is ready</label>
       <label class="switch"><input type="checkbox" data-autosave ${st.autosave ? 'checked' : ''}><span></span>Autosave projects (crash-recovery snapshots are always kept)</label>
       <p class="small muted">Storage used: ${est ? `${(est.usage / 1048576).toFixed(1)} MB of ${(est.quota / 1073741824).toFixed(1)} GB available` : 'unknown'}.</p>
       <button class="btn ghost sm" data-gc>Clean up unused recordings</button>
@@ -521,6 +523,7 @@ export async function mountSettings(el) {
     if (d.sr !== undefined) { app.saveSettings({ sampleRate: v }); toast('Restart LumaLab to apply'); }
     if (d.lh !== undefined) { app.saveSettings({ latencyHint: v }); if (engine.ctx && !engine.playing) engine.restart(engineOpts()).then(() => toast('Audio buffer applied')); else toast('Applies the next time playback stops'); }
     if (d.autosave !== undefined) app.saveSettings({ autosave: e.target.checked });
+    if (d.smoothfx !== undefined) { app.saveSettings({ smoothFx: e.target.checked }); engine.setSmoothFx(e.target.checked); }
   };
 }
 export { createProject, audioRecord, sheet, $$ };

@@ -42,9 +42,9 @@ const headW = () => headerWidth(headMode, innerWidth);
 const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
 const pps = () => app.settings.zoom;
 
-const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'fxai', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx']);
+const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'fxai', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx', 'mastering']);
 const TRACK_EDIT_ACTS = new Set(['mute', 'solo', 'fx', 'arm', 'trackmenu']);
-const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx']);
+const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx', 'mastering']);
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
@@ -70,7 +70,7 @@ export function mountStudio(container) {
         <button data-dock="inst" role="tab" aria-label="Instruments" title="Instruments">${icon('pianoKeys')}</button>
         <button data-dock="mix" role="tab" aria-label="Mixer" title="Mixer">${icon('sliders')}</button>
       </div>
-      <button class="icon-btn st-loop" data-act="loop" title="Loop playback (set the region in Transport)" aria-label="Loop">${icon('refresh')}</button>
+      <div class="st-navr"><button class="icon-btn st-cloud" data-act="projactions" title="Project actions: save, publish, export" aria-label="Project actions">${icon('cloud')}</button><button class="icon-btn st-loop" data-act="loop" title="Loop playback (set the region in Transport)" aria-label="Loop">${icon('refresh')}</button></div>
     </div>
     <div class="collab st-collab" data-collab hidden></div>
     <div class="st-bar" id="st-bar" role="toolbar" aria-label="Project">
@@ -78,6 +78,7 @@ export function mountStudio(container) {
       <button class="chip" data-act="save" title="Save project" aria-label="Save">${icon('check')}<span>Save</span></button>
       <button class="chip" data-act="export" title="Export / share" aria-label="Export">${icon('share')}<span>Export</span></button>
       <button class="chip" data-act="publish" title="Publish music">${icon('upload')}<span>Publish</span></button>
+      <button class="chip" data-act="mastering" title="Mastering presets with preview">${icon('sliders')}<span>Mastering</span></button>
       <button class="chip" data-mode="project" title="Project settings" aria-label="Project settings">${icon('hexagon')}<span>Project</span></button>
       <button class="chip" data-act="sig" title="Time signature"></button>
       <button class="chip" data-act="key" title="Project key (used by AutoPitch, harmony and piano roll)"></button>
@@ -111,6 +112,7 @@ export function mountStudio(container) {
         <button class="tool" data-act="input" title="Input, gain & monitoring" aria-label="Input">${icon('mic')}</button>
         <button class="tool" data-act="selfx" title="Presets & effects on the selected track"><span>+ FX</span></button>
         <button class="tool pill" data-act="autopitch" title="Auto Tune on the selected track">${icon('tune')}<span>Auto Tune</span></button>
+        <button class="tool pill fxai-tool" data-act="fxai" title="FX AI: analyze the track and make an effect that fits it" aria-label="FX AI">${icon('wand')}<span>FX AI</span></button>
       </div>
       <span class="spacer"></span>
       <button class="tool wv" data-act="styles" title="Vocal presets" aria-label="Vocal presets">${icon('waveBars')}</button>
@@ -164,7 +166,7 @@ function renderHeader() {
   const st = track(app.selectedTrack), ap = st?.fx.find(f => f.type === 'autotune');
   $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !!st && st.type !== 'audio';
   $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
-  $('[data-act=fxai]', root).disabled = !st;
+  $$('[data-act=fxai]', root).forEach(b => { b.disabled = !st; });
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
   $('[data-act=redo]', root).disabled = !app.history.canRedo;
 }
@@ -630,10 +632,9 @@ async function onClick(e) {
     case 'redo': { const l = redo(); if (l) toast(`Redo: ${l}`); return; }
     case 'metro': engine.setMetronome(!engine.metronome); renderHeader(); if (mode === 'project') renderMain(); toast(engine.metronome ? 'Metronome on' : 'Metronome off', 1200); return;
     case 'mixer': mode = mode === 'mixer' ? 'tracks' : 'mixer'; renderHeader(); renderMain(); updateClipbar(); return;
-    case 'save': return menu(b, [ // 1.7.1: Save, or Save & Auto-Mix (analyses the mix and saves an auto-mixed new version)
-      { label: 'Save', icon: 'check', action: async () => { await saveProject(); toast('Project saved'); } },
-      { label: 'Save & Auto-Mix', icon: 'sparkle', action: () => import('./automix.js').then(m => m.openAutoMix({ fromSave: true })) },
-    ]);
+    case 'save': return import('./projectflow.js').then(m => m.saveFlow()); // 1.7.4: first save asks for the project details
+    case 'projactions': return import('./projectflow.js').then(m => m.openProjectActions());
+    case 'mastering': return import('./projectflow.js').then(m => m.masteringSheet());
     case 'rename': { const n = await prompt('Rename project', app.project.name); if (n) commit('Rename project', p => (p.name = n)); return; }
     case 'export': return openExportSheet();
     case 'ai': return import('./account.js').then(m => m.openAssistant());
@@ -1183,14 +1184,15 @@ async function toggleRecord() {
   const lane = $(`.tl-row[data-track="${t.id}"] .tl-lane`, root);
   if (lane) { live.el = h(`<div class="clip live" style="left:${from * pps()}px;width:2px;--c:${t.color}"><div class="clip-name">Recording…</div><canvas></canvas></div>`); lane.appendChild(live.el); }
   try { navigator.wakeLock?.request('screen').then(l => (live.wake = l)).catch(() => { }); } catch { /* */ }
-  await recorder.start(from, { countInBars: app.settings.countIn, meta: { projectId: app.project.id, projectName: app.project.name, trackId: t.id } });
+  engine.holdPre = true; // 1.7.4: no smooth-FX swap while a take runs
+  try { await recorder.start(from, { countInBars: app.settings.countIn, meta: { projectId: app.project.id, projectName: app.project.name, trackId: t.id } }); } catch (e) { engine.holdPre = false; throw e; }
   renderRecPanel(true);
   updateTransport();
 }
 
 async function finishRecording() {
   const L = live; live = null;
-  const res = await recorder.stop();
+  let res; try { res = await recorder.stop(); } finally { engine.holdPre = false; }
   // release the microphone as soon as the take ends: while it is open Android stays in "call" mode, which mutes or
   // reroutes Bluetooth earbuds, so playback after recording would be silent. It reopens on the next record.
   if (!$('#in-dev') && !app.settings.monitoring) recorder.close(); // 1.7.3: keep listening while monitoring is on
@@ -1469,7 +1471,7 @@ export function studioKey(e) {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && app.selectedClip) clipAction('del');
   else if (e.key === 's' && !e.ctrlKey && !e.metaKey && app.selectedClip) clipAction('split');
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject().then(() => toast('Project saved')); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); import('./projectflow.js').then(m => m.saveFlow()); }
 }
 
 /* ---------- AutoPitch (tool-row chip): adds AutoPitch when missing, then opens the AutoPitch sheet ---------- */

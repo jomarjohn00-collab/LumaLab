@@ -60,7 +60,9 @@ export class MixGraph {
   static async create(ctx, o) { await ensureWorklets(ctx); return new MixGraph(ctx, o); }
 
   /** is this track playing its frozen audio (frozen and the frozen buffer is loaded)? */
-  isFrozen(t) { return !!(t?.frozen?.audioId && this.buffers?.has(t.frozen.audioId)); }
+  isFrozen(t) { return !!(this.pre?.has(t?.id) || (t?.frozen?.audioId && this.buffers?.has(t.frozen.audioId))); }
+  /** 1.7.4: the audio a frozen track plays — its own frozen audio, or the engine's pre-rendered FX audio ("Smooth FX playback") */
+  frozenAudio(t) { return this.pre?.get(t.id) || t.frozen?.audioId; }
 
   /** 1.6.5 live loudness: K-weighting (BS.1770 shelf + high-pass) -> ~370 ms analysers = momentary loudness */
   _attachLoudness(obj, node) {
@@ -280,7 +282,7 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
   const sources = [];
   // 1.6.6 frozen tracks: their clips are replaced by one pre-rendered buffer (clips + FX), starting at song time 0
   const frozenIds = new Set(project.tracks.filter(t => graph.isFrozen?.(t)).map(t => t.id));
-  const frozenClips = project.tracks.filter(t => frozenIds.has(t.id)).map(t => ({ id: 'frz_' + t.id, trackId: t.id, kind: 'audio', audioId: t.frozen.audioId, start: 0, offset: 0, duration: buffers.get(t.frozen.audioId).duration, gain: 1, frozen: true }));
+  const frozenClips = project.tracks.filter(t => frozenIds.has(t.id)).map(t => { const a = graph.frozenAudio ? graph.frozenAudio(t) : t.frozen.audioId; return { id: 'frz_' + t.id, trackId: t.id, kind: 'audio', audioId: a, start: 0, offset: 0, duration: buffers.get(a)?.duration || 0, gain: 1, frozen: true }; });
   for (const c of [...project.clips.filter(c => !frozenIds.has(c.trackId)), ...frozenClips]) {
     if (trackFilter && !trackFilter.has(c.trackId)) continue;
     const s = graph.strip(c.trackId); if (!s) continue;
