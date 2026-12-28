@@ -277,7 +277,7 @@ export async function inviteSheet(p, { preselect = null } = {}) {
   // ---- To: field with live @username search, chips with a role each
   const chosen = new Map();
   const renderChips = () => {
-    $('[data-chips]', root).innerHTML = [...chosen.values()].map(c => `<span class="to-chip">${avatar(c, 'sm')}@${esc(c.username)}<select data-chiprole="${c.id}" aria-label="Role for @${esc(c.username)}">${INVITE_ROLES.map(r => `<option value="${r}" ${c.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select><button type="button" data-unchip="${c.id}" aria-label="Remove">${icon('x')}</button></span>`).join('');
+    $('[data-chips]', root).innerHTML = [...chosen.values()].map(c => `<span class="to-chip">${avatar(c, 'sm')}<span class="to-who">${c.display_name ? `<b>${esc(c.display_name)}</b> ` : ''}@${esc(c.username)}</span><select data-chiprole="${c.id}" aria-label="Role for @${esc(c.username)}">${INVITE_ROLES.map(r => `<option value="${r}" ${c.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select><button type="button" data-unchip="${c.id}" aria-label="Remove">${icon('x')}</button></span>`).join('');
     $('[data-send]', root).disabled = !chosen.size;
   };
   const add = c => { if (c.id === user.id) return toast("That's you"); if (c.can_invite === false) return toast(`@${c.username} isn't accepting invitations from you`); chosen.set(c.id, { ...c, role: c.role || 'editor' }); renderChips(); $('[data-suggest]', root).hidden = true; $('[data-to]', root).value = ''; };
