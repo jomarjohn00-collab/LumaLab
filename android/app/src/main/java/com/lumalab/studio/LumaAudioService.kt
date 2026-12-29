@@ -47,7 +47,7 @@ class LumaAudioService : Service() {
                 setShowBadge(false)
             })
         }
-        val open = packageManager.getLaunchIntentForPackage(packageName)?.apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP }
+        val open = packageManager.getLaunchIntentForPackage(packageName)?.also { it.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP }
         val pi = open?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(if (recording) android.R.drawable.ic_btn_speak_now else android.R.drawable.ic_media_play)
@@ -62,7 +62,7 @@ class LumaAudioService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                if (recording && micOk) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (recording && micOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 startForeground(ID, n, type)
             } else {
                 startForeground(ID, n)
