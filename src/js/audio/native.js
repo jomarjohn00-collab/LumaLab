@@ -85,11 +85,13 @@ export async function setRecordRoute(route = 'media') {
 export async function bluetoothOutput() { const p = LumaAudio(); if (!p?.getOutputRoute) return false; try { return !!(await p.getOutputRoute()).bluetoothOutput; } catch { return false; } }
 
 /** 1.6.9 Android: keep the screen on + sustained performance mode while the studio plays or records (no-op on the web) */
+// 1.7.6: also starts / stops the Android foreground service (mediaPlayback, + microphone while recording), so a take or
+// playback keeps going with the screen off
 let audioActive = null;
-export async function setAudioActive(on) {
-  on = !!on; if (on === audioActive) return; audioActive = on;
+export async function setAudioActive(on, { recording = false } = {}) {
+  on = !!on; const key = on ? (recording ? 'rec' : 'play') : 'off'; if (key === audioActive) return; audioActive = key;
   const p = LumaAudio(); if (!p?.setAudioActive) return;
-  try { await p.setAudioActive({ active: on }); } catch { /* older shell */ }
+  try { await p.setAudioActive({ active: on, recording: !!recording }); } catch { /* older shell */ }
 }
 
 /**

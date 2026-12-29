@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the Supabase SQL (1.3 schema + the 1.5, 1.6.5, 1.6.8, 1.6.9, 1.7.0, 1.7.1, 1.7.3 and 1.7.5 migrations, twice to prove it is re-runnable) and the behaviour tests against a
+# Run the Supabase SQL (1.3 schema + the 1.5, 1.6.5, 1.6.8, 1.6.9, 1.7.0, 1.7.1, 1.7.3, 1.7.5 and 1.7.6 migrations, twice to prove it is re-runnable) and the behaviour tests against a
 # throwaway local Postgres with a tiny stub of Supabase's auth/storage schemas. Needs PostgreSQL 15+ binaries on PATH
 # (or PG_BIN=/usr/lib/postgresql/17/bin). Usage: bash tests/sql/run.sh
 set -euo pipefail
@@ -22,3 +22,4 @@ psql -f tests/sql/v170_storage.test.sql
 psql -f tests/sql/v171_customfx.test.sql
 psql -f tests/sql/v173_badges.test.sql
 psql -f tests/sql/v175_collab.test.sql
+psql -f tests/sql/v176_cloud.test.sql

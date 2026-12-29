@@ -9,7 +9,7 @@ html[data-theme="midnight"] { --ll-panel: #10101a; --ll-pad: #262636; }
 html[data-theme="dark"] { --ll-panel: #161616; --ll-pad: #2c2c2c; }
 
 /* ---------- studio frame ---------- */
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) {
   body[data-view="studio"] #nav { display: none; }
   body[data-view="studio"] #toast { bottom: calc(150px + var(--safe-b)); }
 }
@@ -39,7 +39,7 @@ html[data-theme="dark"] { --ll-panel: #161616; --ll-pad: #2c2c2c; }
 .studio.ll .st-bar .st-title { flex: 1 1 100%; min-width: 70px; text-align: left; font-size: calc(15px * var(--fs, 1)); font-weight: 700; padding: 2px 4px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio.ll .st-bar .chip { height: 34px; padding: 0 12px; background: #18181d; border: 1px solid #26262c; color: #e6e6ec; gap: 6px; }
 .studio.ll .st-bar .chip.on { color: var(--ll-lav); background: var(--ll-lav-bg); border-color: transparent; }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 501px) {
   .studio.ll .st-bar { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .studio.ll .st-bar .st-title { flex: 0 1 220px; }
 }

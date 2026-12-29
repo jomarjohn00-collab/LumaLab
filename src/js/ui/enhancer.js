@@ -43,7 +43,7 @@ export function openEnhancer(trackId = app.selectedTrack) {
     if (d.mode) { mode = d.mode; place(); draw(); return; }
     if (d.ab) { ab = d.ab; place(); draw(); return; }
     if (d.an !== undefined) { b.disabled = true; try { const { measureTrack } = await import('./fxai.js'); analysis = await measureTrack(trackId); if (!analysis) toast('No recording on this track yet — using safe defaults'); } catch (err) { toast(err.message); } place(); draw(); return; }
-    if (d.play !== undefined) { if (!app.project.clips.some(c => c.trackId === trackId)) return toast('Record or import a vocal on this track first'); await engine.init(); await engine.resume(); if (engine.playing) { engine.stop(); playing = false; } else { await engine.play(engine.pos); playing = true; } draw(); return; }
+    if (d.play !== undefined) { if (!app.project.clips.some(c => c.trackId === trackId)) return toast('Record or import a vocal on this track first'); await engine.init(); await engine.resume(); if (engine.busy) { engine.stop(); playing = false; } else { await engine.play(engine.pos); playing = true; } draw(); return; }
     if (d.remove !== undefined) { removed = true; s.close(); return; }
     if (d.cancel !== undefined) return s.close();
     if (d.apply !== undefined) { applied = true; s.close(); }

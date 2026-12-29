@@ -1,6 +1,6 @@
 // LumaLab bootstrap: navigation, global events, Android back button, crash safety.
-import { $, $$, icon, toast, closeTopSheet } from './ui/dom.js';
-import { app, openProject, saveProject, engineOpts } from './state.js';
+import { $, $$, icon, toast, closeTopSheet, closeMenus } from './ui/dom.js';
+import { app, openProject, saveProject, engineOpts, saveFailed } from './state.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
 import { applyTheme, VERSION } from './theme.js';
@@ -16,7 +16,7 @@ import { parseReleaseRoute } from './model/publishing.js';
 import './model/genre-presets.js'; // 1.7.1: registers the 32 genre vocal presets in the preset library
 import { migrateCustomList } from './model/custom-fx.js';
 
-// phone: bottom bar Home · Library · (+) Create · Studio · Mastering — 1.6.9: the red (+) in the middle opens Record, Make a
+// phone (and landscape phone, 1.7.6): bottom bar Home · Library · (+) Create · Studio · Account — 1.6.9: the red (+) in the middle opens Record, Make a
 // beat, Import audio, Splitter and Publish music; tablet/desktop sidebar shows every screen
 const NAV = [
   ['home', 'Home', 'home'], ['projects', 'Library', 'folder'], ['create', 'Create', 'plus'], ['studio', 'Studio', 'studio'],
@@ -86,6 +86,7 @@ async function boot() {
   app.addEventListener('signedout', () => social().then(m => m.stopBadge()));
   app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
+  app.addEventListener('savefailed', e => toast(e.detail?.message || "Couldn't save", 6000));
   app.addEventListener('saved', e => { if (!e.detail?.quiet) toast('Saved'); if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('project', () => { if (app.view === 'studio') navigate('studio', { push: false }); });
   engine.addEventListener('transport', () => updateTransport());
@@ -123,17 +124,22 @@ async function boot() {
   window.addEventListener('hashchange', () => { const r = parseReleaseRoute(location.hash); if (r) { openRel(r); history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); } });
   window.addEventListener('popstate', e => { if (closeTopSheet()) { history.pushState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); return; } const r = e.state?.route || parseRoute(location.hash); navigate({ view: e.state?.view || r.view || 'home', route: r }, { push: false }); });
 
-  document.addEventListener('keydown', e => { if (app.view === 'studio') studioKey(e); if (e.key === 'Escape') closeTopSheet(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!closeMenus()) closeTopSheet(); return; } if (app.view === 'studio') studioKey(e); });
+  // 1.7.6: a sheet opened over playback shows "Playing" with a Stop button (playback is never left running invisibly)
+  const playState = () => document.body.classList.toggle('is-playing', !!engine.busy);
+  engine.addEventListener('transport', playState);
+  document.addEventListener('lumalab:stop', () => { stopAllAudio(); playState(); });
+  initScrollFades();
   // unlock audio on first gesture (autoplay policies)
   const unlock = () => { engine.init(engineOpts()).then(() => engine.resume()); window.removeEventListener('pointerdown', unlock, true); };
   window.addEventListener('pointerdown', unlock, true);
 
   // 1.6.9: Android keeps the screen on and the CPU at sustained performance while the studio plays or records
-  const audioBusy = () => setAudioActive(engine.playing || recorder.state !== 'idle');
+  const audioBusy = () => setAudioActive(engine.playing || recorder.state !== 'idle', { recording: recorder.state !== 'idle' });
   engine.addEventListener('transport', audioBusy); recorder.addEventListener?.('state', audioBusy); setInterval(audioBusy, 2000);
   // save when the app goes to the background (Android may kill it afterwards)
-  document.addEventListener('visibilitychange', () => { if (document.hidden && app.project && app.dirty) saveProject({ quiet: true }); });
-  window.addEventListener('pagehide', () => { if (app.project && app.dirty) saveProject({ quiet: true }); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && app.project && app.dirty) saveProject({ quiet: true }).catch(saveFailed); });
+  window.addEventListener('pagehide', () => { if (app.project && app.dirty) saveProject({ quiet: true }).catch(saveFailed); });
   // 1.6.5: warn before closing the tab in the middle of a take (the audio so far is also backed up every few seconds)
   window.addEventListener('beforeunload', e => { if (window.__lumalabRecording?.()) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -147,7 +153,7 @@ async function boot() {
     });
     // Google sign-in returns from the system browser through com.lumalab.studio://auth-callback?code=… (PKCE)
     C.Plugins?.App?.addListener?.('appUrlOpen', async ({ url }) => {
-      try { const u = new URL(url), code = u.searchParams.get('code'), join = /#\/join\/([A-Za-z0-9_-]+)/.exec(url)?.[1]; if (join) { sessionStorage.setItem('lumalab.pendingJoin', join); if (!code) return navigate({ view: 'join', route: { view: 'join', token: join } }); } const { auth, cloudConfigured } = await import('./cloud.js'); if (cloudConfigured && code) { await auth.exchangeCode(code); toast('Signed in'); app.emit('signedin'); navigate(sessionStorage.getItem('lumalab.pendingJoin') ? { view: 'join', route: { view: 'join', token: sessionStorage.getItem('lumalab.pendingJoin') } } : 'studio'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
+      try { const u = new URL(url), code = u.searchParams.get('code'), join = /#\/join\/([A-Za-z0-9_-]+)/.exec(url)?.[1]; if (join) { sessionStorage.setItem('lumalab.pendingJoin', join); if (!code) return navigate({ view: 'join', route: { view: 'join', token: join } }); } const { auth, cloudConfigured } = await import('./cloud.js'); const oerr = u.searchParams.get('error_description'); if (oerr) { try { await C.Plugins?.Browser?.close?.(); } catch { } return toast(`Google sign-in failed: ${oerr}`); } if (cloudConfigured && code) { try { await C.Plugins?.Browser?.close?.(); } catch { /* Android closes the tab itself */ } await auth.exchangeCode(code); toast('Signed in'); app.emit('signedin'); navigate(sessionStorage.getItem('lumalab.pendingJoin') ? { view: 'join', route: { view: 'join', token: sessionStorage.getItem('lumalab.pendingJoin') } } : 'studio'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
     });
     C.Plugins?.App?.addListener?.('appStateChange', s => { if (!s.isActive) { if (app.project && app.dirty) saveProject({ quiet: true }); } });
     // only USB / wired inputs get a toast: Bluetooth call-mode (SCO) and telephony devices come and go whenever the
@@ -166,6 +172,16 @@ async function boot() {
   window.addEventListener('unhandledrejection', e => console.warn('LumaLab rejection', e.reason));
   import('./errors.js').then(m => m.installErrorCapture()).catch(() => { }); // 1.7.3: offer to report crashes
   window.__lumalab = { app, engine, store, stopAllAudio };
+}
+
+/** 1.7.6: tab strips that scroll sideways fade at the edge that has more tabs (so clipped tabs are discoverable) */
+const FADE_SEL = '.vs-groups, .ap-groups, .lib-tabs, .bh-tabs, .pfx-tabs, .chips.scroll';
+function initScrollFades() {
+  const upd = el => { const more = el.scrollWidth > el.clientWidth + 2; el.classList.toggle('scroll-fade', more); if (!more) return; el.classList.toggle('at-start', el.scrollLeft <= 2); el.classList.toggle('at-end', el.scrollLeft + el.clientWidth >= el.scrollWidth - 2); };
+  document.addEventListener('scroll', e => { const el = e.target; if (el?.matches?.(FADE_SEL)) upd(el); }, true);
+  let q = 0; const all = () => { q = 0; document.querySelectorAll(FADE_SEL).forEach(upd); };
+  new MutationObserver(() => { if (!q) q = requestAnimationFrame(all); }).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('resize', () => { if (!q) q = requestAnimationFrame(all); });
 }
 
 boot();

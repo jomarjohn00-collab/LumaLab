@@ -53,7 +53,7 @@ export function commit(label, fn, { render = true } = {}) {
 
 /** call after any change (already in history or not undoable, e.g. slider drags) */
 export function changed({ render = true } = {}) {
-  app.dirty = true;
+  app.dirty = true; app._edits = (app._edits || 0) + 1; // 1.7.6: edit counter — a save only marks clean what it saved
   engine.project = app.project;
   engine.sync();
   app.emit('audiochange'); // 1.7.3: the live monitor follows effect edits
@@ -86,17 +86,29 @@ function scheduleSnapshot() {
   }, 700);
   if (app.settings.autosave) {
     clearTimeout(app._saveTimer);
-    app._saveTimer = setTimeout(() => saveProject({ quiet: true }), 4000);
+    app._saveTimer = setTimeout(() => saveProject({ quiet: true }).catch(saveFailed), 4000); // 1.7.6: a failed autosave says so
   }
+}
+
+/** 1.7.6: storage errors (e.g. the device is full) are shown instead of disappearing as an unhandled rejection */
+export function saveFailed(e) {
+  console.warn('save failed', e);
+  const full = /quota|space|full|QuotaExceeded/i.test(`${e?.name || ''} ${e?.message || ''}`);
+  app.emit('savefailed', { full, message: full ? "Couldn't save: storage full — free up space on this device (delete old projects or recordings)" : `Couldn't save: ${e?.message || 'storage error'}` });
 }
 
 export async function saveProject({ quiet = false } = {}) {
   if (!app.project) return;
   clearTimeout(app._saveTimer);
-  const snap = structuredClone(app.project); // version = the state at the moment of saving, even if edits continue
-  await store.saveProject(app.project);
+  const p = app.project, edits = app._edits || 0;
+  const snap = structuredClone(p); // what is saved = the state at the moment of saving, even if edits continue meanwhile
+  await store.saveProject(snap);
+  p.updated = snap.updated;
   try { await store.addVersion(snap, quiet ? 'auto' : 'manual'); } catch (e) { console.warn('version snapshot failed', e); }
-  app.dirty = false;
+  // 1.7.6: only clean when nothing changed during the save; otherwise stay dirty and re-take the recovery snapshot
+  // (saving cleared it) so the newer edit can't be lost
+  if (app.project === p && (app._edits || 0) === edits) app.dirty = false;
+  else if (app.project === p) scheduleSnapshot();
   if (!quiet) markSavedPoint();
   app.emit('saved', { quiet });
 }

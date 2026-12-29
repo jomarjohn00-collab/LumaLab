@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 1.7.6: only the app's own folders are shared (bug-report screenshots, exported files for the share sheet, camera
+     photos) — not the whole external storage -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <cache-path name="bugreports" path="bugreports/" />
+    <cache-path name="exports" path="exports/" />
+    <!-- photos taken with the camera from a file picker (Capacitor keeps them in the app's own Pictures folder) -->
+    <external-files-path name="my_images" path="Pictures/" />
 </paths>

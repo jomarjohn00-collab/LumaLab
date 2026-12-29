@@ -1,0 +1,39 @@
+/* LumaLab Studio 1.7.6 — studio project menu that always opens, playback state over sheets, scroll hints on tab strips,
+   phone tab bar in landscape, safe areas left/right, old-WebView fallbacks, light theme inside the studio. */
+
+/* ---------- studio top bar: the logo opens / closes the project menu (session drawer) at every size ---------- */
+.studio.ll .st-bar { display: none; flex-wrap: wrap; overflow: visible; }
+.studio.ll.bar-open .st-bar { display: flex; }
+.studio.ll .st-bar .st-title { flex: 1 1 100%; min-width: 120px; }
+@media (min-width: 1280px) and (min-height: 700px) { .studio.ll .st-bar .st-title { flex: 0 1 280px; min-width: 160px; } }
+.studio.ll .st-brand { max-width: min(46vw, 260px); }
+.studio.ll .st-brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- playback continues behind a sheet: always show it, with a Stop ---------- */
+.sheet-head .sheet-playing { display: none; margin-left: auto; margin-right: 6px; gap: 6px; height: 30px; padding: 0 10px; font-size: calc(12px * var(--fs, 1)); color: var(--ll-lav, var(--accent)); border: 1px solid currentColor; background: transparent; }
+.sheet-head .sheet-playing svg { width: 12px; height: 12px; }
+body.is-playing .sheet-head .sheet-playing { display: inline-flex; align-items: center; }
+
+/* ---------- menus never run off a short screen ---------- */
+.popmenu { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+
+/* ---------- horizontally scrolling tab strips: scroll + fade edges as a hint ---------- */
+.vs-groups, .ap-groups, .lib-tabs, .bh-tabs, .seg-tabs.scroll { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; }
+.vs-groups::-webkit-scrollbar, .ap-groups::-webkit-scrollbar, .lib-tabs::-webkit-scrollbar, .bh-tabs::-webkit-scrollbar { display: none; }
+.vs-groups > *, .ap-groups > *, .lib-tabs > *, .bh-tabs > * { flex: none; scroll-snap-align: start; }
+.scroll-fade { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%); mask-image: linear-gradient(to right, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%); }
+.scroll-fade.at-start { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%); mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent 100%); }
+.scroll-fade.at-end { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 22px); mask-image: linear-gradient(to right, transparent 0, #000 22px); }
+.scroll-fade.at-start.at-end { -webkit-mask-image: none; mask-image: none; }
+
+/* ---------- safe areas left / right (landscape phones with a cutout, tablets) ---------- */
+:root { --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); }
+#app { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+.transport, .st-tools { padding-left: max(8px, var(--safe-l)); padding-right: max(8px, var(--safe-r)); }
+body.studio-max .studio { padding-left: var(--safe-l); padding-right: var(--safe-r); }
+
+/* ---------- Settings switches are real switches (role="switch") ---------- */
+.switch[role="switch"]:focus-visible, .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- screen-reader spacing helper ---------- */
+.sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

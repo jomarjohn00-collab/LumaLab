@@ -12,6 +12,9 @@ export class Engine extends EventTarget {
     this.ctx = null; this.graph = null; this.project = null;
     this.buffers = new Map(); this.raw = new Map(); this.sources = []; // buffers: what plays (at the context rate); raw: as stored
     this.playing = false; this.pos = 0; this.t0 = 0; this.from = 0;
+    // 1.7.6: play generation — every play()/stop()/seek() bumps it, and a play() that was overtaken while it awaited
+    // resume()/prepare() gives up (no doubled audio on a double tap or fast seek, and Stop during loading wins)
+    this._gen = 0; this.starting = false;
     this.metronome = false; this.metroTimer = null; this.metroNext = 0;
     // v1.3.0 transport extras (live playback only; export always renders at 1x / original pitch)
     this.rate = 1; this.pitch = 0; this.pitchNode = null; this.loopTimer = null; this.nextLoop = null;
@@ -157,8 +160,8 @@ export class Engine extends EventTarget {
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
   _resync() {
     const ctx = this.ctx, when = ctx.currentTime + 0.03, pos = this.from + (when - this.t0) * this.rate;
-    for (const s of this.sources) { try { const g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(when - 0.004); g.setValueAtTime(g.value, when - 0.004); g.linearRampToValueAtTime(0, when); } s.stop(when + 0.002); } catch { /* */ } }
-    if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); } catch { /* */ } } this.nextLoop = null; }
+    for (const s of this.sources) { try { const g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(when - 0.004); g.setValueAtTime(g.value, when - 0.004); g.linearRampToValueAtTime(0, when); } s.stop(when + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } }
+    if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } } this.nextLoop = null; }
     this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate });
     this.t0 = when; this.from = pos; this.resyncs = (this.resyncs || 0) + 1;
   }
@@ -216,9 +219,18 @@ export class Engine extends EventTarget {
 
   async play(from = this.pos, { at } = {}) {
     if (!this.ctx || !this.project) return;
-    await this.resume();
+    const gen = ++this._gen;
+    if (this.playing) { this.pos = Math.max(0, this.position); this.playing = false; this._stopMetro(); this._stopLoopWatch(); }
     this.stopSources();
-    await this.prepare(); // before sync: frozen tracks switch to their frozen audio once it is loaded
+    this.starting = true; this.pos = from;
+    try {
+      await this.resume();
+      if (gen !== this._gen) return;
+      await this.prepare(); // before sync: frozen tracks switch to their frozen audio once it is loaded
+      if (gen !== this._gen) return;
+    } finally { if (gen === this._gen) this.starting = false; }
+    from = this.pos; // a seek() while loading moves the start
+    this.stopSources();
     this._applyPre(); this.graph.sync(this.project);
     const when = at ?? this.ctx.currentTime + 0.06;
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
@@ -242,7 +254,13 @@ export class Engine extends EventTarget {
     this.sources = [];
   }
 
+  /** true while playing or while a play() is still loading */
+  get busy() { return this.playing || this.starting; }
+  /** play/stop toggle that is safe against double taps (a tap while loading cancels the pending start) */
+  toggle(from = this.pos) { if (this.busy) { this.stop(); return null; } return this.play(from); }
+
   stop() {
+    this._gen++; this.starting = false;
     if (this.playing) this.pos = Math.max(0, this.position);
     this.playing = false;
     this.stopSources(); this._stopMetro(); this._stopLoopWatch();
@@ -251,9 +269,11 @@ export class Engine extends EventTarget {
   }
 
   seek(t) {
+    t = Math.max(0, +t || 0);
+    if (this.starting && !this.playing) { this.pos = t; this.dispatchEvent(new Event('transport')); return; } // the pending play() picks it up
     const was = this.playing;
     if (was) this.stop();
-    this.pos = Math.max(0, t);
+    this.pos = t;
     if (was) this.play(this.pos);
     this.dispatchEvent(new Event('transport'));
   }
@@ -265,7 +285,7 @@ export class Engine extends EventTarget {
       const L = this.loop; if (!this.playing || !L) return;
       const now = this.ctx.currentTime;
       if (this.nextLoop && now >= this.nextLoop.when) {
-        for (const s of this.sources) { try { s.disconnect(); } catch { /* */ } }
+        for (const s of this.sources) { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }
         this.sources = this.nextLoop.sources; this.t0 = this.nextLoop.when; this.from = L.start; this.nextLoop = null;
         if (this.metronome) this._startMetro();
         this.dispatchEvent(new Event('loop'));
@@ -280,7 +300,7 @@ export class Engine extends EventTarget {
       }
     }, 25);
   }
-  _stopLoopWatch() { clearInterval(this.loopTimer); this.loopTimer = null; if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); } catch { /* */ } } this.nextLoop = null; } }
+  _stopLoopWatch() { clearInterval(this.loopTimer); this.loopTimer = null; if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } } this.nextLoop = null; } }
 
   setMetronome(on) { this.metronome = on; if (on && this.playing) this._startMetro(); else if (!on) this._stopMetro(); }
 

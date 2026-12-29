@@ -65,6 +65,8 @@ async def main():
         ok(method[0] == 'demux' and method[1] == 'AAC', f'MP4 audio read by extracting only the audio track (low-memory path) {method}')
         # +Fx / AutoPitch on the imported track, then play it
         await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.ap-sheet')
+        ok(not await page.evaluate(f"{J}.app.project.tracks.at(-1).fx.some(f => f.type === 'autotune')"), '1.7.6: opening Auto Tune does not add AutoPitch by itself')
+        await page.click('.ap-sheet [data-apon]'); await page.wait_for_timeout(100)
         ok(await page.evaluate(f"{J}.app.project.tracks.at(-1).fx.some(f => f.type === 'autotune' && f.enabled)"), 'AutoPitch works on the imported track')
         await page.click('.ap-sheet .sheet-close'); await page.wait_for_timeout(250)
         await page.evaluate(f'{J}.engine.seek(1.5)'); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)

@@ -3,7 +3,7 @@
 import { $, $$, esc, icon, toast } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
-import { DRUM_VOICES, INSTRUMENTS } from '../audio/instruments.js';
+import { DRUM_VOICES, INSTRUMENTS, kitOut } from '../audio/instruments.js';
 import { createTrack, addPatternClip, projectDuration, typeColor } from '../model/project.js';
 import { secPerBar, emptyDrumPattern, defaultBeat } from '../dsp/music.js';
 import { BEAT_ROWS, KITS, VIRTUAL_INSTRUMENTS, GM_PADS } from '../model/studio172.js';
@@ -14,19 +14,20 @@ export const dockTitle = id => (DOCK_TABS.find(t => t[0] === id) || [])[1] || ''
 /** a colour for a new track of `type` that no other track in the project uses yet */
 export const colorFor = (project, type) => typeColor(project, type);
 
-const bm = { trackId: null, clipId: null, page: 0, bar: 0, midi: false, hint: true };
+const bm = { trackId: null, clipId: null, page: 0, bar: 0, midi: false, hint: true, kit: 'lumalab808' };
 let ctx = null; // { root, refresh, repaintClip, openPianoRoll, openKeyboard, openDrumEditor, openFx }
 export function initDock(c) { ctx = c; }
 
 /** the drum track + its pattern clip the Beat Maker edits (made on first use: a 1-bar beat looping over the song) */
-export function ensureBeat({ create = true } = {}) {
+export function ensureBeat({ create = true, empty = false } = {}) {
   const p = app.project; if (!p) return null;
   let t = track(bm.trackId); if (!t || t.type !== 'drums') { const sel = track(app.selectedTrack); t = sel?.type === 'drums' ? sel : p.tracks.find(x => x.type === 'drums'); }
   let c = t && (p.clips.find(x => x.id === bm.clipId && x.trackId === t.id) || p.clips.find(x => x.trackId === t.id && x.kind === 'drums'));
   if ((!t || !c) && create) {
     commit('Beat Maker', pp => {
       if (!t) { t = createTrack(pp, 'drums', `Beat ${pp.tracks.length + 1}`); t.color = colorFor(pp, 'drums') || t.color; }
-      c = addPatternClip(pp, t.id, 'drums', 0, pp.clips.some(x => x.kind === 'drums') ? emptyDrumPattern(1) : defaultBeat());
+      c = addPatternClip(pp, t.id, 'drums', 0, empty || pp.clips.some(x => x.kind === 'drums') ? emptyDrumPattern(1) : defaultBeat());
+      c.pattern.kit = bm.kit || c.pattern.kit;
       const bar = secPerBar(pp.bpm, pp.beatsPerBar, pp.beatUnit), len = c.duration;
       c.loopLen = len; c.duration = Math.max(len * 8, Math.ceil(Math.max(projectDuration(pp), bar * 8) / len) * len); // plays in sync over the whole song
       c.name = 'Pattern 1';
@@ -49,13 +50,17 @@ export function renderDockInto(el, dock) {
 /* ---------- Beat Maker ---------- */
 function beatHtml() {
   const r = ensureBeat({ create: false });
-  if (!r) return `<div class="dk-empty"><p>Program drums with the step sequencer.</p><button class="btn primary" data-bm-new>${icon('grid')} Start a beat</button></div>`;
+  // 1.7.6: opening the Beat Maker never adds a track by itself — the empty grid is shown, and the drum track is created
+  // on the first step you tap (or with "Start a beat", which loads a starter groove)
+  if (!r) return `<div class="bm-ctl"><label class="dd"><select data-kit aria-label="Drum kit">${KITS.map(([k, n]) => `<option value="${k}" ${bm.kit === k ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chevDown')}</label><span class="spacer"></span><button class="btn primary sm" data-bm-new>${icon('grid')} Start a beat</button></div>
+    <div class="seq-grid bm-grid" style="--cols:8">${BEAT_ROWS.map(([id, name]) => `<button class="bm-name" data-hit="${id}">${name}</button>${Array.from({ length: 8 }, (_, k) => `<button class="cell" data-r="${id}" data-i="${k}" aria-label="${name} step ${k + 1}" aria-pressed="false"></button>`).join('')}`).join('')}</div>
+    <div class="bm-foot"><span class="bm-hint">Tap a step to start a drum track</span></div>`;
   const { t, c } = r, pat = c.pattern, pats = patternClips(t), bars = pat.bars || 1;
   bm.bar = Math.min(bm.bar, bars - 1);
   const base = bm.bar * 16 + bm.page * 8;
   return `<div class="bm-ctl">
       <label class="dd"><select data-kit aria-label="Drum kit">${KITS.map(([k, n]) => `<option value="${k}" ${pat.kit === k ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chevDown')}</label>
-      <label class="dd"><select data-pat aria-label="Pattern">${pats.map((x, i) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.name && /^Pattern/.test(x.name) ? x.name : `Pattern ${i + 1}`)}</option>`).join('')}<option value="+">+ New pattern</option></select>${icon('chevDown')}</label>
+      <label class="dd"><select data-pat aria-label="Pattern">${pats.map((x, i) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.name && /^Pattern/.test(x.name) ? x.name : `Pattern ${i + 1}`)}</option>`).join('')}<option value="+">+ New empty pattern</option><option value="dup">+ Copy of this pattern</option></select>${icon('chevDown')}</label>
       <button class="dchip ${bm.midi ? 'on' : ''}" data-bmidi title="Play the pads from a MIDI keyboard or pad controller (notes 36 / 38 / 42 / 39)"><i class="dot"></i>MIDI</button>
       ${bars > 1 ? `<button class="dchip" data-bbar title="Bar">Bar ${bm.bar + 1}/${bars}</button>` : ''}
       <span class="spacer"></span>
@@ -68,7 +73,8 @@ function beatHtml() {
 async function hit(id, vel = 0.85) {
   await engine.init(); await engine.resume();
   const t = track(bm.trackId), out = (t && engine.graph?.strip(t.id)?.input) || engine.graph?.master?.input || engine.ctx.destination;
-  DRUM_VOICES[id]?.(engine.ctx, out, engine.ctx.currentTime + 0.005, vel);
+  const kit = app.project?.clips.find(x => x.id === bm.clipId)?.pattern?.kit || bm.kit;
+  DRUM_VOICES[id]?.(engine.ctx, kitOut(engine.ctx, out, kit), engine.ctx.currentTime + 0.005, vel, kit);
 }
 /** after a pattern edit: repaint the clip and, while playing, re-render + reschedule so the change is heard at once */
 async function patternChanged(c) {
@@ -77,7 +83,8 @@ async function patternChanged(c) {
   if (engine.playing) { try { await engine.prepare(app.project); engine._resync(); } catch (e) { console.warn(e); } }
 }
 function toggleStep(id, i, cellEl) {
-  const r = ensureBeat({ create: false }); if (!r) return;
+  let r = ensureBeat({ create: false });
+  if (!r) { if (app.readOnly) return toast('You cannot edit this project'); r = ensureBeat({ create: true, empty: true }); if (!r) return; app.selectedTrack = r.t.id; toggleStep(id, i, null); return ctx?.refresh?.(); }
   if (app.readOnly || !app.canEditTrack(r.t)) return toast('You cannot edit this track');
   const row = r.c.pattern.rows[id]; if (!row) return;
   snapshotForUndo('Edit beat');
@@ -176,14 +183,16 @@ function bind(el) {
     const s = e.target, d = s.dataset;
     if (d.pat !== undefined) {
       const r = ensureBeat({ create: false }); if (!r) return;
-      if (s.value === '+') {
+      if (s.value === '+' || s.value === 'dup') {
+        if (app.readOnly || !app.canEditTrack(r.t)) { toast('You cannot edit this track'); return ctx?.renderDock?.(); }
         const pats = patternClips(r.t), last = pats[pats.length - 1], at = last ? last.start + last.duration : 0;
-        const c = commit('New pattern', pp => { const n = addPatternClip(pp, r.t.id, 'drums', at, emptyDrumPattern(1)); n.name = `Pattern ${pats.length + 1}`; n.loopLen = n.duration; n.duration *= 4; return n; });
+        const src = s.value === 'dup' ? structuredClone(r.c.pattern) : { ...emptyDrumPattern(1), kit: r.c.pattern.kit };
+        const c = commit(s.value === 'dup' ? 'Copy pattern' : 'New pattern', pp => { const n = addPatternClip(pp, r.t.id, 'drums', at, src); n.name = `Pattern ${pats.length + 1}`; n.loopLen = n.duration; n.duration *= 4; return n; });
         bm.clipId = c.id; app.selectedClip = c.id; toast(`Pattern ${pats.length + 1} added after the last one`);
       } else { bm.clipId = s.value; app.selectedClip = s.value; }
       bm.page = 0; bm.bar = 0; return ctx?.refresh?.();
     }
-    if (d.kit !== undefined) { const r = ensureBeat({ create: false }); if (r) { snapshotForUndo('Drum kit'); r.c.pattern.kit = s.value; patternChanged(r.c); } }
+    if (d.kit !== undefined) { bm.kit = s.value; const r = ensureBeat({ create: false }); if (r) { snapshotForUndo('Drum kit'); r.c.pattern.kit = s.value; patternChanged(r.c); } hit('kick', 0.9); setTimeout(() => hit('snare', 0.8), 260); }
     gesture = null;
   });
   el.addEventListener('input', e => {

@@ -139,6 +139,7 @@ export function mountStudio(container) {
   };
   bindInspector();
   bindDrop();
+  toggleSession(sessionPref ?? wideStudio(), { remember: false });
   renderHeader();
   renderMain();
   renderInspector();
@@ -178,16 +179,21 @@ function renderDock() {
   renderDockInto(el, dock);
 }
 function setDock(id) {
-  if (id === 'beat') ensureBeat();
+  if (id === 'beat') ensureBeat({ create: false }); // 1.7.6: no track until the user adds a step or taps Start a beat
   dock = id || null;
   if (dock && mode !== 'tracks') mode = 'tracks';
   renderHeader(); renderDock(); requestAnimationFrame(() => renderMain()); updateClipbar();
 }
 export function openBeatMaker() { if (!root || !$('.studio', root)) return; setDock('beat'); }
-function toggleSession(force) {
+// 1.7.6: the project menu (logo) opens and closes the session drawer at every screen size; on a desktop-sized window
+// it starts open. The choice is kept while the app runs.
+let sessionPref = null;
+const wideStudio = () => !!window.matchMedia?.('(min-width: 1280px) and (min-height: 700px)').matches;
+function toggleSession(force, { remember = true } = {}) {
   const st = $('.studio', root); if (!st) return;
   const on = force ?? !st.classList.contains('bar-open');
   st.classList.toggle('bar-open', on); $('[data-act=session]', root)?.setAttribute('aria-expanded', String(on));
+  if (remember) sessionPref = on;
 }
 /** close the mini strip without rebuilding the timeline */
 function closeStrip() { if (!stripOpen) return; stripOpen = null; $$('.trk-strip', root).forEach(n => n.remove()); $$('.tl-row.strip-on', root).forEach(n => n.classList.remove('strip-on')); }
@@ -613,7 +619,7 @@ async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
   if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
-  if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar')) toggleSession(false); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
+  if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar') && !wideStudio()) toggleSession(false, { remember: false }); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
   if (b.dataset.mtrk) return; // mixer handled separately
   // shared projects (1.5): viewers are read-only; contributors may only change tracks they created
@@ -1030,10 +1036,15 @@ function colorSheet(t) {
 }
 
 /* ---------- transport ---------- */
+// 1.7.6: a second tap while the first one is still starting playback means Stop (never two plays)
+let playTap = 0, playTapSeq = 0;
 async function togglePlay() {
   if (recorder.state !== 'idle') return toggleRecord();
-  await engine.init(); await engine.resume();
-  if (engine.playing) engine.stop(); else { followScroll = true; await engine.play(engine.pos); }
+  if (engine.busy || playTap) { playTap = 0; engine.stop(); updateTransport(); return; }
+  const tap = (playTap = ++playTapSeq);
+  try { await engine.init(); await engine.resume(); } catch (e) { playTap = 0; throw e; }
+  if (playTap !== tap) return;
+  playTap = 0; followScroll = true; await engine.play(engine.pos);
   updateTransport();
 }
 
@@ -1479,8 +1490,7 @@ async function toggleAutoPitch() {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
   if (t.frozen && !(await frozenGuard(t, 'change AutoPitch'))) return;
   const m = await import('./autopitch.js');
-  if (!t.fx.some(x => x.type === 'autotune')) m.ensureAutoPitch(t);
-  m.openAutoPitch(t.id);
+  m.openAutoPitch(t.id); // 1.7.6: AutoPitch is added when a preset is picked (or the switch is turned on), not by opening
 }
 
 /* ---------- drag & drop audio files onto the timeline ---------- */

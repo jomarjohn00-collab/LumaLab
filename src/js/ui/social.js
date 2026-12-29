@@ -158,6 +158,14 @@ export async function openCloudProject(id) {
   } catch (e) { toast(friendly(e.message)); }
 }
 
+/** 1.7.6: after accepting an invitation, offer to open the project right away */
+function acceptedToast(projectId) {
+  if (!projectId) return toast('Invitation accepted — find the project under Library → Collaborations');
+  const s = sheet(`<div class="dlg"><p>You're in! The project is in <b>Library → Collaborations</b>.</p><div class="row-end"><button class="btn ghost" data-later>Later</button><button class="btn primary" data-openp>Open project</button></div></div>`, { title: 'Invitation accepted' });
+  $('[data-later]', s.body).onclick = () => s.close();
+  $('[data-openp]', s.body).onclick = () => { s.close(); openCloudProject(projectId); };
+}
+
 /* =============================== Notifications =============================== */
 const NOTE = {
   invite: (a, n) => `<b>${a}</b> invited you to <b>${esc(n.body || 'a project')}</b>`,
@@ -209,7 +217,7 @@ export async function mountInbox(el) {
     const b = e.target.closest('button');
     try {
       if (b?.dataset.bacc || b?.dataset.bdec) { b.disabled = true; const k = b.dataset.bacc || b.dataset.bdec; await badgeHub.respond(k, !!b.dataset.bacc); toast(b.dataset.bacc ? `${badgeName(k)} badge added to your profile` : 'Badge declined'); return load(); }
-      if (b?.dataset.acc || b?.dataset.dec) { b.disabled = true; await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); toast(b.dataset.acc ? 'Invitation accepted — find the project under Library → Shared' : 'Invitation declined'); return load(); }
+      if (b?.dataset.acc || b?.dataset.dec) { b.disabled = true; const res = await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); if (res === 'already_answered') toast('You already answered this invitation'); else if (b.dataset.acc) acceptedToast(invites[b.dataset.acc]?.project_id); else toast('Invitation declined'); return load(); }
       if (b?.dataset.del) { await notifications.remove(b.dataset.del); b.closest('.note').remove(); return updateBadge(); }
     } catch (err) { if (b) b.disabled = false; return toast(friendly(err.message)); }
     const n = e.target.closest('[data-note]'); if (!n) return;
@@ -473,10 +481,10 @@ export async function renderInvitationsTab(box, onChange) {
     try {
       let rows; try { rows = await collab.received(); } catch { rows = (await shares.mine()).map(r => ({ ...r, project_name: r.name })); }
       box.innerHTML = rows.length ? rows.map(r => `<div class="vrow card">${avatar({ username: r.inviter_username, display_name: r.inviter_display_name, avatar_url: r.inviter_avatar }, 'sm')}<div><b>${esc(r.project_name || r.name)}</b><small class="muted">${r.inviter_username ? `@${esc(r.inviter_username)}${vbadge(r)} · ` : ''}${ROLE_LABEL[r.role] || r.role} · ${relTime(r.created_at)}${r.message ? ` · “${esc(r.message)}”` : ''}</small></div>
-        <button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}">Accept</button></div>`).join('') : '<p class="muted pad">No pending invitations.</p>';
+        <button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}" data-pid="${esc(r.project_id || '')}">Accept</button></div>`).join('') : '<p class="muted pad">No pending invitations.</p>';
     } catch (e) { box.innerHTML = errBox(e); }
   };
-  box.onclick = async e => { const b = e.target.closest('[data-acc],[data-dec]'); if (!b) return; b.disabled = true; try { await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); toast(b.dataset.acc ? 'Accepted — it’s in the Shared tab' : 'Declined'); load(); updateBadge(); onChange?.(); } catch (err) { b.disabled = false; toast(friendly(err.message)); } };
+  box.onclick = async e => { const b = e.target.closest('[data-acc],[data-dec]'); if (!b) return; b.disabled = true; try { const res = await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); if (res === 'already_answered') toast('You already answered this invitation'); else if (b.dataset.acc) acceptedToast(b.dataset.pid); else toast('Declined'); load(); updateBadge(); onChange?.(); } catch (err) { b.disabled = false; toast(friendly(err.message)); } };
   load();
 }
 

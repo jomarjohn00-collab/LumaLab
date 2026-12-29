@@ -1,5 +1,5 @@
 // Home, Projects, Effects browser, Mastering and Settings screens.
-import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, fmtDb } from './dom.js';
+import { $, $$, esc, icon, toast, sheet, prompt, confirmDlg, fmtDate, fmtTime, fmtDb, pickFiles } from './dom.js';
 import { app, openProject, newProject, saveProject, commit, changed, track, restoreVersion, engineOpts } from '../state.js';
 import { store, audioRecord } from '../store/db.js';
 import { engine } from '../audio/engine.js';
@@ -41,7 +41,7 @@ export async function mountHome(el) {
     <section class="quick">
       <button class="qa glass" data-q="record"><span class="qa-ic rec">${icon('mic')}</span><b>${t('Record vocals')}</b><small>${t('New session, ready to record')}</small></button>
       <button class="qa glass" data-q="beat"><span class="qa-ic">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
-      <label class="qa glass"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')} · MP4 too</small><input type="file" accept="${MEDIA_ACCEPT}" hidden data-q="import"></label>
+      <button class="qa glass" data-q="import"><span class="qa-ic">${icon('upload')}</span><b>${t('Import audio')}</b><small>${t('Start from a file')} · MP4/MOV/WebM too</small></button>
       <button class="qa glass" data-q="master"><span class="qa-ic">${icon('master')}</span><b>${t('Master a song')}</b><small>${t('Import & master a track')}</small></button>
     </section>
     <div data-homefeed></div>
@@ -52,6 +52,9 @@ export async function mountHome(el) {
   </div>`;
   el.onclick = async e => {
     const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard],[data-take],[data-droptake]'); if (!b || b.tagName === 'INPUT') return;
+    // 1.7.6: Import audio / Master a song are real buttons; the file picker opens right inside the tap (before any await)
+    if (b.dataset.q === 'import') return importIntoNewProject(pickFiles({ accept: MEDIA_ACCEPT, multiple: true }));
+    if (b.dataset.q === 'master') return masterASong(pickFiles({ accept: MEDIA_ACCEPT }));
     if (b.dataset.droptake) { if (await confirmDlg('Discard recording?', 'The unfinished recording is deleted.', { ok: 'Discard', danger: true })) { await store.clearTake(b.dataset.droptake); mountHome(el); } return; }
     if (b.dataset.take) { await recoverTake(takes.find(t => t.take === b.dataset.take)); return; }
     if (b.dataset.goto) return go(b.dataset.goto);
@@ -60,10 +63,8 @@ export async function mountHome(el) {
     if (b.dataset.discard) { await store.clearRecovery(b.dataset.discard); mountHome(el); return; }
     const q = b.dataset.q;
     if (q === 'record') { await newProject(); commit('Add track', p => createTrack(p, 'audio', 'Vocals')); go('studio'); toast('Tap ● to start recording'); }
-    if (q === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); const b2 = createTrack(p, 'bass', 'Bass'); addPatternClip(p, b2.id, 'notes', 0); }); go('studio'); }
-    if (q === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
+    if (q === 'beat') return makeABeat({ bass: true });
   };
-  $('[data-q=import]', el).onchange = async e => { if (!e.target.files[0]) return; await newProject(e.target.files[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of e.target.files) await importAudioFile(f, { newTrack: true }); };
   // 1.6.9 Home music feed (published music; loads lazily, section by section)
   import('./feed.js').then(m => { const box = $('[data-homefeed]', el); if (box?.isConnected) m.mountHomeFeed(box); }).catch(err => console.warn('feed', err));
 }
@@ -86,12 +87,37 @@ async function recoverTake(t) {
 const projectCard = p => `<button class="pcard glass" data-open="${p.id}"><span class="pcard-art" style="--c:${p.tracks[0]?.color || 'var(--accent)'}">${icon('studio')}</span>
   <span class="pcard-meta"><b>${esc(p.name)}</b><small>${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'} · ${fmtTime(projectDuration(p), false)} · ${fmtDate(p.updated)}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span>${icon('chevron')}</button>`;
 
+/** 1.7.6: import audio / video files into a NEW project (the picker was opened by the caller, inside the tap) */
+export async function importIntoNewProject(filesP) {
+  const fs = await filesP; if (!fs.length) return false;
+  await newProject(fs[0].name.replace(/\.[^.]+$/, '').slice(0, 60) || 'Import'); go('studio');
+  for (const f of fs) await importAudioFile(f, { newTrack: true });
+  return true;
+}
+/** 1.7.6 "Master a song": pick the mix → new project with it → the Mastering sheet opens over the studio */
+export async function masterASong(filesP) {
+  const fs = await filesP; if (!fs.length) return false;
+  await newProject(`${fs[0].name.replace(/\.[^.]+$/, '').slice(0, 50) || 'Song'} (master)`); go('studio');
+  await importAudioFile(fs[0], { newTrack: true });
+  if (!app.project?.clips.some(c => c.kind === 'audio')) return false; // the import failed (it already said why)
+  const { masteringSheet } = await import('./projectflow.js');
+  masteringSheet();
+  return true;
+}
+/** 1.7.6 "Make a beat": a drum track and the Beat Maker open on it (not whichever panel was used last) */
+export async function makeABeat({ bass = false } = {}) {
+  await newProject('Beat');
+  commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); if (bass) { const b2 = createTrack(p, 'bass', 'Bass'); addPatternClip(p, b2.id, 'notes', 0); } app.selectedTrack = d.id; });
+  go('studio');
+  const { openBeatMaker } = await import('./studio.js'); openBeatMaker();
+}
+
 /** the red (+) Create button in the middle of the bottom bar: start something new, or publish what you made */
 export function openCreateSheet() {
   const s = sheet(`<div class="create-main">
     <button class="cm-big" data-c="audio"><span class="nt-ic" style="--c:var(--accent)">${icon('mic')}</span><b>${t('Record')}</b><small>${t('New vocal session')}</small></button>
     <button class="cm-big" data-c="beat"><span class="nt-ic" style="--c:#ffb020">${icon('drums')}</span><b>${t('Make a beat')}</b><small>${t('Drum machine + bass')}</small></button>
-    <label class="cm-big"><span class="nt-ic" style="--c:#8b5cff">${icon('importAudio')}</span><b>${t('Import audio')}</b><small>${t('Audio or video sound')}</small><input type="file" accept="${MEDIA_ACCEPT}" hidden multiple data-imp></label>
+    <button class="cm-big" data-c="import"><span class="nt-ic" style="--c:#8b5cff">${icon('importAudio')}</span><b>${t('Import audio')}</b><small>${t('Audio or video sound')}</small></button>
     <button class="cm-big" data-c="splitter"><span class="nt-ic" style="--c:#22c3e6">${icon('stems')}</span><b>${t('Splitter')}</b><small>${t('Vocals / instrumental')}</small></button>
   </div>
   <button class="cm-publish" data-c="publish"><span class="nt-ic" style="--c:var(--accent)">${icon('master')}</span><span><b>${t('Publish music')}</b><small>${t('Release a Studio project as a single, EP or album')}</small></span>${icon('chevron')}</button>
@@ -102,17 +128,18 @@ export function openCreateSheet() {
     <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
   </div>${app.project ? `<p class="small muted">Record, beat and import start a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+</b> in the Studio.</p>` : ''}`, { title: t('Create'), cls: 'create-sheet' });
   s.body.onclick = async e => {
-    const b = e.target.closest('[data-c]'); if (!b) return; s.close(); const c = b.dataset.c;
+    const b = e.target.closest('[data-c]'); if (!b) return; const c = b.dataset.c;
+    if (c === 'import') { const fp = pickFiles({ accept: MEDIA_ACCEPT, multiple: true }); s.close(); return importIntoNewProject(fp); } // picker first: it must open inside the tap
+    if (c === 'master') { const fp = pickFiles({ accept: MEDIA_ACCEPT }); s.close(); return masterASong(fp); }
+    s.close();
     if (c === 'audio') { await newProject(); commit('Add track', p => createTrack(p, 'audio', 'Vocals')); go('studio'); toast('Tap ● to start recording'); }
-    if (c === 'beat') { await newProject('Beat'); commit('Add drums', p => { const d = createTrack(p, 'drums', 'Drums'); addPatternClip(p, d.id, 'drums', 0); }); go('studio'); }
+    if (c === 'beat') return makeABeat();
     if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const tr = createTrack(p, c); addPatternClip(p, tr.id, 'notes', 0); }); go('studio'); }
-    if (c === 'master') { await newProject('Mastering'); go('studio'); setTimeout(() => $('#hidden-import')?.click(), 50); }
     if (c === 'splitter') go('splitter');
     if (c === 'publish') import('./publish.js').then(m => m.openPublish());
   };
   // importing audio/video INTO a new Studio project is a creation tool (to sing over, remix or master) — it can never be
   // published as-is: only a Studio render of a project can (see ui/publish.js)
-  $('[data-imp]', s.body).onchange = async e => { const fs = [...e.target.files]; s.close(); if (!fs.length) return; await newProject(fs[0].name.replace(/\.[^.]+$/, '')); go('studio'); for (const f of fs) await importAudioFile(f, { newTrack: true }); };
 }
 
 /* ---------------- Projects (library) ---------------- */

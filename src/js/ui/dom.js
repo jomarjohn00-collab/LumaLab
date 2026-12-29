@@ -123,7 +123,7 @@ export function toast(msg, ms = 2600) {
 /** bottom sheet; returns {el, close}. content is an HTML string or element */
 export function sheet(content, { title = '', full = false, onClose, cls = '' } = {}) {
   const wrap = h(`<div class="sheet-wrap"><div class="sheet-backdrop"></div><section class="sheet glass ${full ? 'full' : ''} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <header class="sheet-head"><h2>${esc(title)}</h2><button class="icon-btn sheet-close" aria-label="Close">${icon('x')}</button></header>
+    <header class="sheet-head"><h2>${esc(title)}</h2><button class="chip sheet-playing" data-sheet-stop title="Playback continues behind this window — tap to stop" aria-label="Stop playback">${icon('stop')}<span>Playing</span></button><button class="icon-btn sheet-close" aria-label="Close">${icon('x')}</button></header>
     <div class="sheet-body"></div></section></div>`);
   const body = $('.sheet-body', wrap);
   if (typeof content === 'string') body.innerHTML = content; else if (content) body.appendChild(content);
@@ -132,6 +132,7 @@ export function sheet(content, { title = '', full = false, onClose, cls = '' } =
   let closed = false;
   const close = () => { if (closed) return; closed = true; wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 220); onClose?.(); sheetStack.splice(sheetStack.indexOf(api), 1); };
   $('.sheet-backdrop', wrap).onclick = close; $('.sheet-close', wrap).onclick = close;
+  $('[data-sheet-stop]', wrap).onclick = () => document.dispatchEvent(new Event('lumalab:stop')); // 1.7.6: playback state is always visible
   const api = { el: wrap, body, close };
   sheetStack.push(api);
   return api;
@@ -139,17 +140,38 @@ export function sheet(content, { title = '', full = false, onClose, cls = '' } =
 export const sheetStack = [];
 export const closeTopSheet = () => { const s = sheetStack[sheetStack.length - 1]; if (s) { s.close(); return true; } return false; };
 
-/** popup menu anchored to an element: items [{label, icon, danger, action}] */
+/**
+ * 1.7.6: open the system file picker from a real button. Must be called synchronously inside the tap handler (before
+ * any await) so the browser / Android WebView allows it. Resolves with the chosen files ([] when cancelled).
+ */
+export function pickFiles({ accept = '', multiple = false } = {}) {
+  return new Promise(res => {
+    const inp = h(`<input type="file" hidden ${multiple ? 'multiple' : ''}>`); if (accept) inp.accept = accept;
+    let done = false; const finish = files => { if (done) return; done = true; inp.remove(); res(files); };
+    inp.onchange = () => finish([...(inp.files || [])]);
+    inp.addEventListener('cancel', () => finish([]));
+    document.body.appendChild(inp);
+    inp.click();
+  });
+}
+
+/** popup menu anchored to an element: items [{label, icon, danger, action}]. Closes on Escape and on any tap outside it
+ * (the tap still reaches what was tapped — 1.7.6) */
+export function closeMenus() { const m = document.querySelector('.popmenu'); if (!m) return false; m._close?.(); m.remove(); return true; }
 export function menu(anchor, items) {
-  document.querySelector('.popmenu')?.remove();
+  closeMenus();
   const m = h(`<div class="popmenu glass" role="menu">${items.map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`).join('')}</div>`);
   document.body.appendChild(m);
   const r = anchor.getBoundingClientRect(), mw = 220, mh = m.offsetHeight;
   let top = r.bottom + 6; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
   m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
-  const off = e => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('pointerdown', off, true); } };
-  setTimeout(() => document.addEventListener('pointerdown', off, true));
-  m.onclick = e => { const b = e.target.closest('button'); if (!b) return; m.remove(); document.removeEventListener('pointerdown', off, true); items[+b.dataset.i].action(); };
+  const unbind = () => { document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', key, true); };
+  const off = e => { if (!m.contains(e.target)) { m.remove(); unbind(); } };
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); m.remove(); unbind(); anchor.focus?.(); } };
+  m._close = unbind;
+  setTimeout(() => { document.addEventListener('pointerdown', off, true); document.addEventListener('keydown', key, true); });
+  m.onclick = e => { const b = e.target.closest('button'); if (!b) return; m.remove(); unbind(); items[+b.dataset.i].action(); };
+  m.querySelector('button')?.focus({ preventScroll: true });
 }
 
 export function prompt(title, value = '', { placeholder = '', ok = 'Save' } = {}) {

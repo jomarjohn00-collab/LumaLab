@@ -93,6 +93,7 @@ async def main():
                 await page.set_input_files('#hidden-import', wav); await page.wait_for_function(f"{J}.app.project.clips.length > {nc}", timeout=15000)
                 await page.evaluate(f"(()=>{{const a={J}.app; const c=a.project.clips.at(-1); a.selectedTrack=c.trackId; a.emit('change');}})()"); await page.wait_for_timeout(300)
                 await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.ap-sheet')
+                if not await page.locator('.ap-sheet .ap-switch.on').count(): await page.click('.ap-sheet [data-apon]'); await page.wait_for_timeout(100)  # 1.7.6: turned on by the user
                 tid = await page.evaluate(f"{J}.app.selectedTrack")
                 AP = f"{J}.app.project.tracks.find(t=>t.id==='{tid}').fx.find(f=>f.type==='autotune')"
                 ok(await page.evaluate(f"!!{AP} && {AP}.enabled"), 'AutoPitch added + sheet opened')

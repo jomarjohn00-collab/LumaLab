@@ -36,4 +36,6 @@ async def nav(page, view):
     sel = f'[data-nav={view}]'
     if not await page.locator(sel).is_visible() and await page.locator('.studio .st-back').count():
         await page.click('.studio .st-back'); await page.wait_for_timeout(250)
+    if not await page.locator(sel).is_visible():  # 1.7.6: the phone tab bar is Home · Library · Create · Studio · Account
+        await page.evaluate(f"window.__lumalab.app.emit('navigate', '{view}')"); await page.wait_for_timeout(250); return
     await page.click(sel)
