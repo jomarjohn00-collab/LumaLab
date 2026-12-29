@@ -5,6 +5,7 @@ import { renderPatternClip } from './instruments.js';
 import { metronomeTicks } from '../dsp/music.js';
 import { store } from '../store/db.js';
 import { atRate } from './rate.js';
+import { trackChain } from '../model/tune.js';
 
 export class Engine extends EventTarget {
   constructor() {
@@ -33,11 +34,12 @@ export class Engine extends EventTarget {
    */
   preSig(t, p = this.project) {
     const clips = p.clips.filter(c => c.trackId === t.id);
-    return JSON.stringify([t.fx, t.fxBlend ?? 1, clips, p.bpm, p.key, p.scale, this.ctx?.sampleRate || 0]);
+    return JSON.stringify([t.fx, t.tune || null, t.fxBlend ?? 1, clips, p.bpm, p.key, p.scale, this.ctx?.sampleRate || 0]);
   }
   preEligible(t, p = this.project) {
-    if (!t || t.type !== 'audio' || t.frozen || !t.fx?.some(f => f.enabled)) return false;
-    if (t.fx.some(f => f.enabled && (f.type === 'sidechain' || f.duck))) return false; // keyed by other tracks: stays live
+    const ch = trackChain(t || {});
+    if (!t || t.type !== 'audio' || t.frozen || !ch.some(f => f.enabled)) return false;
+    if (ch.some(f => f.enabled && (f.type === 'sidechain' || f.duck))) return false; // keyed by other tracks: stays live
     const clips = p.clips.filter(c => c.trackId === t.id && c.kind === 'audio'); if (!clips.length) return false;
     return Math.max(...clips.map(c => c.start + c.duration)) < 600; // at most 10 minutes per pre-rendered track
   }

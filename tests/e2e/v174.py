@@ -52,7 +52,7 @@ async def main():
 
         # ---------- 1-4 Smooth FX playback ----------
         await ev(f"""async () => {{ const S = await import('./js/state.js'), E = await import('./js/model/effects-def.js');
-          S.commit('AutoPitch + reverb', p => {{ const t = p.tracks.find(t => t.id === '{vid}'); t.fx = [E.newFx('autotune', {{ strength: 1, speed: 10, key: 9, scale: 'major' }}), E.newFx('reverb', {{ mix: 0.25 }})]; }}); }}""")
+          S.commit('AutoPitch + reverb', p => {{ const t = p.tracks.find(t => t.id === '{vid}'); t.tune = {{ enabled: true, mode: 'classic', strength: 1, key: 9, scale: 'major' }}; t.fx = [E.newFx('reverb', {{ mix: 0.25 }})]; /* 1.7.6: Tune lives in track.tune */ }}); }}""")
         live0 = await ev(f"{J}.engine.isPrerendered('{vid}')")
         await page.wait_for_function(f"{J}.engine.isPrerendered('{vid}')", timeout=20000)
         st = await ev(f"(() => {{ const e = {J}.engine, s = e.graph.strip('{vid}'); return {{ inst: s.chain.instances.length, lat: e.graph.trackLatency('{vid}'), mlat: e.graph.trackLatency('{bid}'), beat: e.isPrerendered('{bid}') }}; }})()")

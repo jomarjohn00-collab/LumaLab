@@ -3,6 +3,7 @@ import { History, createProject, uid } from './model/project.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
 import { bt, resolveLatencyHint } from './audio/bluetooth.js';
+import { separateTune } from './model/tune.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
@@ -53,6 +54,7 @@ export function commit(label, fn, { render = true } = {}) {
 
 /** call after any change (already in history or not undoable, e.g. slider drags) */
 export function changed({ render = true } = {}) {
+  if (app.project) separateTune(app.project); // 1.7.6: an effect list can never carry the tuner (Tune lives in track.tune)
   app.dirty = true; app._edits = (app._edits || 0) + 1; // 1.7.6: edit counter — a save only marks clean what it saved
   engine.project = app.project;
   engine.sync();
@@ -129,6 +131,7 @@ export async function discardToSavedPoint() {
 export async function openProject(p) {
   if (app.project && app.dirty) await saveProject({ quiet: true });
   await engine.init(engineOpts());
+  separateTune(p); // 1.7.6: AutoPitch saved as an effect (1.7.5 and older) becomes the track's Tune
   app.project = p; app.history.reset(); app.dirty = false; markSavedPoint();
   app.readOnly = false; app.canEditTrack = () => true; app.canEditProject = true; // set again by the collaboration strip for shared projects
   try { const r = JSON.parse(localStorage.getItem('lumalab.recent') || '[]').filter(x => x.id !== p.id); r.unshift({ id: p.id, at: Date.now() }); localStorage.setItem('lumalab.recent', JSON.stringify(r.slice(0, 20))); } catch { }

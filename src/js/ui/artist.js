@@ -462,13 +462,13 @@ export async function privacySheet(onSaved) {
   try { mine = (await people.mine()).profile; st = await artists.settings(); } catch (e) { return toast(friendly(e.message)); }
   const priv = mine.visibility === 'followers' && st.follow_policy === 'approval';
   const s = sheet(`<form class="dlg" data-f>
-    <label class="switch-row"><span><b>Private account</b><small class="muted">Only approved followers see your music, projects and activity. You approve each follow request.</small></span><span class="switch"><input type="checkbox" name="private" ${priv ? 'checked' : ''}><span></span></span></label>
+    <label class="switch-row"><span><b>Private account</b><small class="muted">Only approved followers see your music, projects and activity. You approve each follow request.</small></span><span class="switch"><input type="checkbox" role="switch" name="private" ${priv ? 'checked' : ''}><span></span></span></label>
     <label class="ctl"><span>Who can see my profile</span><select class="field" name="visibility">${[['public', 'Everyone'], ['followers', 'Followers only'], ['private', 'Only me']].map(([v, l]) => `<option value="${v}" ${mine.visibility === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="ctl"><span>Who can follow me</span><select class="field" name="follow_policy">${FOLLOW_POLICIES.map(([v, l]) => `<option value="${v}" ${st.follow_policy === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <label class="ctl"><span>Who can invite me to projects</span><select class="field" name="invite_policy">${[['everyone', 'Everyone'], ['following', 'People I follow'], ['nobody', 'Nobody']].map(([v, l]) => `<option value="${v}" ${mine.invite_policy === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="small muted">LumaLab has no direct messages: people you collaborate with talk in each project's chat, which only project members can use.</p>
     <h4>Visible on my profile</h4>
-    ${[['show_projects', 'Projects, production work and portfolio'], ['show_followers', 'My follower and following lists'], ['show_activity', 'Recent activity']].map(([k, l]) => `<label class="switch-row"><span>${l}</span><span class="switch"><input type="checkbox" name="${k}" ${st[k] !== false ? 'checked' : ''}><span></span></span></label>`).join('')}
+    ${[['show_projects', 'Projects, production work and portfolio'], ['show_followers', 'My follower and following lists'], ['show_activity', 'Recent activity']].map(([k, l]) => `<label class="switch-row"><span>${l}</span><span class="switch"><input type="checkbox" role="switch" name="${k}" ${st[k] !== false ? 'checked' : ''}><span></span></span></label>`).join('')}
     <p class="small muted">Your e-mail address is never shown on your profile. Follower counts always show the real number.</p>
     <h4>Blocked accounts</h4><div class="plist" data-blocked><p class="muted small">Loading…</p></div>
     <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">Save</button></div></form>`, { title: 'Privacy' });
@@ -503,7 +503,7 @@ export function itemSheet(item, onSaved) {
       <label class="ctl"><span>Release date</span><input class="field" type="date" name="released_on" value="${esc(item.released_on || '')}"></label></div>
     <div class="two"><label class="ctl" data-credit><span>Your role / credit</span><input class="field" name="credit_role" maxlength="60" value="${esc(item.credit_role || '')}" placeholder="Producer, mixing, vocals…"></label>
       <label class="ctl"><span>Link (optional)</span><input class="field" name="url" inputmode="url" value="${esc(item.url || '')}" placeholder="https://"></label></div>
-    <label class="switch-row"><span>Show on my profile</span><span class="switch"><input type="checkbox" name="is_public" ${item.is_public === false ? '' : 'checked'}><span></span></span></label>
+    <label class="switch-row"><span>Show on my profile</span><span class="switch"><input type="checkbox" role="switch" name="is_public" ${item.is_public === false ? '' : 'checked'}><span></span></span></label>
     <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">${isNew ? 'Publish' : 'Save'}</button></div></form>`, { title: isNew ? (item.kind === 'track' ? 'Publish a song' : 'Add to profile') : 'Edit' });
   const f = $('[data-f]', s.body);
   const sync = () => { $('[data-audio]', f).hidden = !['beat_collection', 'composition', 'production'].includes(f.kind.value); };
@@ -577,7 +577,7 @@ async function badgeAdminSheet(p, priv, onChange) {
   const cats = ['authority', 'verified', 'community', 'specialty'];
   const s = sheet(`<p class="small muted">Badges for @${esc(p.username)}. ${priv.owner ? 'As the owner you can also appoint administrators, moderators and staff.' : 'Only the owner can appoint administrators, moderators and staff.'} The Founder badge belongs to the owner's account only.</p>
     ${cats.map(c => `<h4>${esc(BADGE_CATEGORIES[c])}</h4><div class="bdg-admin">${Object.keys(BADGES).filter(k => BADGES[k][1] === c).map(k => {
-      const ok = canGrant(k, priv); return `<label class="bdg-opt ${ok ? '' : 'locked'}">${badgeSvg(k)}<span>${esc(badgeName(k))}</span><span class="switch"><input type="checkbox" data-b="${k}" ${held.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}><span></span></span></label>`;
+      const ok = canGrant(k, priv); return `<label class="bdg-opt ${ok ? '' : 'locked'}">${badgeSvg(k)}<span>${esc(badgeName(k))}</span><span class="switch"><input type="checkbox" role="switch" data-b="${k}" ${held.has(k) ? 'checked' : ''} ${ok ? '' : 'disabled'}><span></span></span></label>`;
     }).join('')}</div>`).join('')}`, { title: 'Manage badges', full: true });
   s.body.onchange = async e => {
     const i = e.target.closest('[data-b]'); if (!i) return; i.disabled = true;

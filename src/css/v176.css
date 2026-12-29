@@ -37,3 +37,54 @@ body.studio-max .studio { padding-left: var(--safe-l); padding-right: var(--safe
 
 /* ---------- screen-reader spacing helper ---------- */
 .sr-only { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---------- 1.7.6 LumaTune panel (track.tune — separate from the FX rack) ---------- */
+.tune-panel { display: grid; gap: 12px; }
+.tune-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tune-trk .dd select { max-width: 42vw; }
+.tune-modes { display: flex; gap: 8px; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+.tune-modes .vs-btn { width: 62px; min-height: 44px; }
+.tune-modes .vs-btn.on .vs-ic { background: var(--accent, #7C6CFF); color: #fff; border-color: var(--accent, #7C6CFF); box-shadow: 0 0 18px color-mix(in srgb, var(--accent, #7C6CFF) 55%, transparent); }
+.tune-desc { text-align: center; margin: -4px 0 0; }
+.tune-mid { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+.tune-mid .tune-knob { width: 140px; height: 140px; }
+.tune-ks { display: grid; gap: 8px; }
+@media (max-width: 380px) { .tune-mid { grid-template-columns: 1fr; } }
+.tune-keys { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
+.tune-keys .tk { min-height: 48px; border-radius: 8px; border: 1px solid var(--glass-border, rgba(255,255,255,.12)); background: #202532; color: #8C93A5; font-size: calc(11px * var(--fs, 1)); padding: 0; transition: box-shadow .15s, background .15s; }
+.tune-keys .tk.blk { background: #12151c; }
+.tune-keys .tk.lit { color: #F2F4F8; background: color-mix(in srgb, var(--accent, #7C6CFF) 38%, #202532); border-color: color-mix(in srgb, var(--accent, #7C6CFF) 70%, transparent); }
+.tune-keys .tk.sung { box-shadow: 0 0 0 2px #fff, 0 0 16px var(--accent, #7C6CFF); color: #fff; }
+.tune-meter { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+.tune-meter .tm-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.tune-meter .tm-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #2DD4BF, #A3E635); transition: width .06s linear; }
+.tune-meter .tm-bar i.hot { background: linear-gradient(90deg, #2DD4BF, #FF5A4E); }
+.tool .tune-badge { display: none; font-style: normal; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 6px; background: var(--accent, #7C6CFF); color: #fff; margin-left: 4px; }
+.tool.on .tune-badge { display: inline-block; }
+.pfx-at.tune-link { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; color: inherit; flex-wrap: wrap; min-height: 48px; }
+.pfx-at.tune-link small { flex: 1 1 100%; }
+html[data-theme="light"] .tune-keys .tk { background: #fff; color: #5b6170; }
+html[data-theme="light"] .tune-keys .tk.blk { background: #e6e8ef; }
+html[data-theme="light"] .tune-keys .tk.lit { color: #12141A; }
+
+/* ---------- 1.7.6 clip edits: processing overlay + green Success bar ---------- */
+.clip.clip-busy { pointer-events: none; }
+.clip.clip-busy::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: rgba(12,14,20,.55) linear-gradient(90deg, transparent, rgba(124,108,255,.35), transparent) 0 0 / 50% 100% no-repeat; animation: clipbusy 1s linear infinite; }
+@keyframes clipbusy { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+.success-bar { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 20px); opacity: 0; z-index: 9999; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 22px; background: #1f9d55; color: #fff; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.35); transition: transform .2s, opacity .2s; pointer-events: none; }
+.success-bar.on { transform: translate(-50%, 0); opacity: 1; }
+.success-bar svg { width: 18px; height: 18px; }
+.cm-speed .chip { min-width: 56px; min-height: 40px; font-weight: 700; }
+
+/* ---------- 1.7.6 Mastering screen: back button, the main four, bypass ---------- */
+.m-head { display: flex; align-items: center; gap: 10px; }
+.m-head h1 { margin: 0; }
+.m-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 10px; }
+.m-qbtn { min-height: 64px; border-radius: 16px; border: 1px solid var(--glass-border, rgba(255,255,255,.12)); background: linear-gradient(160deg, color-mix(in srgb, var(--accent, #7C6CFF) 14%, #161A23), #161A23); color: inherit; display: grid; place-content: center; gap: 2px; }
+.m-qbtn small { color: var(--muted, #8C93A5); font-size: calc(11px * var(--fs, 1)); }
+.m-qbtn.on { border-color: var(--accent, #7C6CFF); box-shadow: 0 0 18px color-mix(in srgb, var(--accent, #7C6CFF) 45%, transparent); }
+html[data-theme="light"] .m-qbtn { background: #fff; }
+.m-bypass-row { align-items: center; margin-bottom: 10px; }
+.m-more summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; }
+.sw-update { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 9999; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; }
+.sw-update span { flex: 1; }

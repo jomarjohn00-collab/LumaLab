@@ -5,7 +5,7 @@ import { store, audioRecord } from '../store/db.js';
 import { engine } from '../audio/engine.js';
 import { createProject, createTrack, projectDuration, audioIdsOf, uid, addPatternClip, addAudioClip } from '../model/project.js';
 import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS, CHAIN_CATEGORIES, exportPresets, importPresets } from '../model/effects-def.js';
-import { MASTERING_PRESETS, LUFS_TARGETS } from '../model/mastering-def.js';
+import { MASTERING_PRESETS, LUFS_TARGETS, MASTER_QUICK } from '../model/mastering-def.js';
 import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset, addCustom } from './fxpanel.js';
 import { exportCustomFx, importCustomFx } from '../model/custom-fx.js';
 import { importAudioFile, autoLatencyMs } from './studio.js';
@@ -289,7 +289,7 @@ export function mountEffectsClassic(el) {
     <section id="cat-presets"><h2>Preset library</h2><p class="small muted">Complete effect chains by genre — applying one replaces the track's current chain (undo is available).</p>
       ${Object.entries(CHAIN_CATEGORIES).map(([cat, names]) => { const l = names.filter(n => !q || (n + ' ' + cat).toLowerCase().includes(ql)); return l.length ? `<h3 class="small muted">${esc(cat)}</h3><div class="fx-grid">${l.map(n => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">${esc(cat)}</span><b>${esc(n)}</b><small>${CHAIN_PRESETS[n].map(([t]) => EFFECTS[t].name).join(' → ')}</small></button><span class="tile-acts"><button class="icon-btn sm" data-preview="preset:${esc(n)}" aria-label="Preview ${esc(n)}">${icon('play')}</button></span></div>`).join('')}</div>` : ''; }).join('')}
       ${(() => { const inCat = new Set(Object.values(CHAIN_CATEGORIES).flat()), rest = Object.keys(CHAIN_PRESETS).filter(n => !inCat.has(n) && (!q || n.toLowerCase().includes(ql))); return rest.length ? `<h3 class="small muted">More</h3><div class="fx-grid">${rest.map(n => `<div class="fx-tile glass preset"><button class="fx-add" data-preset="${esc(n)}"><span class="tag">Preset</span><b>${esc(n)}</b><small>${CHAIN_PRESETS[n].map(([t]) => EFFECTS[t].name).join(' → ')}</small></button></div>`).join('')}</div>` : ''; })()}</section>
-    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'vocal' ? `<p class="small muted">AutoPitch presets: ${Object.keys(AUTOTUNE_PRESETS).join(', ')} — pick them inside the AutoTune effect.</p>` : ''}</section>` : ''; }).join('')}
+    ${FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && !d.hidden && match(k, d)); return items.length ? `<section id="cat-${c.id}"><h2>${esc(c.name)}</h2><p class="small muted">${esc(c.desc)}</p><div class="fx-grid">${items.map(tile).join('')}</div>${c.id === 'vocal' ? '<p class="small muted">Pitch correction is LumaTune: open a project and tap Tune in the studio tool row.</p>' : ''}</section>` : ''; }).join('')}
   </div>`;
   const s = $('[data-search]', el);
   s.oninput = () => { el.dataset.q = s.value; const pos = s.selectionStart; mountEffects(el); const n = $('[data-search]', el); n.focus(); n.setSelectionRange(pos, pos); };
@@ -347,15 +347,17 @@ export function mountMastering(el) {
   const m = app.project.mastering;
   if (mres && mres.projectId !== app.project.id) mres = null;
   el.innerHTML = `<div class="mastering">
-    <div class="sec-head"><h1>Mastering</h1><span class="muted small">${esc(app.project.name)}</span></div>
-    <div class="m-presets">${Object.entries(MASTERING_PRESETS).map(([n, p]) => `<button class="m-preset glass ${m.preset === n ? 'on' : ''}" data-preset="${esc(n)}"><span class="m-glyph" aria-hidden="true">${MGLYPH[n] || '◆'}</span><b>${esc(n)}</b><small>${esc(p.desc)}</small></button>`).join('')}</div>
+    <div class="sec-head m-head"><button class="icon-btn" data-mback aria-label="Back to the studio" title="Back to the studio">${icon('back')}</button><h1>Mastering</h1><span class="muted small">${esc(app.project.name)} · full mix</span></div>
+    <div class="m-quick" role="radiogroup" aria-label="Main masters">${MASTER_QUICK.map(n => `<button class="m-qbtn ${m.preset === n ? 'on' : ''}" data-mquick="${n}" role="radio" aria-checked="${m.preset === n}"><b>${n}</b><small>${MASTERING_PRESETS[n].target} LUFS</small></button>`).join('')}</div>
+    <div class="row-gap m-bypass-row"><button class="chip ${engine.graph?.masterBypass ? 'on' : ''}" data-mbypass aria-pressed="${!!engine.graph?.masterBypass}">${icon('power')} Bypass</button><span class="small muted">Hear the mix without mastering (the setting stays). Mastering only processes the full mix at the very end — it never changes a track's Tune or FX.</span></div>
+    <details class="m-more" ${MASTER_QUICK.includes(m.preset) ? "" : "open"}><summary class="small">All mastering presets</summary><div class="m-presets">${Object.entries(MASTERING_PRESETS).map(([n, p]) => `<button class="m-preset glass ${m.preset === n ? 'on' : ''}" data-preset="${esc(n)}"><span class="m-glyph" aria-hidden="true">${MGLYPH[n] || '◆'}</span><b>${esc(n)}</b><small>${esc(p.desc)}</small></button>`).join('')}</div></details>
     <div class="glass pad-box">
       <div class="row-gap auto-row"><button class="btn" data-auto>${icon('sparkle')} Automatic mastering</button><span class="small muted" data-autowhy>Analyzes your mix's tonal balance and dynamics, then picks a preset.</span></div>
       <div class="seg-tabs">${[['Light', 25], ['Normal', 50], ['Heavy', 85]].map(([l, v]) => `<button class="chip ${Math.abs(m.intensity - v) < 13 ? 'on' : ''}" data-mint="${v}">${l}</button>`).join('')}</div>
       <label class="ctl"><span>Intensity <b id="m-int">${m.intensity}</b></span><input type="range" min="0" max="100" step="1" value="${m.intensity}" data-int></label>
       <div class="two"><label class="ctl"><span>Loudness target</span><select class="field" data-target>${LUFS_TARGETS.map(([v, l]) => `<option value="${v}" ${m.targetLufs === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>True-peak ceiling</span><select class="field" data-ceil>${[-0.3, -0.5, -1, -1.5, -2].map(v => `<option value="${v}" ${m.ceilingDb === v ? 'selected' : ''}>${v} dBTP</option>`).join('')}</select></label></div>
-      <label class="switch"><input type="checkbox" data-enabled ${m.enabled ? 'checked' : ''}><span></span>Mastering on — in the studio and in exports (your track FX stay on)</label>
+      <label class="switch"><input type="checkbox" role="switch" data-enabled ${m.enabled ? 'checked' : ''}><span></span>Mastering on — in the studio and in exports (your track FX stay on)</label>
       <p class="small muted" data-mgain>${m.enabled ? (Number.isFinite(m.gainDb) ? `Live loudness gain ${m.gainDb >= 0 ? '+' : ''}${(+m.gainDb).toFixed(1)} dB (measured), limiter at ${m.ceilingDb} dB.` : 'Live loudness gain not measured yet — tap Master preview.') : 'Off: the studio plays your mix with its track and master FX only.'}</p>
       <button class="btn primary wide" data-run>${icon('wand')} Master preview</button>
       <div class="progress" hidden><i></i><span></span></div>
@@ -377,17 +379,21 @@ export function mountMastering(el) {
   };
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mback !== undefined) { abStop(); return go('studio'); }
+    if (b.dataset.mbypass !== undefined) { await engine.init(); const on = !engine.graph?.masterBypass; engine.graph?.setMasteringBypass(on, app.project); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); return toast(on ? 'Mastering bypassed' : 'Mastering on', 1200); }
+    if (b.dataset.mquick) { const n = b.dataset.mquick; save(`Master ${n}`, ms => { ms.preset = n; ms.targetLufs = MASTERING_PRESETS[n].target; ms.ceilingDb = -1; ms.enabled = true; }); return mountMastering(el); }
     if (b.dataset.preset) { save('Mastering preset', ms => { ms.preset = b.dataset.preset; ms.targetLufs = MASTERING_PRESETS[b.dataset.preset].target; }); return mountMastering(el); }
     if (b.dataset.run !== undefined) return runMaster(el);
     if (b.dataset.automix !== undefined) return import('./automix.js').then(x => x.openAutoMix());
     if (b.dataset.mint) { save('Mastering intensity', ms => (ms.intensity = +b.dataset.mint)); return mountMastering(el); }
     if (b.dataset.auto !== undefined) {
       b.disabled = true; $('[data-autowhy]', el).textContent = 'Analyzing your mix…';
-      try { const mix = await renderMix(app.project, { sampleRate: 44100, mastering: 'off', limiter: false }); const s = await suggestMastering(mix); save('Automatic mastering', ms => { ms.preset = s.preset; ms.intensity = s.intensity; ms.targetLufs = MASTERING_PRESETS[s.preset].target; ms.enabled = true; }); mountMastering(el); $('[data-autowhy]', el).textContent = `${s.preset} · ${s.intensity}: ${s.why}`; return runMaster(el); }
+      try { const mix = await renderMix(app.project, { sampleRate: engine.ctx?.sampleRate || 48000, mastering: 'off', limiter: false }); const s = await suggestMastering(mix); save('Automatic mastering', ms => { ms.preset = s.preset; ms.intensity = s.intensity; ms.targetLufs = MASTERING_PRESETS[s.preset].target; ms.enabled = true; }); mountMastering(el); $('[data-autowhy]', el).textContent = `${s.preset} · ${s.intensity}: ${s.why}`; return runMaster(el); }
       catch (err) { toast(err.message); b.disabled = false; $('[data-autowhy]', el).textContent = ''; }
       return;
     }
     if (b.dataset.ab) return abToggle(el, b.dataset.ab);
+    if (b.dataset.abmatch !== undefined) { abState.match = !abState.match; abApply(); $('#m-result', el).innerHTML = resultHtml(mres); return; }
     if (b.dataset.abplay !== undefined) return abPlay(el);
     if (b.dataset.mexp) return exportMastered(b.dataset.mexp);
   };
@@ -398,7 +404,8 @@ const resultHtml = r => `<div class="m-stats">
     <div class="arrow">→</div>
     <div class="after"><small>After (B)</small><b>${fmtDb(r.after.lufs)} LUFS</b><span>${fmtDb(r.after.truePeakDb)} dBTP</span></div></div>
   <div class="ab"><button class="btn primary" data-abplay>${icon(abState.playing ? 'stop' : 'play')}<span>${abState.playing ? 'Stop' : 'Play'}</span></button>
-    <div class="seg glass"><button data-ab="A" class="${abState.which === 'A' ? 'on' : ''}">A · Original</button><button data-ab="B" class="${abState.which === 'B' ? 'on' : ''}">B · Mastered</button></div></div>
+    <div class="seg glass"><button data-ab="A" class="${abState.which === 'A' ? 'on' : ''}">A · Original</button><button data-ab="B" class="${abState.which === 'B' ? 'on' : ''}">B · Mastered</button></div>
+    <button class="chip ${abState.match !== false ? 'on' : ''}" data-abmatch aria-pressed="${abState.match !== false}" title="loudness-matched A/B: B is turned down by the mastering loudness gain so you compare the sound, not the volume">Match loudness</button></div>
   <p class="small muted">${esc(r.preset)} · intensity ${r.intensity} · gain ${r.gainDb >= 0 ? '+' : ''}${r.gainDb.toFixed(1)} dB before limiting</p>
   <div class="row-gap"><button class="btn ghost sm" data-mexp="wav">${icon('download')} Export WAV</button><button class="btn ghost sm" data-mexp="mp3">${icon('download')} Export MP3</button></div>`;
 
@@ -428,13 +435,15 @@ function remeasure(el) {
 }
 
 /** A/B is the live studio graph: A bypasses only the mastering stage, B is mastered — the track FX play in both */
-function abStop() { if (abState.playing) engine.stop(); engine.graph?.setMasteringBypass(false, app.project); abState.playing = false; }
+function abStop() { if (abState.playing) engine.stop(); engine.graph?.setMasteringBypass(false, app.project, { matchDb: 0 }); abState.playing = false; }
+/** loudness-matched A/B (default on): B plays turned down by the measured loudness gain, so A and B are equally loud */
+function abApply() { const g = abState.match !== false && Number.isFinite(mres?.gainDb) ? Math.max(0, mres.gainDb) : 0; engine.graph?.setMasteringBypass(abState.which === 'A', app.project, { matchDb: g }); }
 async function abPlay(el) {
   if (!mres) return;
   if (abState.playing) abStop();
   else {
     await engine.init(); await engine.resume();
-    engine.graph.setMasteringBypass(abState.which === 'A', app.project);
+    abApply();
     await engine.play(engine.pos); abState.playing = true;
     const h = () => { if (!engine.playing) { abState.playing = false; engine.removeEventListener('transport', h); const box = $('#m-result', el); if (box && mres) box.innerHTML = resultHtml(mres); } };
     engine.addEventListener('transport', h);
@@ -443,7 +452,7 @@ async function abPlay(el) {
 }
 function abToggle(el, which) {
   abState.which = which;
-  engine.graph?.setMasteringBypass(which === 'A', app.project);
+  abApply();
   $('#m-result', el).innerHTML = resultHtml(mres);
 }
 async function exportMastered(format) {
@@ -467,7 +476,7 @@ export async function mountSettings(el) {
       <label class="ctl"><span>${t('Font size')}</span><select class="field" data-fontsize>${[['s', 'Small'], ['m', 'Default'], ['l', 'Large'], ['xl', 'Extra large']].map(([v, l]) => `<option value="${v}" ${st.fontSize === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <div class="two"><label class="ctl"><span>${t('Studio layout')}</span><select class="field" data-layout>${[['compact', 'Compact (more tracks on screen)'], ['standard', 'Standard'], ['large', 'Large (big touch targets)']].map(([v, l]) => `<option value="${v}" ${st.layout === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="ctl"><span>${t('Reduced motion')}</span><select class="field" data-rmotion>${[['auto', 'Follow system'], ['on', 'On'], ['off', 'Off']].map(([v, l]) => `<option value="${v}" ${st.reducedMotion === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-      <label class="switch"><input type="checkbox" data-inspector ${st.inspector !== false ? 'checked' : ''}><span></span>Tablet/desktop: show the docked mixer & effects panel beside the timeline</label>
+      <label class="switch"><input type="checkbox" role="switch" data-inspector ${st.inspector !== false ? 'checked' : ''}><span></span>Tablet/desktop: show the docked mixer & effects panel beside the timeline</label>
       <label class="ctl"><span>${t('Language')}</span><select class="field" data-lang>${LANGS.map(([v, l]) => `<option value="${v}" ${st.language === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="ctl"><span>${t('Accent color')} <small class="muted">— used everywhere: buttons, knobs, meters, waveforms</small></span><div class="accent-presets">${ACCENT_PRESETS.map(([n, c]) => `<button class="acc-p ${normHex(st.accent) === c ? 'on' : ''}" style="--c:${c}" data-accent="${c}" aria-pressed="${normHex(st.accent) === c}"><i></i><span>${esc(n)}${c === '#f31b2c' ? ' <small class="muted">(default)</small>' : ''}</span></button>`).join('')}</div>
         <div class="acc-custom"><label class="swatch custom" title="Any color"><input type="color" value="${normHex(st.accent) || '#f31b2c'}" data-accent-custom aria-label="Pick any color"></label><input class="field sm mono" value="${esc(normHex(st.accent) || '')}" maxlength="7" data-accent-hex aria-label="Hex color" placeholder="#RRGGBB"><button class="btn ghost sm" data-accent="#f31b2c">Reset to LumaLab default</button></div>
@@ -485,7 +494,7 @@ export async function mountSettings(el) {
       <label class="ctl"><span>Latency compensation <b id="lat-v">${st.latencyMs ?? autoLatencyMs()} ms${st.latencyMs == null ? ' (auto)' : ''}</b></span><input type="range" min="0" max="400" step="1" value="${st.latencyMs ?? autoLatencyMs()}" data-lat></label>
       <div class="row-gap"><button class="btn ghost sm" data-latauto>Use auto estimate</button></div>
       <p class="small muted">Recorded takes are shifted earlier by this amount so they line up with the beat. If your vocals sound late against the track, increase it.</p>
-      <label class="switch"><input type="checkbox" data-mon ${st.monitoring ? 'checked' : ''}><span></span>Monitor input while recording (headphones recommended)</label>
+      <label class="switch"><input type="checkbox" role="switch" data-mon ${st.monitoring ? 'checked' : ''}><span></span>Monitor input while recording (headphones recommended)</label>
     </section>
     <section class="glass pad-box"><h2>${t('Audio engine')}</h2>
       <div class="two"><label class="ctl"><span>Sample rate</span><select class="field" data-sr>${['auto', 44100, 48000].map(v => `<option value="${v}" ${String(st.sampleRate) === String(v) ? 'selected' : ''}>${v === 'auto' ? 'Device default' : v / 1000 + ' kHz'}</option>`).join('')}</select></label>
@@ -493,8 +502,8 @@ export async function mountSettings(el) {
       <p class="small muted" id="eng-info"></p>
     </section>
     <section class="glass pad-box"><h2>${t('Projects & export')}</h2>
-      <label class="switch"><input type="checkbox" data-smoothfx ${st.smoothFx !== false ? 'checked' : ''}><span></span>Smooth FX playback — tracks with AutoPitch / effects play a pre-rendered copy (no crackle, exact timing); edits switch back to live FX until the new copy is ready</label>
-      <label class="switch"><input type="checkbox" data-autosave ${st.autosave ? 'checked' : ''}><span></span>Autosave projects (crash-recovery snapshots are always kept)</label>
+      <label class="switch"><input type="checkbox" role="switch" data-smoothfx ${st.smoothFx !== false ? 'checked' : ''}><span></span>Smooth FX playback — tracks with AutoPitch / effects play a pre-rendered copy (no crackle, exact timing); edits switch back to live FX until the new copy is ready</label>
+      <label class="switch"><input type="checkbox" role="switch" data-autosave ${st.autosave ? 'checked' : ''}><span></span>Autosave projects (crash-recovery snapshots are always kept)</label>
       <p class="small muted">Storage used: ${est ? `${(est.usage / 1048576).toFixed(1)} MB of ${(est.quota / 1073741824).toFixed(1)} GB available` : 'unknown'}.</p>
       <button class="btn ghost sm" data-gc>Clean up unused recordings</button>
     </section>

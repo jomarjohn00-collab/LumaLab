@@ -161,6 +161,15 @@ async function boot() {
     onNativeInputsChanged(d => { const real = (d.devices || []).filter(x => x.isUsb || /usb|wired|headset_wired|line/i.test(x.typeName || '')); if (real.length) toast(d.event === 'added' ? `Audio input connected: ${real.map(x => x.name).join(', ')}` : `Audio input disconnected: ${real.map(x => x.name).join(', ')}`); });
   } else if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => { });
+    // 1.7.6: a new version took over — offer a reload (after saving) instead of silently running mixed old/new files
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || document.querySelector('.sw-update')) return;
+      const b = document.createElement('div'); b.className = 'sw-update glass'; b.setAttribute('role', 'status');
+      b.innerHTML = `<span>A new version of LumaLab is ready.</span><button class="btn primary sm" data-swreload>Reload</button><button class="icon-btn sm" data-swlater aria-label="Later">${icon('x')}</button>`;
+      document.body.appendChild(b);
+      b.onclick = async e => { if (e.target.closest('[data-swlater]')) return b.remove(); if (e.target.closest('[data-swreload]')) { if (app.project && app.dirty) await saveProject({ quiet: true }); location.reload(); } };
+    });
   }
   // audio interruptions (phone call, another app taking audio focus, iOS "interrupted" state): stop cleanly and resume later
   engine.addEventListener('statechange', () => {

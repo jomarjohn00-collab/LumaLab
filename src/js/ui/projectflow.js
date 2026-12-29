@@ -185,7 +185,7 @@ export function masteringSheet({ onApply } = {}) {
   const cur = { enabled: true, preset: QUICK_MASTERS.includes(orig.preset) ? orig.preset : 'Universal', intensity: orig.intensity ?? 50 };
   let applied = false, raf = 0, startedHere = false;
   const s = sheet(`<div class="mst">
-      <div class="mst-top"><label class="switch"><input type="checkbox" data-on ${cur.enabled ? 'checked' : ''}><span></span><b>Mastering</b></label><span class="spacer"></span>
+      <div class="mst-top"><label class="switch"><input type="checkbox" role="switch" data-on ${cur.enabled ? 'checked' : ''}><span></span><b>Mastering</b></label><span class="spacer"></span>
         <button class="btn ghost sm" data-reset>Reset</button><button class="btn ghost sm" data-eq>${icon('sliders')} EQ</button></div>
       <div class="mst-grid">${QUICK_MASTERS.map(k => `<button type="button" class="mst-tile ${k === cur.preset ? 'on' : ''}" data-p="${k}" title="${esc(MASTERING_PRESETS[k].desc)}">${tileSvg(k)}<span>${k}</span></button>`).join('')}</div>
       <p class="small muted" data-desc></p>

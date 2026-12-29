@@ -308,7 +308,7 @@ export const shares = {
  * offline help. See model/ai-help.js. */
 const AI_KEY = 'lumalab.ai.v1';
 export const aiSettings = {
-  get() { try { return { provider: 'auto', url: '', key: '', model: '', free: true, ...JSON.parse(localStorage.getItem(AI_KEY) || '{}') }; } catch { return { provider: 'auto', url: '', key: '', model: '', free: true }; } },
+  get() { try { return { provider: 'auto', url: '', key: '', model: '', free: false, ...JSON.parse(localStorage.getItem(AI_KEY) || '{}') }; } catch { return { provider: 'auto', url: '', key: '', model: '', free: false }; } }, // 1.7.6: the free public AI is opt-in
   set(patch) { const v = { ...this.get(), ...patch }; localStorage.setItem(AI_KEY, JSON.stringify(v)); edgeCache = null; return v; },
   clearKey() { return this.set({ key: '' }); },
 };
@@ -352,14 +352,14 @@ export async function aiStatus() {
   if (st.key) { const host = (() => { try { return new URL(st.url || 'https://openrouter.ai').host; } catch { return 'your provider'; } })(); return { ok: true, mode: 'key', online: true, model: st.model, text: `Using your own key (${host}${st.model ? ' · ' + st.model : ''}).` }; }
   const e = await edgeStatus();
   if (e.ok) return { ok: true, mode: 'edge', online: true, model: e.model, text: `Connected · ${e.text}` };
-  if (st.free !== false && (typeof navigator === 'undefined' || navigator.onLine !== false)) return { ok: true, mode: 'free', online: true, text: 'Free AI (no key needed — shared service, can be slow). Add your own key in AI settings for faster answers. Works offline for how-to questions too.' };
+  if (st.free === true && (typeof navigator === 'undefined' || navigator.onLine !== false)) return { ok: true, mode: 'free', online: true, text: 'Free AI (no key needed — shared service, can be slow). Add your own key in AI settings for faster answers. Works offline for how-to questions too.' };
   return { ok: true, mode: 'offline', online: false, text: 'Offline help — answers how-to questions about LumaLab. Connect to the internet or add an API key for full answers.' };
 }
 /** ask the assistant; falls back along the provider order and finally answers from the offline help */
 export async function askAI(task, question, context) {
   const m = await import('./model/ai-help.js');
   const st = aiSettings.get(), e = st.key || st.provider === 'offline' ? { ok: false } : await edgeStatus();
-  const order = m.providerOrder({ key: st.key, provider: st.provider, edge: e.ok, free: st.free !== false });
+  const order = m.providerOrder({ key: st.key, provider: st.provider, edge: e.ok, free: st.free === true });
   let lastErr = null;
   for (const p of order) {
     try {

@@ -37,7 +37,7 @@ export function openFxPanel(targetId) {
       <div class="vs-styles">${cur ? `<button class="vs-btn" data-style=""><span class="vs-ic">✕</span><small>Off</small></button>` : ''}${g.styles.map(x => `<button class="vs-btn ${x.name === cur ? 'on' : ''}" data-style="${esc(x.name)}" title="${esc(x.desc)}"><span class="vs-ic">${esc(x.name.slice(0, 1))}</span><small>${esc(x.name)}</small></button>`).join('')}</div>
     </section>`;
   };
-  const applyIntensity = (t, k) => { const st = findStyle(t.style?.name); if (!st) return; const c = styleChain(st, k, app.project);
+  const applyIntensity = (t, k) => { const st = findStyle(t.style?.name); if (!st) return; const c = styleChain(st, k, app.project).filter(f => f.type !== 'autotune'); // 1.7.6: Tune is not in the rack
     if (c.length !== t.fx.length || c.some((f, i) => f.type !== t.fx[i].type)) return false;
     c.forEach((f, i) => { Object.assign(t.fx[i].params, f.params); t.fx[i].enabled = f.enabled; }); t.style.intensity = k; return true; };
 
@@ -188,7 +188,7 @@ export function openPicker(targetId, cb) {
   const mine = app.settings.customFx || [];
   const s = sheet(`<div class="picker"><section><h3>My custom FX</h3><p class="small muted">Your own effects built from any of the 71 effects — free and unlimited.</p>
       <div class="fx-grid"><button class="fx-tile glass preset" data-newcustom><span class="tag">New</span><b>${icon('plus')} Build a custom FX</b><small>Stack, reorder and tweak effects, add macro knobs, save it with a name.</small></button>${mine.map(c => `<button class="fx-tile glass preset" ${c.color ? `style="--pc:${esc(c.color)}"` : ''} data-custom="${esc(c.name)}"><span class="tag">${esc(c.category || CUSTOM_TAG)}</span><b>${esc(c.name)}</b><small>${esc(c.desc || c.slots.map(x => EFFECTS[x.type]?.name || x.type).join(c.routing === 'parallel' ? ' + ' : ' → '))}</small></button>`).join('')}</div></section>${FX_CATEGORIES.map(c => `<section><h3>${esc(c.name)}</h3><p class="small muted">${esc(c.desc)}</p>
-      <div class="fx-grid">${Object.entries(EFFECTS).filter(([, d]) => d.category === c.id).map(([k, d]) => `<button class="fx-tile glass" data-type="${k}"><span class="tag">${esc(d.tag)}</span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></button>`).join('')}</div></section>`).join('')}</div>`, { title: 'Add effect', full: true });
+      <div class="fx-grid">${Object.entries(EFFECTS).filter(([, d]) => d.category === c.id && !d.hidden).map(([k, d]) => `<button class="fx-tile glass" data-type="${k}"><span class="tag">${esc(d.tag)}</span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></button>`).join('')}</div></section>`).join('')}</div>`, { title: 'Add effect', full: true });
   s.body.onclick = e => {
     if (e.target.closest('[data-newcustom]')) { s.close(); return import('./fxbuilder.js').then(m => m.openFxBuilder({ targetId, onDone: () => cb?.() })); }
     const c = e.target.closest('[data-custom]');

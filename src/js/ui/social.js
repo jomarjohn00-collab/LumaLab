@@ -268,7 +268,7 @@ export async function inviteSheet(p, { preselect = null } = {}) {
     </section>
     <section><h3>People you follow</h3><div class="plist" data-following><p class="muted small">Loading…</p></div></section>
     <section><h3>${icon('link')} Invite link</h3><div data-link><p class="muted small">Loading…</p></div></section>
-    <section><h3>Visibility</h3><label class="switch"><input type="checkbox" data-public><span></span>Show on my profile (anyone who can see your profile can listen and open a read-only copy)</label></section>` : ''}
+    <section><h3>Visibility</h3><label class="switch"><input type="checkbox" role="switch" data-public><span></span>Show on my profile (anyone who can see your profile can listen and open a read-only copy)</label></section>` : ''}
     <section><h3>Members</h3><div class="plist" data-members><p class="muted small">Loading…</p></div></section>
     ${isOwner ? `<section><h3>Pending invitations</h3><div class="plist" data-pending><p class="muted small">Loading…</p></div></section>
     <section><h3>Invite by email</h3><p class="small muted">For people who don't have a username yet: they see the invitation after signing in with this (verified) address.</p>

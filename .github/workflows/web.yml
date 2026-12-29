@@ -84,6 +84,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v175.py
       - name: v1.7.5 FX audit (every effect + mastering preset renders, changes the sound and differs from every other)
         run: SHOTS=shots python tests/e2e/v175_fx.py
+      - name: v1.7.6 checks (LumaTune separate from FX, Tune → FX graph order, D# major keyboard, clip More menu + Success bar, Mastering screen)
+        run: SHOTS=shots python tests/e2e/v176_tune.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

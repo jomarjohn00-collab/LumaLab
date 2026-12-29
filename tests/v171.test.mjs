@@ -150,7 +150,7 @@ test('Appearance: default is LumaLab black + lavender (1.7.2), red stays a prese
 test('FX browser: categories, search, favorites, recent, sort', () => {
   assert.ok(BROWSER_CATS.map(c => c[0]).join() === 'all,vocal,reverb,delay,modulation,dynamics,filter,special,genre,myfx,favorites,recent');
   assert.equal(browserCat('proReverb'), 'reverb'); assert.equal(browserCat('proDelay'), 'delay'); assert.equal(browserCat('chorus'), 'modulation'); assert.equal(browserCat('proComp'), 'dynamics'); assert.equal(browserCat('eq10'), 'filter'); assert.equal(browserCat('autotune'), 'vocal'); assert.equal(browserCat('robot'), 'special');
-  const all = browseEffects(); assert.ok(all.length > 50); assert.equal(all[0].type, 'autotune');
+  const all = browseEffects(); assert.ok(all.length > 50); assert.ok(!all.some(x => x.type === 'autotune'), '1.7.6: pitch correction is LumaTune, never an effect in the FX browser');
   assert.ok(browseEffects({ cat: 'reverb' }).every(x => x.cat === 'reverb'));
   assert.equal(browseEffects({ cat: 'reverb' }).filter(x => x.name === 'Reverb').length, 1, 'one "Reverb" card (the pro editor)');
   assert.ok(browseEffects({ q: 'echo' }).some(x => x.cat === 'delay'));

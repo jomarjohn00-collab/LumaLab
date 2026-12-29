@@ -20,8 +20,13 @@ export const MASTERING_PRESETS = {
   Spatial: { desc: 'Wide and open: a much bigger stereo image with airy highs.', eq: { low: 0.5, lowFreq: 90, mid: -2.5, midFreq: 350, high: 3.5, highFreq: 6000 }, comp: { threshold: -17, ratio: 1.8, attack: 30, release: 240 }, width: 1.5, target: -13 },
   Cinematic: { desc: 'Deep and dramatic: weighty sub, darker mids, soft top, wide.', eq: { low: 3.5, lowFreq: 160, mid: -3, midFreq: 1200, high: -1, highFreq: 11000 }, comp: { threshold: -18, ratio: 2, attack: 40, release: 320 }, width: 1.25, target: -14 },
   Punch: { desc: 'Tight and punchy: drums hit harder, vocals stay upfront.', eq: { low: 3.5, lowFreq: 200, mid: 2, midFreq: 350, high: -0.5, highFreq: 11000 }, comp: { threshold: -21, ratio: 3.2, attack: 40, release: 70 }, width: 1.0, target: -10, sat: 0.2 },
+  // 1.7.6 the four main masters (Mastering screen, top row): Clean · Warm · Bright · Loud
+  Clean: { desc: 'Transparent: gentle glue, no colour — just finished and streaming-ready (-14 LUFS).', eq: { low: 0.5, lowFreq: 120, mid: 0, midFreq: 1000, high: 1, highFreq: 10000 }, comp: { threshold: -16, ratio: 1.5, attack: 35, release: 260 }, width: 1.0, target: -14 },
+  Loud: { desc: 'Dense and loud for hip-hop and club (-10 LUFS): firmer glue, a little saturation, -1 dBTP ceiling.', eq: { low: 3, lowFreq: 100, mid: 0.5, midFreq: 2500, high: 2.5, highFreq: 9000 }, comp: { threshold: -24, ratio: 4.2, attack: 12, release: 120 }, width: 1.05, target: -10, sat: 0.35 },
 };
-/** 1.7.4 the eight quick-master tiles, BandLab-style order */
+/** 1.7.6 the main four, shown first on the Mastering screen */
+export const MASTER_QUICK = ['Clean', 'Warm', 'Bright', 'Loud'];
+/** 1.7.4 the eight quick-master tiles */
 export const QUICK_MASTERS = ['Universal', 'Fire', 'Clarity', 'Tape', 'Natural', 'Spatial', 'Cinematic', 'Punch'];
 /** Intensity: Light / Normal / Heavy are positions on the same 0..100 scale */
 export const INTENSITY_STEPS = [['Light', 20], ['Normal', 50], ['Heavy', 85]];

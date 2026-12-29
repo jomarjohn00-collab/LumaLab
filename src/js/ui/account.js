@@ -236,7 +236,7 @@ export async function openAssistant(task = 'help') {
       <label class="ctl"><span>Answer with</span><select class="field" data-prov>
         <option value="auto" ${cfg.provider !== 'offline' ? 'selected' : ''}>Best available (your key → server → free AI → offline help)</option>
         <option value="offline" ${cfg.provider === 'offline' ? 'selected' : ''}>Offline help only (no internet)</option></select></label>
-      <label class="switch"><input type="checkbox" data-free ${cfg.free !== false ? 'checked' : ''}><span></span>Use the free public AI when there's no key (no sign-up)</label>
+      <label class="switch"><input type="checkbox" role="switch" data-free ${cfg.free === true ? 'checked' : ''}><span></span>Use the free public AI when there's no key (opt-in: your question is sent to the public pollinations.ai service)</label>
       <label class="ctl"><span>Your API key <small class="muted">(optional — OpenRouter or any OpenAI-compatible service; stored only on this device)</small></span><input class="field" type="password" data-key autocomplete="off" placeholder="sk-or-…" value="${esc(cfg.key || '')}"></label>
       <label class="ctl"><span>Endpoint <small class="muted">(empty = OpenRouter)</small></span><input class="field" data-url placeholder="https://openrouter.ai/api/v1/chat/completions" value="${esc(cfg.url || '')}"></label>
       <label class="ctl"><span>Model <small class="muted">(empty = automatic)</small></span><input class="field" data-model placeholder="openrouter/auto" value="${esc(cfg.model || '')}"></label>

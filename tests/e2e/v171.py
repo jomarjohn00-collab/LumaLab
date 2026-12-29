@@ -151,7 +151,7 @@ async def main():
         ok(all(v['len'] and v['n'] for v in at.values()) and worst < 0.008, f'8-9. AutoTune (natural/pop/R&B/rap/hard/robotic @44.1/48 kHz): same length, every phrase within {worst*1000:.1f} ms (no speed change)')
         rs = await ev("""async () => { const { engine, app } = window.__lumalab, S = await import('./js/state.js'), E = await import('./js/model/effects-def.js'); await engine.resume(); engine.seek(0); await engine.play(0); await new Promise(r => setTimeout(r, 300));
           const before = engine.resyncs || 0, lat0 = engine.graph.trackLatency(app.selectedTrack);
-          S.commit('AutoPitch on', p => { p.tracks[0].fx.unshift(E.newFx('autotune', { strength: 1, speed: 0 })); }); await new Promise(r => setTimeout(r, 120));
+          S.commit('Tune on', p => { p.tracks[0].tune = { enabled: true, mode: 'classic', strength: 1 }; }); /* 1.7.6: Tune = track.tune */ await new Promise(r => setTimeout(r, 120));
           const lat1 = engine.graph.trackLatency(app.selectedTrack), pos = engine.position, resy = (engine.resyncs || 0) - before; engine.stop(); S.undo();
           return { resy, lat0, lat1, pos }; }""")
         ok(rs['resy'] >= 1 and rs['lat1'] > rs['lat0'] + 0.04, f"latency change while playing re-schedules the clips (latency {rs['lat0']*1000:.0f} -> {rs['lat1']*1000:.0f} ms, re-syncs {rs['resy']})")
@@ -178,7 +178,7 @@ async def main():
         ok(await ev(f"{J}.app.project.tracks[0].fx.length") == 0, 'nothing applied before approval')
         await shot('ai-assistant-412')
         await page.click('.fxai-acts [data-apply]'); await page.wait_for_timeout(300)
-        types = await ev(f"{J}.app.project.tracks[0].fx.map(f => f.type)"); ok('autotune' in types and len(types) >= 4, f'applied after approval: {types}')
+        types = await ev(f"{J}.app.project.tracks[0].fx.map(f => f.type)"); ok('autotune' not in types and len(types) >= 3, f'applied after approval (1.7.6: pitch correction stays in Tune, never in the rack): {types}')
         await ev("document.querySelectorAll('.sheet-close').forEach(b => b.click())"); await page.wait_for_timeout(300)
 
         # ---------- 12-13 many effects + export sync ----------
