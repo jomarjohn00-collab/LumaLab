@@ -229,7 +229,10 @@ class LumaAudioPlugin : Plugin() {
     @PluginMethod
     fun setAudioActive(call: PluginCall) {
         val on = call.getBoolean("active", false) ?: false
+        val recording = call.getBoolean("recording", false) ?: false
         val act = activity ?: return call.reject("No activity")
+        // 1.7.6: a foreground service keeps recording / playback going with the screen off or another app in front
+        if (on) LumaAudioService.start(context, recording) else LumaAudioService.stop(context)
         act.runOnUiThread {
             val w = act.window
             if (on) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -313,6 +316,17 @@ class LumaAudioPlugin : Plugin() {
         } catch (e: Exception) {
             call.reject("Could not open an e-mail app: ${e.message}")
         }
+    }
+
+    /** 1.7.6: open a URL in the system browser (ACTION_VIEW) — never inside the WebView (Google refuses sign-in there) */
+    @PluginMethod
+    fun openUrl(call: PluginCall) {
+        val url = call.getString("url") ?: return call.reject("No url")
+        if (!url.startsWith("https://")) return call.reject("Only https links")
+        try {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i); call.resolve()
+        } catch (e: Exception) { call.reject("No browser to open the link", e) }
     }
 
     @PluginMethod

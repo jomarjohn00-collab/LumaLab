@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.7.6 — 2026-12-29
+
+LumaLab Studio 1.7.6 — **LumaTune is now completely separate from your effects**, a fixed centre playhead that you scrub and zoom around, cleaner clip edges, a Mastering screen with Clean · Warm · Bright · Loud, a clip More menu with Split / Rename / 0.5x-1x-2x, Google sign-in that works in the app, collaboration and badge fixes, and recording that keeps going with the screen off.
+
+### Fixed — LumaTune and FX are two different things
+- **Bug:** picking Classic (or any voice preset) in Auto Tune also replaced the track's effects. Tune now has its own state (`track.tune`) and the effects rack keeps its own (`track.fx`): a Tune mode only changes Tune, it never loads an FX preset, adds or removes an effect or moves an FX knob, and FX presets never touch Tune.
+- Tune is not an effect: it is never in the FX chain, the FX count or the effect library. Signal flow: dry voice → **Tune** → FX → volume / pan → master.
+- New **LumaTune panel** (tool row → **Tune**, with an *On* badge): track switcher, On/Off, **Learn key**, modes **Classic · Natural · Duet · Choir · Third**, Strength knob 0–100 (double-tap resets), Key, Scale (major, minor, pentatonic, chromatic), a **12-note keyboard** (scale notes lit, tap to turn notes on/off, the sung note glows live), **Detune ±100 cents** (centre = Off), voice range and an input meter. Duet, Choir and Third voices are made inside Tune, not with chorus or reverb.
+- Recordings stay dry; Tune plays live (monitoring), on playback and in exports, and can be changed any time. Projects from 1.7.5 and older: an AutoPitch effect becomes the track's Tune automatically.
+
+### Fixed — playhead and crackle
+- The playhead line stays at the centre of the screen. Swiping during playback scrubs under the line and seeks when you let go (the line no longer runs off), pinch zoom is anchored on the line, and recording keeps the view locked to the take. The scroll follows the audio clock every frame.
+- Clip, split and loop edges fade over 6 ms (was 3 ms) to stop clicks; mic echo cancellation / noise suppression / auto gain stay off by default; automatic mastering analyses at the device sample rate instead of a hard-coded 44.1 kHz; effect changes keep crossfading instead of rebuilding the graph mid-playback.
+
+### Added — Mastering screen
+- Back button to the studio, the main four masters **Clean (-14 LUFS) · Warm · Bright · Loud (-10 LUFS)** with a -1 dBTP ceiling, a **Bypass** button and **loudness-matched A/B** (B is turned down by its loudness gain so you compare the sound, not the volume). Mastering only processes the full mix at the very end and never changes a track's Tune or FX; export uses the same chain as playback.
+
+### Added — clip More menu
+- **Split at playhead** and **Rename** next to Gain, Normalize, Transpose, Timestretch, Shift, Fade, Denoise and Reverse; Timestretch has **0.5x · 1x · 2x** buttons. Audio edits show a processing overlay on the clip and a green **Success** bar; every edit is one undo step and writes a new recording (the original is never overwritten).
+
+### Fixed — sign-in, collaboration, badges, cloud
+- Google sign-in opens the system browser (Custom Tabs via `@capacitor/browser`) instead of the WebView Google refuses; supabase-js is bundled (no CDN at runtime); after signing in you continue where you were going (e.g. an invite link).
+- Invitations: Accept / Decline always clear their card, "already answered" no longer errors, only invitations *to you* are listed, and accepting offers to open the project.
+- Cloud saves are conditional (two people saving at once get "Cloud copy changed" instead of silently overwriting), the database stamps `updated_at`, cloud audio is stored as FLAC, frozen-track audio is synced, deleting a cloud project removes its audio, and storage-full / file-too-big errors are explained.
+- Badges are one tap from Account.
+
+### Added / fixed — app
+- Phone tab bar Home · Library · Create · Studio · Account (also in landscape); a sheet opened over playback shows *Playing* with Stop; scroll hints on tab strips; safe areas left/right.
+- Android foreground service keeps recording / playback running with the screen off or another app in front.
+- Six drum kits; opening the Beat Maker no longer adds a track by itself; a second tap while playback is starting means Stop.
+- Settings switches are real switches (`role="switch"`); a "new version ready — Reload" prompt when the web app updates; the free public AI (pollinations.ai) is now **opt-in** in AI settings.
+
+### Database — `supabase/migrations/20261231120000_v176_cloud_sync.sql`
+- `projects.updated_at` set by the database, `respond_invite` returning a status, cloud audio bucket limits (100 MB per file, LumaLab audio types, 2 GB per account). Re-runnable; `supabase/schema.sql` includes it. The app works without it (1.7.5 behaviour) but apply it in the Supabase SQL editor for the fixes above.
+
+### Tests
+- `tests/v176_tune.test.mjs`: `track.fx` identical before/after every Tune mode (and every mode change), `track.tune` identical after every FX preset and vocal style, Tune never in the rack, Duet/Choir/Third voices inside Tune, **D# major lights D#, F, G, G#, A#, C, D**, strength / detune / voice range reach the pitch corrector, 1.7.5 migration, mastering presets, 6 ms edge fades, playhead and clip-menu checks. `tests/v176.test.mjs` (cloud snapshot + conditional writes, FLAC, invitations, play generation), `tests/sql/v176_cloud.test.sql`, `tests/e2e/v176_tune.py` (Tune panel in the browser, live graph order Tune → FX, clip menu, Mastering screen); older browser suites updated for the Tune panel.
+
+### Not yet
+- Mastering limiter and the Tune DSP keep their current engines (look-ahead limiter worklet, PSOLA); a crackle-source report per stage, the redesigned FX rack cards and the project / track pages from the reference recordings are planned for a later release.
+
 ## 1.7.5 — 2026-12-28
 
 LumaLab Studio 1.7.5 — every effect and mastering preset really changes the sound (and each one differently), a cleaner AutoPitch without the crackle or "sped-up" sound, a preset browser with your own presets (name + photo), and collaboration that works: invitations, invite links, Accept and Decline.

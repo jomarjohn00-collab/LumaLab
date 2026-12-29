@@ -17,23 +17,24 @@ FAKE = r"""
     list_follows: () => [bob], profile_projects: () => [{ id: 'pp1', name: 'Bob beat', updated_at: '2026-12-01T00:00:00Z', kind: 'own' }],
     my_invitations: () => [{ id: 's9', project_id: 'p9', project_name: 'Duet', role: 'contributor', message: 'add a verse', inviter_username: 'bob', created_at: new Date().toISOString() }],
     project_invitations: () => [], project_members: () => [], my_shared_projects: () => [],
-    invite_user_to_project: () => 's10', respond_to_invite: () => null, project_role: () => 'owner',
+    invite_user_to_project: () => 's10', respond_to_invite: () => null, respond_invite: () => 'accepted', project_role: () => 'owner',
     verified_users: a => (a.p_ids || []).filter(id => id === 'u2').map(id => ({ id })), am_i_app_admin: () => false,  // 1.6.5
     request_follow: a => { db.follows.push({ follower: 'u1', followee: a.p_target }); return 'following'; }, my_privileges: () => ({ owner: false, admin: false }),  // 1.6.8
   };
   class Q { constructor(t) { this.t = t; this.f = []; this.op = 'select'; this.one = false; }
     select(c, o) { if (o?.head) this.head = true; return this; } eq(k, v) { this.f.push(r => r[k] === v); return this; } order() { return this; } limit() { return this; }
     in(k, vs) { this.f.push(r => vs.includes(r[k])); return this; } is(k, v) { this.f.push(r => (r[k] ?? null) === v); return this; }
+    or(expr) { const parts = expr.split(',').map(x => { const m = /^(\w+)\.eq\.(.*)$/.exec(x); return m && [m[1], m[2].replace(/^"|"$/g, '')]; }).filter(Boolean); this.f.push(r => parts.some(([k, v]) => r[k] === v)); return this; }
     update(patch) { this.op = 'update'; this.patch = patch; return this; }
     maybeSingle() { this.one = 'maybe'; return this; } single() { this.one = 'single'; return this; }
     insert(row) { this.op = 'insert'; this.row = row; return this; } upsert(row) { this.op = 'upsert'; this.row = row; return this; }
     delete() { this.op = 'delete'; return this; }
     then(res, rej) { try { res(this.run()); } catch (e) { rej(e); } }
     run() { const T = db[this.t];
-      if (this.op === 'insert') { const r = { id: crypto.randomUUID(), created_at: new Date().toISOString(), status: 'pending', ...this.row }; if (T.some(x => x.project_id === r.project_id && x.invitee_email === r.invitee_email)) return { data: null, error: { message: 'duplicate key' } }; T.push(r); return { data: [r], error: null }; }
+      if (this.op === 'insert') { const r = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...(this.t === 'project_shares' ? { status: 'pending' } : {}), ...this.row }; if (T.some(x => x.id === r.id || (this.t === 'project_shares' && x.project_id === r.project_id && x.invitee_email === r.invitee_email))) return { data: null, error: { message: 'duplicate key value violates unique constraint', code: '23505' } }; if (this.t === 'projects') r.updated_at = new Date().toISOString(); T.push(r); return { data: [r], error: null }; }
       if (this.op === 'upsert') { const i = T.findIndex(x => x.id === this.row.id); if (i >= 0) T[i] = { ...T[i], ...this.row }; else T.push({ ...this.row }); return { data: null, error: null }; }
       let rows = T.filter(r => this.f.every(f => f(r)));
-      if (this.op === 'update') { rows.forEach(r => Object.assign(r, this.patch)); return { data: null, error: null }; }
+      if (this.op === 'update') { rows.forEach(r => Object.assign(r, this.patch, this.t === 'projects' ? { updated_at: new Date(Date.now() + (window.__fakeSkew || 0)).toISOString() } : {})); return { data: rows, error: null }; }  // 1.7.6: the server sets updated_at
       if (this.head) return { data: null, count: rows.length, error: null };
       if (this.op === 'delete') { db[this.t] = T.filter(r => !rows.includes(r)); return { data: null, error: null }; }
       if (this.one) return rows[0] || this.one === 'maybe' ? { data: rows[0] || null, error: null } : { data: null, error: { message: 'not found' } };
@@ -51,7 +52,8 @@ FAKE = r"""
     rpc: async (fn, a) => { calls.push([fn, a]); const r = RPC[fn]; return { data: r ? r(a) : fn === 'invite_project_name' ? 'X' : null, error: null }; },
     _calls: calls,
     storage: { from: b => ({
-      list: async prefix => ({ data: Object.keys(files).filter(k => k.startsWith(b + '/' + prefix + '/')).map(k => ({ name: k.split('/').pop() })), error: null }),
+      list: async (prefix, o = {}) => { const names = [...new Set(Object.keys(files).filter(k => k.startsWith(b + '/' + prefix + '/')).map(k => k.slice((b + '/' + prefix + '/').length).split('/')[0]))]; return { data: names.slice(o.offset || 0, (o.offset || 0) + (o.limit || 100)).map(name => ({ name })), error: null }; },
+      remove: async paths => { for (const x of paths) delete files[b + '/' + x]; return { data: paths, error: null }; },
       upload: async (path, blob) => { files[b + '/' + path] = blob; return { data: {}, error: null }; },
       download: async path => ({ data: files[b + '/' + path], error: null }),
       getPublicUrl: path => ({ data: { publicUrl: 'https://example.invalid/' + path } }),
@@ -124,7 +126,9 @@ async def main():
         ok(await page.locator('.inbox .vbadge').count() >= 1, 'verified blue check in notifications (1.6.5)')
         ok(await page.inner_text('#nav [data-badge=inbox]') == '1', 'unread badge')
         await page.click('.inbox [data-acc]'); await page.wait_for_timeout(400)
-        ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.some(c => c[0] === 'respond_to_invite' && c[1].p_share === 's9' && c[1].p_accept === true)"), 'accept goes through respond_to_invite (server grants access)')
+        ok(await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.some(c => ['respond_invite', 'respond_to_invite'].includes(c[0]) && c[1].p_share === 's9' && c[1].p_accept === true)"), 'accept goes through respond_invite (server grants access)')
+        ok(await page.locator('.sheet [data-openp]').count() == 1, '1.7.6: accepting offers to open the project right away')
+        await page.click('.sheet [data-later]')
         await page.goto(f'http://127.0.0.1:{PORT}/#studio'); await page.wait_for_selector('[data-collab] .chat-btn')
         ok(await page.locator('[data-collab] [data-collab-act=sync]').count() == 1, 'studio collaboration strip (chat, people, save to cloud) on a cloud project')
         await page.click('[data-collab] .chat-btn'); await page.wait_for_selector('.chat [name=m]'); await page.fill('.chat [name=m]', 'hello band'); await page.press('.chat [name=m]', 'Enter'); await page.wait_for_timeout(400)

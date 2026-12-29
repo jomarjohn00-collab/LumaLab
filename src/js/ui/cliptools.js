@@ -1,11 +1,11 @@
 // 1.6.6 clip tools: the ⋮ menu (Gain, Normalize, Transpose, Timestretch, Shift, Fade | Denoise, Reverse)
 // and the AI button (measured auto-clean / auto-vocal). Every change goes through commit() (one undo step); audio
 // processing writes a NEW recording for exactly the clip's region and points the clip at it — the original stays.
-import { $, esc, icon, toast, sheet } from './dom.js';
+import { $, esc, icon, toast, sheet, prompt } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { store, audioRecord } from '../store/db.js';
-import { uid, setClipFades, nudgeClip, slipClip, replaceClipAudio } from '../model/project.js';
+import { uid, setClipFades, nudgeClip, slipClip, replaceClipAudio, splitClip } from '../model/project.js';
 import { secPerBar } from '../dsp/music.js';
 import { clipOp } from '../audio/render.js';
 import { normalizeGain, clipStats, autoCleanPlan } from '../dsp/clipops.js';
@@ -24,10 +24,19 @@ async function regionOf(c) {
 }
 
 let busy = false;
+/** 1.7.6: a processing overlay on the clip while its audio is worked on */
+function clipBusy(id, on) { for (const n of document.querySelectorAll(`.clip[data-clip-id="${id}"]`)) n.classList.toggle('clip-busy', on); }
+/** 1.7.6: the green "Success" bar after a clip edit (Undo is one tap away in the transport) */
+export function successBar(text = 'Success') {
+  document.querySelector('.success-bar')?.remove();
+  const b = document.createElement('div'); b.className = 'success-bar'; b.setAttribute('role', 'status');
+  b.innerHTML = `${icon('check')}<span>${esc(text)}</span>`; document.body.appendChild(b);
+  requestAnimationFrame(() => b.classList.add('on')); setTimeout(() => { b.classList.remove('on'); setTimeout(() => b.remove(), 250); }, 1600);
+}
 /** run an audio op in the DSP worker on the clip's region and point the clip at the result (undoable) */
 export async function processClip(c, op, params, label, suffix) {
   if (busy) return toast('Still processing the last clip…');
-  busy = true; toast(`${label}…`, 30000);
+  busy = true; clipBusy(c.id, true);
   try {
     const { sr, chans } = await regionOf(c);
     const out = await clipOp(op, chans, sr, params);
@@ -37,17 +46,17 @@ export async function processClip(c, op, params, label, suffix) {
     engine.cacheBuffer(id, b); dropPeaks(id);
     const loops = c.loopLen ? c.duration / c.loopLen : 0;
     commit(label, p => { const cc = replaceClipAudio(p, c.id, id, seconds, suffix); if (cc && loops) { cc.loopLen = seconds; cc.duration = seconds * loops; } });
-    toast(`${label} done`);
+    successBar(`${label} · Success`);
     return true;
   } catch (e) { console.error(e); toast(e.message || `${label} failed`); return false; }
-  finally { busy = false; }
+  finally { busy = false; clipBusy(c.id, false); }
 }
 
 export async function normalizeClip(c) {
   if (!isAudio(c)) return toast('Normalize works on audio clips');
   const { chans } = await regionOf(c), g = normalizeGain(chans, -1);
   commit('Normalize clip', p => { const cc = p.clips.find(x => x.id === c.id); if (cc) cc.gain = g; });
-  toast(`Normalized: clip gain ${db(g) >= 0 ? '+' : ''}${db(g).toFixed(1)} dB (peak −1 dBFS)`);
+  successBar(`Normalize · clip gain ${db(g) >= 0 ? '+' : ''}${db(g).toFixed(1)} dB`);
 }
 
 /** ⋮ menu: a popover under the clip toolbar; items with › open their own panel in place */
@@ -59,6 +68,7 @@ export function openClipMore(anchor, c, { refresh } = {}) {
     ['gain', 'volume', 'Gain', true, true], ['normalize', 'normalize', 'Normalize', false, audio], ['transpose', 'transpose', 'Transpose', true, audio],
     ['stretch', 'stretch', 'Timestretch', true, audio], ['shift', 'shift', 'Shift', true, true], ['fade', 'fade', 'Fade', true, true],
     ['-'], ['denoise', 'wand', 'Denoise', false, audio], ['reverse', 'reverse', 'Reverse', false, audio],
+    ['-'], ['split', 'split', 'Split at playhead', false, true], ['rename', 'edit', 'Rename', false, true],
   ];
   const list = () => rows.map(([k, ic, label, sub, on]) => k === '-' ? '<hr>' : `<button role="menuitem" data-cm="${k}" ${on ? '' : 'disabled title="Audio clips only"'}>${icon(ic)}<span>${label}</span>${sub ? `<i class="chev">${icon('chevron')}</i>` : ''}</button>`).join('');
   m.innerHTML = list();
@@ -86,6 +96,15 @@ export function openClipMore(anchor, c, { refresh } = {}) {
       return processClip(cc, 'denoise', { amount, reductionDb: -18 }, 'Denoise', '(denoised)');
     }
     if (k === 'reverse') { close(); return processClip(cc, 'reverse', {}, 'Reverse', '(reversed)'); }
+    if (k === 'split') {
+      const at = engine.position; close();
+      if (at <= cc.start + 0.01 || at >= cc.start + cc.duration - 0.01) return toast('Move the playhead inside the clip to split it');
+      commit('Split clip', p => splitClip(p, cc.id, at)); refresh?.(); return successBar('Split · Success');
+    }
+    if (k === 'rename') {
+      close(); const n = await prompt('Rename clip', cc.name || 'Clip', { ok: 'Rename' }); if (!n || !n.trim()) return;
+      commit('Rename clip', p => { const x = p.clips.find(y => y.id === cc.id); if (x) x.name = n.trim().slice(0, 60); }); refresh?.(); return successBar('Renamed');
+    }
     if (k === 'gain') {
       let pushed = false;
       panel(`<label class="ctl"><span>Clip gain <b data-v>${db(cc.gain ?? 1).toFixed(1)} dB</b></span><input type="range" min="-24" max="12" step="0.5" value="${db(cc.gain ?? 1).toFixed(1)}" data-g aria-label="Clip gain"></label><div class="row-gap"><button class="chip" data-g0>0 dB</button></div>`, () => {
@@ -105,7 +124,7 @@ export function openClipMore(anchor, c, { refresh } = {}) {
     }
     if (k === 'stretch') {
       let pct = 100;
-      panel(`<p class="small muted">Change the length without changing the pitch.</p><label class="ctl"><span>Length <b data-pv>100 %</b></span><input type="range" min="50" max="200" step="1" value="100" data-pct aria-label="Length"></label><div class="row-gap">${[50, 75, 125, 150, 200].map(v => `<button class="chip" data-pre="${v}">${v} %</button>`).join('')}<button class="chip" data-fit>Fit to bar</button></div><button class="btn primary wide" data-apply>Apply</button>`, () => {
+      panel(`<p class="small muted">Change the length without changing the pitch.</p><label class="ctl"><span>Length <b data-pv>100 %</b></span><input type="range" min="50" max="200" step="1" value="100" data-pct aria-label="Length"></label><div class="row-gap cm-speed" role="group" aria-label="Speed">${[[200, '0.5x'], [100, '1x'], [50, '2x']].map(([v, l]) => `<button class="chip" data-pre="${v}" title="${l === '1x' ? 'Original length' : l === '0.5x' ? 'Half speed (twice as long)' : 'Double speed (half as long)'}">${l}</button>`).join('')}</div><div class="row-gap">${[75, 125, 150].map(v => `<button class="chip" data-pre="${v}">${v} %</button>`).join('')}<button class="chip" data-fit>Fit to bar</button></div><button class="btn primary wide" data-apply>Apply</button>`, () => {
         const r = $('[data-pct]', m), show = () => { r.value = pct; $('[data-pv]', m).textContent = `${pct} % · ${(cur().duration * pct / 100).toFixed(2)} s`; };
         r.oninput = () => { pct = +r.value; show(); };
         m.querySelectorAll('[data-pre]').forEach(x => (x.onclick = () => { pct = +x.dataset.pre; show(); }));

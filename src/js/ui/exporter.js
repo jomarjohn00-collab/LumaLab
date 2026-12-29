@@ -19,7 +19,7 @@ export function openExportSheet() {
       <label class="ctl" data-mp3><span>MP3 bitrate</span><select class="field" name="kbps">${[128, 192, 256, 320].map(k => `<option ${st.mp3kbps === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
     </div>
     <label class="ctl"><span>Channels</span><select class="field" name="channels"><option value="stereo" ${st.exportChannels !== 'mono' ? 'selected' : ''}>Stereo</option><option value="mono" ${st.exportChannels === 'mono' ? 'selected' : ''}>Mono (downmix)</option></select></label>
-    <label class="switch" data-mix><input type="checkbox" name="master" ${p.mastering.enabled ? 'checked' : ''}><span></span>Apply mastering (${esc(p.mastering.preset)} · ${p.mastering.intensity}, ${p.mastering.targetLufs} LUFS)</label>
+    <label class="switch" data-mix><input type="checkbox" role="switch" name="master" ${p.mastering.enabled ? 'checked' : ''}><span></span>Apply mastering (${esc(p.mastering.preset)} · ${p.mastering.intensity}, ${p.mastering.targetLufs} LUFS)</label>
     <p class="small muted">FLAC is lossless and about half the size of WAV. AAC/M4A export isn't offered: browsers and Android WebView have no built-in AAC encoder. ${isNative() ? 'Files open in the Android share sheet — save to Files, Drive or send them anywhere.' : canWebShareFiles() ? 'Your browser can share files directly.' : 'Files download to your device.'}</p>
     <div class="progress" hidden><i></i><span></span></div>
     <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary" data-go>${icon('share')} Export</button></div>

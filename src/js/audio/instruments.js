@@ -40,15 +40,34 @@ function tone(ctx, out, t, type, f0, f1, sweep, vel, decay) {
   o.connect(g).connect(out); o.start(t); o.stop(t + decay + 0.05);
 }
 
+/**
+ * 1.7.6 drum kits: every kit is the same synthesised voices with its own tuning (no samples to download). The kit is
+ * stored in the pattern (pattern.kit), so it is saved with the project, synced to the cloud and rendered on export.
+ */
+export const DRUM_KITS = {
+  lumalab808: { name: 'Studio 808', kick: [150, 42, 0.12, 0.5, 0.25], snare: [240, 170, 0.5, 1500, 0.7, 0.2], clap: [1300, 0.18], hat: [8000, 0.05, 0.35, 0.45] },
+  trap: { name: 'Trap', kick: [120, 38, 0.18, 1.1, 0.18], snare: [260, 190, 0.35, 2200, 0.8, 0.16], clap: [1500, 0.22], hat: [9500, 0.035, 0.3, 0.5] },
+  boombap: { name: 'Boom Bap', kick: [115, 52, 0.07, 0.32, 0.45], snare: [200, 150, 0.6, 1100, 0.85, 0.24], clap: [1100, 0.16], hat: [6500, 0.06, 0.28, 0.38], lp: 9000 },
+  lofi: { name: 'Lo-fi', kick: [105, 48, 0.08, 0.3, 0.2], snare: [210, 160, 0.45, 900, 0.6, 0.18], clap: [1000, 0.14], hat: [5200, 0.05, 0.22, 0.3], lp: 3400, vel: 0.85 },
+  afrobeats: { name: 'Afrobeats', kick: [135, 55, 0.06, 0.28, 0.3], snare: [330, 260, 0.55, 2600, 0.5, 0.11], clap: [1700, 0.12], hat: [9000, 0.03, 0.2, 0.42], rimUp: true },
+  house: { name: 'House', kick: [160, 48, 0.09, 0.42, 0.35], snare: [230, 180, 0.4, 1800, 0.65, 0.18], clap: [1350, 0.26], hat: [10000, 0.04, 0.42, 0.5] },
+};
+export const kitDef = k => DRUM_KITS[k] || DRUM_KITS.lumalab808;
+/** where a kit's voices go: straight out, or through the kit's tone filter (Lo-fi / Boom Bap) */
+export function kitOut(ctx, out, kit) {
+  const K = kitDef(kit); if (!K.lp) return out;
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = K.lp; f.Q.value = 0.5; f.connect(out); return f;
+}
+const KV = (k, v) => v * (kitDef(k).vel || 1);
 export const DRUM_VOICES = {
-  kick: (c, o, t, v) => { tone(c, o, t, 'sine', 150, 42, 0.12, v * 1.0, 0.5); tone(c, o, t, 'triangle', 600, 60, 0.02, v * 0.25, 0.03); },
-  snare: (c, o, t, v) => { tone(c, o, t, 'triangle', 240, 170, 0.05, v * 0.5, 0.12); noise(c, o, t, 0.3, 'highpass', 1500, 0.7, v * 0.7, 0.2); },
-  clap: (c, o, t, v) => { for (let i = 0; i < 3; i++) noise(c, o, t + i * 0.011, 0.05, 'bandpass', 1300, 1.5, v * 0.6, 0.03); noise(c, o, t + 0.033, 0.3, 'bandpass', 1200, 1.2, v * 0.7, 0.18); },
-  chh: (c, o, t, v) => noise(c, o, t, 0.1, 'highpass', 8000, 0.8, v * 0.45, 0.05),
-  ohh: (c, o, t, v) => noise(c, o, t, 0.5, 'highpass', 7000, 0.8, v * 0.4, 0.35),
-  tom: (c, o, t, v) => tone(c, o, t, 'sine', 220, 110, 0.18, v * 0.8, 0.35),
-  rim: (c, o, t, v) => { tone(c, o, t, 'square', 1700, 1600, 0.01, v * 0.25, 0.03); noise(c, o, t, 0.04, 'bandpass', 3000, 3, v * 0.3, 0.02); },
-  perc: (c, o, t, v) => { tone(c, o, t, 'square', 800, 790, 0.01, v * 0.2, 0.18); tone(c, o, t, 'square', 540, 535, 0.01, v * 0.2, 0.18); },
+  kick: (c, o, t, v, k) => { const [f0, f1, sw, dec, click] = kitDef(k).kick; tone(c, o, t, 'sine', f0, f1, sw, KV(k, v), dec); tone(c, o, t, 'triangle', 600, 60, 0.02, KV(k, v) * click, 0.03); },
+  snare: (c, o, t, v, k) => { const [t0, t1, tv, nf, nv, nd] = kitDef(k).snare; tone(c, o, t, 'triangle', t0, t1, 0.05, KV(k, v) * tv, 0.12); noise(c, o, t, nd + 0.1, 'highpass', nf, 0.7, KV(k, v) * nv, nd); },
+  clap: (c, o, t, v, k) => { const [f, d] = kitDef(k).clap; for (let i = 0; i < 3; i++) noise(c, o, t + i * 0.011, 0.05, 'bandpass', f, 1.5, KV(k, v) * 0.6, 0.03); noise(c, o, t + 0.033, d + 0.12, 'bandpass', f * 0.92, 1.2, KV(k, v) * 0.7, d); },
+  chh: (c, o, t, v, k) => { const [f, d, , g] = kitDef(k).hat; noise(c, o, t, d + 0.05, 'highpass', f, 0.8, KV(k, v) * g, d); },
+  ohh: (c, o, t, v, k) => { const [f, , od, g] = kitDef(k).hat; noise(c, o, t, od + 0.15, 'highpass', f * 0.88, 0.8, KV(k, v) * g * 0.9, od); },
+  tom: (c, o, t, v, k) => tone(c, o, t, 'sine', kitDef(k).rimUp ? 260 : 220, kitDef(k).rimUp ? 150 : 110, 0.18, KV(k, v) * 0.8, 0.35),
+  rim: (c, o, t, v, k) => { const up = kitDef(k).rimUp ? 1.4 : 1; tone(c, o, t, 'square', 1700, 1600, 0.01, KV(k, v) * 0.25 * up, 0.03); noise(c, o, t, 0.04, 'bandpass', 3000, 3, KV(k, v) * 0.3 * up, 0.02); },
+  perc: (c, o, t, v, k) => { tone(c, o, t, 'square', 800, 790, 0.01, KV(k, v) * 0.2, 0.18); tone(c, o, t, 'square', 540, 535, 0.01, KV(k, v) * 0.2, 0.18); },
 };
 
 export const INSTRUMENTS = {
@@ -102,9 +121,10 @@ export function playNoteLive(ctx, out, inst, midi, vel = 0.8) {
 }
 
 export function scheduleDrums(ctx, out, pattern, bpm, t0, fromSec = 0, toSec = Infinity) {
+  const dest = kitOut(ctx, out, pattern.kit);
   for (const e of drumEvents(pattern, bpm)) {
     if (e.time < fromSec - 1e-6 || e.time >= toSec) continue;
-    DRUM_VOICES[e.row]?.(ctx, out, t0 + e.time - fromSec, e.vel);
+    DRUM_VOICES[e.row]?.(ctx, dest, t0 + e.time - fromSec, e.vel, pattern.kit);
   }
 }
 

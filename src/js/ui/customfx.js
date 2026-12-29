@@ -61,7 +61,7 @@ function previewer(targetId) {
   };
 }
 const canPreview = () => app.project && app.project.clips.length;
-async function togglePlay() { if (!canPreview()) { toast('Record or import audio to hear the preview'); return false; } await engine.init(); await engine.resume(); if (engine.playing) { engine.stop(); return false; } await engine.play(engine.pos); return true; }
+async function togglePlay() { if (!canPreview()) { toast('Record or import audio to hear the preview'); return false; } await engine.init(); await engine.resume(); if (engine.busy) { engine.stop(); return false; } await engine.play(engine.pos); return true; }
 const defaultTarget = () => (app.project ? (track(app.selectedTrack) ? app.selectedTrack : app.project.tracks.find(t => t.kind === 'audio')?.id || 'master') : '');
 export function applyCustomToTrack(def, targetId = defaultTarget()) {
   if (!app.project) { toast('Open a project first'); return null; }

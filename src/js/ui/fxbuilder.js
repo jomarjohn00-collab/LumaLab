@@ -178,7 +178,7 @@ export function pickEffect(cb) {
   const list = $('[data-list]', s.body), q = $('[data-q]', s.body);
   const draw = () => {
     const ql = q.value.trim().toLowerCase(), m = d => !ql || (d.name + ' ' + d.tag + ' ' + d.desc).toLowerCase().includes(ql);
-    list.innerHTML = FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && k !== 'sidechain' && m(d)); return items.length ? `<section><h3>${esc(c.name)}</h3><div class="fx-grid">${items.map(([k, d]) => `<button class="fx-tile glass" data-type="${k}"><span class="tag">${esc(d.tag)}</span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="muted">No effect matches.</p>';
+    list.innerHTML = FX_CATEGORIES.map(c => { const items = Object.entries(EFFECTS).filter(([k, d]) => d.category === c.id && k !== 'sidechain' && !d.hidden && m(d)); return items.length ? `<section><h3>${esc(c.name)}</h3><div class="fx-grid">${items.map(([k, d]) => `<button class="fx-tile glass" data-type="${k}"><span class="tag">${esc(d.tag)}</span><b>${esc(d.name)}</b><small>${esc(d.desc)}</small></button>`).join('')}</div></section>` : ''; }).join('') || '<p class="muted">No effect matches.</p>';
   };
   q.oninput = draw; draw();
   list.onclick = e => { const b = e.target.closest('[data-type]'); if (!b) return; s.close(); cb(b.dataset.type); };

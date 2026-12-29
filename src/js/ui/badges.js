@@ -84,7 +84,7 @@ const VIEWS = {
       const bad = applicationError(a); if (bad) return toast(bad);
       const btn = $('[data-send]', f); btn.disabled = true;
       try { await badgeHub.apply(a); toast('Application sent — you’ll get a notification with the answer', 3000); VIEWS.mine(body, { reload }); }
-      catch (err) { btn.disabled = false; if (missingSchema(err)) body.innerHTML = errHtml(err); else toast(friendly(err.message)); }
+      catch (err) { btn.disabled = false; if (missingSchema(err)) body.innerHTML = errHtml(err); else toast(/duplicate|already done|unique/i.test(`${err.message} ${err.raw || ''}`) ? `You already have a ${pick.name} request waiting for review` : friendly(err.message)); }
     };
   },
 

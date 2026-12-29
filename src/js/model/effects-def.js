@@ -187,6 +187,8 @@ FX_CATEGORIES.splice(0, FX_CATEGORIES.length,
 const RECAT = { autotune: 'vocal', pitchcorrect: 'vocal', pitch: 'vocal', harmony: 'vocal', gate: 'vocal', deesser: 'vocal', enhancer: 'vocal', saturation: 'vocal',
   highpass: 'eq', lowpass: 'eq', eq3: 'eq', geq: 'eq', reverb: 'reverb', studioReverb: 'reverb', hallReverb: 'reverb', plateReverb: 'reverb', delay: 'delay', echo: 'delay', distortion: 'creative' };
 for (const [k, c] of Object.entries(RECAT)) EFFECTS[k].category = c;
+// 1.7.6: pitch correction is LumaTune (track.tune), not an effect — it is never offered in the FX rack
+EFFECTS.autotune.hidden = true;
 EFFECTS.reverb.name = 'Room Reverb'; EFFECTS.delay.name = 'Stereo Delay'; EFFECTS.geq.name = '8-Band Graphic EQ'; EFFECTS.compressor.name = 'Compressor';
 
 const MIXP = (d = 1) => P('Mix', 0, 1, d, 0.01, '%', { pct: true });

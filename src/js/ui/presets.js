@@ -72,7 +72,7 @@ function restoreBypass() {
 
 /* ---------- tabs ---------- */
 function tabsHtml(t) {
-  const n = chainOf(t).length + (t.fx.some(isTuner) ? 1 : 0);
+  const n = chainOf(t).length; // 1.7.6: Tune never counts as an effect
   // 1.7.5: preset browser like the reference — ★ favourites · My Presets · New · Recommended, then the library, plug-ins and the chain
   const tabs = [['fav', `${icon('star')}<span class="sr">Favourites</span>`], ['mine', 'My Presets'], ['new', 'New <i class="pfx-dot"></i>'], ['vocal', 'Recommended'], ['library', 'Library'], ['plugins', 'Plug-ins'], ['chain', `Chain${n ? ` <i class="pfx-badge">${n}</i>` : ''}`]];
   return `<nav class="pfx-tabs" role="tablist">${tabs.map(([id, l]) => `<button class="${id === st.tab ? 'on' : ''}" data-ptab="${id}" role="tab" aria-selected="${id === st.tab}" ${id === 'fav' ? 'aria-label="Favourites"' : ''}>${l}</button>`).join('')}</nav>`;
@@ -182,18 +182,10 @@ export async function cloudSyncPresets() {
 /* ---------- chain ---------- */
 const AT_SCALES = [['chromatic', 'Chromatic'], ...Object.entries(SCALE_LABELS).filter(([k]) => k !== 'chromatic')];
 function autoTuneCard(t) {
+  // 1.7.6: Tune is not part of the FX chain — this card only shows its state and opens the LumaTune panel
   if (t.type !== 'audio') return '';
-  const f = t.fx.find(isTuner), on = !!f?.enabled, x = f ? hardOf(f) : 0.7, amt = Math.round((f?.params.strength ?? 0.9) * 100);
-  const sc = f ? (AT_SCALES.find(s => s[0] === f.params.scale)?.[1] || SCALE_LABELS[f.params.scale] || f.params.scale) : 'Chromatic';
-  const ticks = Array.from({ length: 33 }, (_, i) => `<i class="${i % 4 === 0 ? 'big' : ''}"></i>`).join('');
-  return `<div class="pfx-at ${on ? 'on' : ''}">
-    <div class="at-head"><button class="at-title" data-atopen aria-expanded="${!!st.atOpen}">${icon('tune')}<b>Auto Tune</b><span class="at-amt">${on ? amt + '%' : 'Off'}</span><span class="at-sc">${esc(sc)}</span>${icon(st.atOpen ? 'chevUp' : 'chevDown')}</button>
-      <label class="ll-switch"><input type="checkbox" data-aton ${on ? 'checked' : ''} aria-label="Auto Tune"><span></span></label></div>
-    <div class="at-slider"><span>Natural</span><div class="at-track" data-athard style="--x:${x}"><div class="at-ticks">${ticks}</div><b class="at-thumb"></b></div><span>Hard</span></div>
-    ${st.atOpen && f ? `<div class="at-more"><label class="ctl"><span>Scale</span><span class="dd"><select data-atscale>${AT_SCALES.map(([k, l]) => `<option value="${k}" ${f.params.scale === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${icon('chevDown')}</span></label>
-      <label class="ctl"><span>Key</span><span class="dd"><select data-atkey>${NOTE_NAMES.map((n, i) => `<option value="${i}" ${+f.params.key === i ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chevDown')}</span></label>
-      <label class="ctl wide"><span>Amount <b>${amt}%</b></span><input type="range" class="ll-range" min="0" max="100" step="1" value="${amt}" data-atamt style="--v:${amt}%"></label></div>` : ''}
-  </div>`;
+  const on = !!t.tune?.enabled;
+  return `<button class="pfx-at tune-link ${on ? 'on' : ''}" data-opentune>${icon('tune')}<b>LumaTune</b><span class="at-amt">${on ? Math.round((t.tune.strength ?? 0.85) * 100) + '%' : 'Off'}</span><small class="muted">Separate from effects — not in the chain</small>${icon('chevron')}</button>`;
 }
 function chainHtml(t) {
   const ch = chainOf(t), sel = ch.find(f => f.id === st.sel) || null, bl = Math.round((t.fxBlend ?? 1) * 100);
@@ -239,9 +231,9 @@ function addHtml(t) {
 }
 function effectList(t, filter) {
   const favs = app.settings.favorites || [], q = st.q.toLowerCase();
-  let types = Object.keys(EFFECTS);
+  let types = Object.keys(EFFECTS).filter(k => !EFFECTS[k].hidden);
   if (filter === 'plugins') types = types.filter(k => EFFECTS[k].pro || EFFECTS[k].rack);
-  if (filter === 'recommended') types = (RECOMMENDED[t.type] || RECOMMENDED.audio).filter(k => EFFECTS[k]);
+  if (filter === 'recommended') types = (RECOMMENDED[t.type] || RECOMMENDED.audio).filter(k => EFFECTS[k] && !EFFECTS[k].hidden);
   if (q) types = types.filter(k => (EFFECTS[k].name + ' ' + EFFECTS[k].desc + ' ' + (EFFECTS[k].tag || '')).toLowerCase().includes(q));
   if (filter !== 'recommended') types.sort((a, b) => (favs.includes(b) - favs.includes(a)) || EFFECTS[a].name.localeCompare(EFFECTS[b].name));
   return `<div class="pfx-list">${types.map(k => `<div class="pfx-item" data-type="${k}"><button class="pfx-plus" data-padd-type="${k}" aria-label="Add ${esc(EFFECTS[k].name)}">${icon('plus')}</button><button class="pfx-itxt" data-padd-type="${k}"><b>${esc(EFFECTS[k].name)}</b><small>${esc(shortDesc(EFFECTS[k].desc))}</small></button><button class="pfx-star ${favs.includes(k) ? 'on' : ''}" data-pstar="${k}" aria-label="Favorite" aria-pressed="${favs.includes(k)}">${icon('star')}</button></div>`).join('') || '<p class="muted small pad">No effects match.</p>'}</div>`;
@@ -267,6 +259,7 @@ function bind(s) {
     const b = e.target.closest('button'); if (!b || !st) return;
     const t = T(); if (!t) return; const d = b.dataset;
     const locked = app.readOnly || !app.canEditTrack(t);
+    if (d.opentune !== undefined) { const m = await import('./tune.js'); m.openTune(t.id); return; }
     if (d.pplay !== undefined) { await engine.init(); await engine.resume(); if (engine.playing) engine.stop(); else await engine.play(engine.pos); return; }
     if (d.pmon !== undefined) { const S = await import('./studio.js'); await S.setMonitoring(!app.settings.monitoring, { trackId: t.id }); b.classList.toggle('on', !!app.settings.monitoring); return; } // 1.7.3: really opens the mic
     if (d.pbypass !== undefined) {

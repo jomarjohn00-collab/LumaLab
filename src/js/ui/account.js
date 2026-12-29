@@ -14,11 +14,21 @@ export async function initAuthListener() {
   try {
     authSub = await auth.onChange(ev => {
       if (ev === 'PASSWORD_RECOVERY') { recovery = true; go('account'); }
-      if (ev === 'SIGNED_IN') app.emit('signedin');
+      if (ev === 'SIGNED_IN') { app.emit('signedin'); afterSignInRoute(); }
       if (ev === 'SIGNED_OUT') app.emit('signedout');
       if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(ev) && app.view === 'account') mountAccount($('#view'));
     });
   } catch (e) { console.warn('auth listener', e); }
+}
+
+/** 1.7.6: after signing in (password, Google or an e-mail link), continue where the user was going: an invite link
+ * opened while signed out (#/join/<token>) */
+let routedJoin = '';
+function afterSignInRoute() {
+  const join = sessionStorage.getItem('lumalab.pendingJoin');
+  if (!join || routedJoin === join || app.view === 'join') return;
+  routedJoin = join;
+  setTimeout(() => app.emit('navigate', { view: 'join', route: { view: 'join', token: join } }), 0);
 }
 
 const localCard = `<section class="card glass"><h2>${icon('cloud')} Local mode</h2>
@@ -77,13 +87,14 @@ async function renderSignedOut(el, body) {
   if (mode === 'up') { roleMod = await import('./artist.js'); const r = $('[data-roles]', body); if (r) { r.innerHTML = roleMod.rolePickerHtml([]); roleMod.bindRolePicker(r); } }
   body.onclick = async e => {
     const m = e.target.closest('[data-mode]'); if (m) { el.dataset.authmode = m.dataset.mode; return renderSignedOut(el, body); }
-    if (e.target.closest('[data-google]')) { try { await auth.google(); } catch (err) { toast(err.message); } }
+    const gb = e.target.closest('[data-google]');
+    if (gb) { gb.disabled = true; try { await auth.google(); if (window.Capacitor?.isNativePlatform?.()) toast('Finish signing in with Google in the browser — LumaLab opens again when you are done', 5000); } catch (err) { toast(err.message || 'Google sign-in failed'); } finally { setTimeout(() => { gb.disabled = false; }, 1500); } }
     const rs = e.target.closest('[data-resend]'); if (rs) { try { await auth.resend(rs.dataset.resend); toast('Verification email sent again'); } catch (err) { toast(err.message); } }
   };
   $('[data-f]', body).onsubmit = async e => {
     e.preventDefault(); const fm = e.target, msg = $('[data-msg]', body), btn = $('button.primary', fm); btn.disabled = true;
     try {
-      if (mode === 'in') { await auth.signIn(fm.email.value.trim(), fm.password.value); toast('Signed in'); return mountAccount(el); }
+      if (mode === 'in') { await auth.signIn(fm.email.value.trim(), fm.password.value); toast('Signed in'); if (sessionStorage.getItem('lumalab.pendingJoin')) return afterSignInRoute(); return mountAccount(el); }
       if (mode === 'up') {
         const r = await auth.signUp(fm.email.value.trim(), fm.password.value, fm.username.value.trim(), roleMod ? roleMod.pickedRoles(body) : []);
         if (r.session) { toast('Account created'); return mountAccount(el); }
@@ -112,9 +123,11 @@ async function renderSignedIn(el, body, user) {
         : '<p class="small muted">Bio, profile visibility and invitation settings appear once the LumaLab 1.5 database update has been run on this Supabase project.</p>'}
         <div class="row-end"><button class="btn primary sm">Save profile</button></div></form></section>
     <section class="card glass"><h2>${icon('cloud')} Cloud projects</h2><p class="small muted">Upload a project to open it on other devices or share it. Audio uploads once; later syncs only send changes.</p>
-      <div class="row-gap">${app.project ? `<button class="btn primary sm" data-upload>${icon('upload')} Upload “${esc(app.project.name)}”</button>` : ''}<button class="btn ghost sm" data-refresh>Refresh</button></div>
+      <div class="row-gap">${app.project ? `<button class="btn primary sm" data-upload>${icon('upload')} Upload “${esc(app.project.name)}”</button>` : ''}<button class="btn ghost sm" data-refresh>Refresh</button><button class="btn ghost sm" data-cleanup title="Delete cloud audio that no project uses any more">Free up cloud space</button></div>
       <div class="cloud-list" data-cloud><p class="muted small">Loading…</p></div><div class="progress" hidden><i></i><span></span></div></section>
     <section class="card glass"><h2>Invitations</h2><div data-inv><p class="muted small">Loading…</p></div></section>
+    <section class="card glass acc-badges"><h2>${icon('star')} Badges</h2><p class="small muted">Accept badges you're offered, apply for Verified, Beta Tester, Community or Platform Authority.</p>
+      <div class="row-gap"><button class="btn sm" data-badges="mine">My badges &amp; offers</button><button class="btn sm" data-badges="apply">Apply for a badge</button><span data-issuer hidden><button class="btn sm" data-badges="give">Give a badge</button><button class="btn sm" data-badges="requests">Badge requests</button></span></div></section>
     ${aiCard()}
     <section class="card glass"><h2>Account settings</h2>
       <form class="dlg" data-pw><label class="ctl"><span>New password</span><input class="field" type="password" name="p" minlength="8" autocomplete="new-password" required></label><div class="row-end"><button class="btn sm">Change password</button></div></form>
@@ -138,6 +151,8 @@ async function renderSignedIn(el, body, user) {
     catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}</p>`; }
   };
   loadCloud(); loadInv();
+  // 1.7.6: badges are one tap from Account (before they were only in the profile's ⋯ menu)
+  import('../social.js').then(m => m.badgeHub.canIssue()).then(yes => { const x = $('[data-issuer]', body); if (x) x.hidden = !yes; }).catch(() => { });
   // 1.7.0: the account picture goes through the same crop + plain-insert upload as the artist profile
   $('[data-avatar]', body).onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -172,11 +187,19 @@ async function renderSignedIn(el, body, user) {
   body.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
     try {
-      if (d.upload !== undefined) { await saveProject({ quiet: true }); try { await cloudProjects.upload(app.project, step); } catch (er) { if (er.code !== 'conflict') throw er; prog.hidden = true; return (await import('./social.js')).conflictSheet(app.project); } await store.saveProject(app.project); toast('Uploaded to the cloud'); loadCloud(); }
+      if (d.upload !== undefined) {
+        b.disabled = true;
+        try { await saveProject({ quiet: true }); await cloudProjects.upload(app.project, step); }
+        catch (er) { prog.hidden = true; if (er.code === 'conflict') return (await import('./social.js')).conflictSheet(app.project); return toast(er.message || 'Upload failed'); } // 1.7.6: no unhandled rejection, progress bar hidden
+        finally { b.disabled = false; }
+        await store.saveProject(app.project); prog.hidden = true; toast('Uploaded to the cloud'); loadCloud();
+      }
+      if (d.cleanup !== undefined) { b.disabled = true; try { const n = await cloudProjects.cleanupOrphans(); toast(n ? `Removed ${n} unused audio file${n === 1 ? '' : 's'}` : 'Nothing to clean up'); } finally { b.disabled = false; } }
       if (d.refresh !== undefined) { loadCloud(); loadInv(); }
+      if (d.badges) return (await import('./badges.js')).openBadges({ tab: d.badges });
       if (d.dl) { const local = await store.getProject(d.dl); if (local && !(await confirmDlg('Replace the copy on this device?', `“${local.name}” exists on this device. Opening the cloud version replaces it (the current one is kept in Version history).`, { ok: 'Use cloud version' }))) return; if (local) await store.addVersion(local, 'before cloud download'); const p = await cloudProjects.download(d.dl, step); await openProject(p); go('studio'); }
-      if (d.rm) { if (!(await confirmDlg('Delete from cloud?', 'The copy on this device is not affected.', { ok: 'Delete', danger: true }))) return; await cloudProjects.remove(d.rm); toast('Deleted from cloud'); loadCloud(); }
-      if (d.acc || d.dec) { await shares.respond(d.acc || d.dec, !!d.acc); toast(d.acc ? 'Invitation accepted — the project is now in your cloud list' : 'Invitation declined'); loadInv(); loadCloud(); }
+      if (d.rm) { if (!(await confirmDlg('Delete from cloud?', 'The copy on this device is not affected.', { ok: 'Delete', danger: true }))) return; const r = await cloudProjects.remove(d.rm); toast(`Deleted from cloud${r?.removed ? ` (and ${r.removed} audio file${r.removed === 1 ? '' : 's'})` : ''}`); const lp = await store.getProject(d.rm); if (lp?.cloud) { lp.cloud = null; await store.saveProject(lp); if (app.project?.id === lp.id) app.project.cloud = null; } loadCloud(); }
+      if (d.acc || d.dec) { b.disabled = true; const res = await shares.respond(d.acc || d.dec, !!d.acc); toast(res === 'already_answered' ? 'You already answered this invitation' : d.acc ? 'Invitation accepted — tap Open on it in Cloud projects' : 'Invitation declined'); loadInv(); loadCloud(); }
       if (d.out !== undefined || d.outall !== undefined) { await auth.signOut(d.outall !== undefined); toast('Signed out'); mountAccount(el); }
     } catch (err) { toast(err.message); prog.hidden = true; }
   };
@@ -213,7 +236,7 @@ export async function openAssistant(task = 'help') {
       <label class="ctl"><span>Answer with</span><select class="field" data-prov>
         <option value="auto" ${cfg.provider !== 'offline' ? 'selected' : ''}>Best available (your key → server → free AI → offline help)</option>
         <option value="offline" ${cfg.provider === 'offline' ? 'selected' : ''}>Offline help only (no internet)</option></select></label>
-      <label class="switch"><input type="checkbox" data-free ${cfg.free !== false ? 'checked' : ''}><span></span>Use the free public AI when there's no key (no sign-up)</label>
+      <label class="switch"><input type="checkbox" role="switch" data-free ${cfg.free === true ? 'checked' : ''}><span></span>Use the free public AI when there's no key (opt-in: your question is sent to the public pollinations.ai service)</label>
       <label class="ctl"><span>Your API key <small class="muted">(optional — OpenRouter or any OpenAI-compatible service; stored only on this device)</small></span><input class="field" type="password" data-key autocomplete="off" placeholder="sk-or-…" value="${esc(cfg.key || '')}"></label>
       <label class="ctl"><span>Endpoint <small class="muted">(empty = OpenRouter)</small></span><input class="field" data-url placeholder="https://openrouter.ai/api/v1/chat/completions" value="${esc(cfg.url || '')}"></label>
       <label class="ctl"><span>Model <small class="muted">(empty = automatic)</small></span><input class="field" data-model placeholder="openrouter/auto" value="${esc(cfg.model || '')}"></label>

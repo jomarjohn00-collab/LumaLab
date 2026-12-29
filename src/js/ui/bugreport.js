@@ -122,7 +122,7 @@ export function openBugReport({ message = '', includeLog = false } = {}) {
       <div class="ctl"><span>Screenshot <small class="muted">(optional)</small></span>
         <div class="row-gap"><button type="button" class="btn sm" data-pick>${icon('upload')} Add image</button><button type="button" class="btn sm" data-capture>${icon('eye')} Capture app screen</button></div>
         <div class="bug-shot" data-shot hidden><img alt="Screenshot preview"><button type="button" class="icon-btn sm" data-noshot aria-label="Remove screenshot">${icon('x')}</button></div></div>
-      <label class="switch"><input type="checkbox" name="withlog" ${includeLog || errorLog.length ? 'checked' : ''} ${log ? '' : 'disabled'}><span></span>Include the error log${log ? ` (${errorLog.length} recent error${errorLog.length === 1 ? '' : 's'})` : ' (no errors recorded)'}</label>
+      <label class="switch"><input type="checkbox" role="switch" name="withlog" ${includeLog || errorLog.length ? 'checked' : ''} ${log ? '' : 'disabled'}><span></span>Include the error log${log ? ` (${errorLog.length} recent error${errorLog.length === 1 ? '' : 's'})` : ' (no errors recorded)'}</label>
       ${log ? `<details class="bug-info"><summary class="small">Error log</summary><pre class="small mono">${esc(log.slice(-3000))}</pre></details>` : ''}
       <details class="bug-info"><summary class="small">Included automatically</summary><pre class="small mono">${esc(infoText(info))}</pre></details>
       <div class="row-end"><button type="button" class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-send>${icon('share')} Send report</button></div>

@@ -26,6 +26,7 @@ import { clampZoom, pinchDistance, pinchMidX, isPinching, pinchStep, timeAtX, an
 import { logoMark } from './brand.js';
 import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrument } from './dock.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
+import { trackChain } from '../model/tune.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
@@ -111,7 +112,7 @@ export function mountStudio(container) {
       <div class="tl-grp">
         <button class="tool" data-act="input" title="Input, gain & monitoring" aria-label="Input">${icon('mic')}</button>
         <button class="tool" data-act="selfx" title="Presets & effects on the selected track"><span>+ FX</span></button>
-        <button class="tool pill" data-act="autopitch" title="Auto Tune on the selected track">${icon('tune')}<span>Auto Tune</span></button>
+        <button class="tool pill" data-act="autopitch" title="LumaTune pitch correction on the selected track (separate from its effects)">${icon('tune')}<span>Tune</span><i class="tune-badge">On</i></button>
         <button class="tool pill fxai-tool" data-act="fxai" title="FX AI: analyze the track and make an effect that fits it" aria-label="FX AI">${icon('wand')}<span>FX AI</span></button>
       </div>
       <span class="spacer"></span>
@@ -139,6 +140,7 @@ export function mountStudio(container) {
   };
   bindInspector();
   bindDrop();
+  toggleSession(sessionPref ?? wideStudio(), { remember: false });
   renderHeader();
   renderMain();
   renderInspector();
@@ -163,8 +165,8 @@ function renderHeader() {
   $('[data-act=metro]', root).classList.toggle('on', engine.metronome);
   $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode && !(b.dataset.mode === 'tracks' && dock)));
   $$('[data-dock]', root).forEach(b => { b.classList.toggle('on', b.dataset.dock === dock); b.setAttribute('aria-selected', String(b.dataset.dock === dock)); });
-  const st = track(app.selectedTrack), ap = st?.fx.find(f => f.type === 'autotune');
-  $('[data-act=autopitch]', root).classList.toggle('on', !!ap?.enabled); $('[data-act=autopitch]', root).disabled = !!st && st.type !== 'audio';
+  const st = track(app.selectedTrack);
+  $('[data-act=autopitch]', root).classList.toggle('on', !!st?.tune?.enabled); $('[data-act=autopitch]', root).disabled = !!st && st.type !== 'audio';
   $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
   $$('[data-act=fxai]', root).forEach(b => { b.disabled = !st; });
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
@@ -178,16 +180,21 @@ function renderDock() {
   renderDockInto(el, dock);
 }
 function setDock(id) {
-  if (id === 'beat') ensureBeat();
+  if (id === 'beat') ensureBeat({ create: false }); // 1.7.6: no track until the user adds a step or taps Start a beat
   dock = id || null;
   if (dock && mode !== 'tracks') mode = 'tracks';
   renderHeader(); renderDock(); requestAnimationFrame(() => renderMain()); updateClipbar();
 }
 export function openBeatMaker() { if (!root || !$('.studio', root)) return; setDock('beat'); }
-function toggleSession(force) {
+// 1.7.6: the project menu (logo) opens and closes the session drawer at every screen size; on a desktop-sized window
+// it starts open. The choice is kept while the app runs.
+let sessionPref = null;
+const wideStudio = () => !!window.matchMedia?.('(min-width: 1280px) and (min-height: 700px)').matches;
+function toggleSession(force, { remember = true } = {}) {
   const st = $('.studio', root); if (!st) return;
   const on = force ?? !st.classList.contains('bar-open');
   st.classList.toggle('bar-open', on); $('[data-act=session]', root)?.setAttribute('aria-expanded', String(on));
+  if (remember) sessionPref = on;
 }
 /** close the mini strip without rebuilding the timeline */
 function closeStrip() { if (!stripOpen) return; stripOpen = null; $$('.trk-strip', root).forEach(n => n.remove()); $$('.tl-row.strip-on', root).forEach(n => n.classList.remove('strip-on')); }
@@ -329,6 +336,14 @@ function placePlayhead() {
   const ph = $('#playhead', root); if (!ph) return;
   if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
+  const tl0 = $('#tl', root);
+  if (!followScroll && tl0 && (engine.playing || recorder.state !== 'idle')) {
+    // 1.7.6: the fingers are scrubbing during playback — the centre line never moves; it shows the time under it,
+    // and playback seeks there when the swipe settles
+    const at = Math.max(0, tl0.scrollLeft / pps());
+    ph.style.transform = `translateX(${headW() + padW() + tl0.scrollLeft}px)`; const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(at);
+    return;
+  }
   ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`;
   const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
   if (followScroll) {
@@ -366,7 +381,7 @@ function bindTimeline(tl) {
     clearTimeout(scrubT); scrubT = setTimeout(() => { followScroll = true; engine.seek(Math.max(0, tl.scrollLeft / pps())); }, 160);
   }, { passive: true });
   // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
-  const userScroll = () => { if (engine.playing || recorder.state !== 'idle') followScroll = false; };
+  const userScroll = () => { if (recorder.state === 'idle' && engine.playing) followScroll = false; }; // recording: the view stays locked to the take
   tl.addEventListener('wheel', userScroll, { passive: true }); tl.addEventListener('touchmove', userScroll, { passive: true });
   tl.addEventListener('dblclick', e => {
     const lane = e.target.closest('.tl-lane'), row = e.target.closest('.tl-row[data-track]');
@@ -447,7 +462,7 @@ function applyZoom(tl, z, scrollLeft) {
   // stopped: the playhead line stays in the centre of the screen and its time is whatever is under it (the 1.6.2
   // scrub rule); playing / recording: the playhead keeps the song position and the view stays where the fingers put it
   if (!engine.playing && recorder.state === 'idle') { engine.pos = Math.max(0, tl.scrollLeft / z); engine.dispatchEvent(new Event('transport')); }
-  else followScroll = false;
+  // playing / recording: the view keeps following the audio clock (the pinch is anchored on the line)
   placePlayhead(); placeClipbar();
 }
 let zoomRedrawT = 0;
@@ -459,8 +474,12 @@ function bindPinch(tl) {
   const begin = () => {
     const [a, b] = pts(); pinching = true; tl.firstElementChild?.classList.add('pinching');
     if (activeDrag) { activeDrag.cancel(); activeDrag = null; } // the first finger had started dragging a clip: put it back
-    const origin = laneOrigin(tl), z = pps(), mid = pinchMidX(a, b);
-    start = { dist: pinchDistance(a, b), zoom: z, anchorX: mid, anchorTime: Math.max(0, timeAtX(mid, { laneOrigin: origin, scrollLeft: tl.scrollLeft, zoom: z })), origin, live: false };
+    const origin = laneOrigin(tl), z = pps();
+    // 1.7.6 anchorOnLine: the zoom pivots on the fixed centre playhead line (not between the fingers), so the time
+    // under the line never moves — while playing / recording that is the song position, when stopped the scrub time
+    const rec = recorder.state === 'recording', at = engine.playing || rec ? (rec ? live?.pos ?? engine.position : engine.position) : Math.max(0, tl.scrollLeft / z);
+    const anchorOnLine = { anchorX: origin, anchorTime: Math.max(0, at) };
+    start = { dist: pinchDistance(a, b), zoom: z, ...anchorOnLine, origin, live: false };
   };
   tl.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
@@ -613,7 +632,7 @@ async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
   if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
-  if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar')) toggleSession(false); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
+  if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar') && !wideStudio()) toggleSession(false, { remember: false }); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
   if (b.dataset.mtrk) return; // mixer handled separately
   // shared projects (1.5): viewers are read-only; contributors may only change tracks they created
@@ -1030,10 +1049,15 @@ function colorSheet(t) {
 }
 
 /* ---------- transport ---------- */
+// 1.7.6: a second tap while the first one is still starting playback means Stop (never two plays)
+let playTap = 0, playTapSeq = 0;
 async function togglePlay() {
   if (recorder.state !== 'idle') return toggleRecord();
-  await engine.init(); await engine.resume();
-  if (engine.playing) engine.stop(); else { followScroll = true; await engine.play(engine.pos); }
+  if (engine.busy || playTap) { playTap = 0; engine.stop(); updateTransport(); return; }
+  const tap = (playTap = ++playTapSeq);
+  try { await engine.init(); await engine.resume(); } catch (e) { playTap = 0; throw e; }
+  if (playTap !== tap) return;
+  playTap = 0; followScroll = true; await engine.play(engine.pos);
   updateTransport();
 }
 
@@ -1076,10 +1100,10 @@ const monOpts = () => ({ mode: app.settings.monitorMode || 'fx', volume: app.set
 function applyMonitor(trackId = app.selectedTrack) {
   if (!recorder.isOpen) return;
   const t = track(trackId);
-  recorder.setMonitoring(!!app.settings.monitoring, t ? engine.graph.strip(t.id) : null, { ...monOpts(), fx: t && !t.frozen ? t.fx : [] });
+  recorder.setMonitoring(!!app.settings.monitoring, t ? engine.graph.strip(t.id) : null, { ...monOpts(), fx: t && !t.frozen ? trackChain(t) : [] });
 }
 // the monitored chain follows preset / effect edits (including knob drags, which don't re-render)
-app.addEventListener('audiochange', () => { if (recorder.monitoring) { const t = track(live?.trackId || app.selectedTrack); recorder.updateMonitorFx(t && !t.frozen ? t.fx : []); } });
+app.addEventListener('audiochange', () => { if (recorder.monitoring) { const t = track(live?.trackId || app.selectedTrack); recorder.updateMonitorFx(t && !t.frozen ? trackChain(t) : []); } });
 let headphonesShown = false;
 /**
  * 1.7.3 live monitoring on/off from anywhere (tool row, Voice presets, Presets & effects, Input sheet). Turning it on
@@ -1309,12 +1333,12 @@ export async function openInputSheet() {
     <div class="meter h big" id="in-meter"><i></i><b class="clipled"></b></div>
     <canvas class="rp-wave" id="in-wave"></canvas>
     <div class="toggles">
-      <label class="switch"><input type="checkbox" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones</label>
-      <label class="switch"><input type="checkbox" id="in-st" ${st.recordChannels === 2 ? 'checked' : ''}><span></span>Record in stereo (if the device supports it)</label>
-      <label class="switch"><input type="checkbox" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic${bt.inputs.length ? ` (${esc(bt.inputs.map(i => i.name).join(', '))})` : ''} — call quality (8–16 kHz). Off = hear the song on your earbuds and record with the phone or USB mic</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-mon" ${st.monitoring ? 'checked' : ''}><span></span>Monitor through headphones</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-st" ${st.recordChannels === 2 ? 'checked' : ''}><span></span>Record in stereo (if the device supports it)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-bt" ${st.btMic ? 'checked' : ''}><span></span>Use the Bluetooth headset's mic${bt.inputs.length ? ` (${esc(bt.inputs.map(i => i.name).join(', '))})` : ''} — call quality (8–16 kHz). Off = hear the song on your earbuds and record with the phone or USB mic</label>
     </div>
     <div class="bt-box" id="in-btbox">${bt.output ? `${btNote()}<label class="ctl"><span>Bluetooth latency <b id="in-btv">${st.btLatencyMs ?? BT_DEFAULT_LATENCY_MS} ms</b></span><input type="range" id="in-btlat" min="40" max="450" step="5" value="${st.btLatencyMs ?? BT_DEFAULT_LATENCY_MS}" aria-label="Bluetooth latency"></label>
-      <label class="switch"><input type="checkbox" id="in-btbuf" ${st.btBuffer !== false ? 'checked' : ''}><span></span>Larger audio buffer while on Bluetooth (fewer dropouts)</label>` : ''}</div>
+      <label class="switch"><input type="checkbox" role="switch" id="in-btbuf" ${st.btBuffer !== false ? 'checked' : ''}><span></span>Larger audio buffer while on Bluetooth (fewer dropouts)</label>` : ''}</div>
     <p class="small" id="in-advice"></p>
     <div class="grid2">
       <label class="ctl"><span>Monitoring</span><select class="field" id="in-monmode"><option value="fx" ${(st.monitorMode || 'fx') === 'fx' ? 'selected' : ''}>With the track's effects</option><option value="direct" ${st.monitorMode === 'direct' ? 'selected' : ''}>Direct — lowest latency (no effects)</option></select></label>
@@ -1323,10 +1347,10 @@ export async function openInputSheet() {
       <label class="ctl"><span>Recording quality</span><select class="field" id="in-rate"><option value="auto" ${st.sampleRate === 'auto' ? 'selected' : ''}>Auto (device default)</option><option value="mic" ${st.sampleRate === 'mic' ? 'selected' : ''}>Match the microphone${recorder.info?.inputRate ? ` (${recorder.info.inputRate / 1000} kHz)` : ''}</option><option value="44100" ${String(st.sampleRate) === '44100' ? 'selected' : ''}>44.1 kHz</option><option value="48000" ${String(st.sampleRate) === '48000' ? 'selected' : ''}>48 kHz</option></select></label>
     </div>
     <div class="toggles">
-      <label class="switch"><input type="checkbox" id="in-ns" ${st.ns ? 'checked' : ''}><span></span>Noise suppression (browser)</label>
-      <label class="switch"><input type="checkbox" id="in-aec" ${st.aec ? 'checked' : ''}><span></span>Echo cancellation (browser)</label>
-      <label class="switch"><input type="checkbox" id="in-agc" ${st.agc ? 'checked' : ''}><span></span>Automatic gain control (browser)</label>
-      <label class="switch"><input type="checkbox" id="in-protect" ${st.peakProtect ? 'checked' : ''}><span></span>Peak protection — a limiter just below 0 dBFS before recording (changes the take only on peaks that would clip)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-ns" ${st.ns ? 'checked' : ''}><span></span>Noise suppression (browser)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-aec" ${st.aec ? 'checked' : ''}><span></span>Echo cancellation (browser)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-agc" ${st.agc ? 'checked' : ''}><span></span>Automatic gain control (browser)</label>
+      <label class="switch"><input type="checkbox" role="switch" id="in-protect" ${st.peakProtect ? 'checked' : ''}><span></span>Peak protection — a limiter just below 0 dBFS before recording (changes the take only on peaks that would clip)</label>
     </div>
     <p class="small muted" id="in-info"></p>
     <p class="small muted">Use headphones while monitoring to avoid feedback (LumaLab turns monitoring off if it hears a feedback howl). Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
@@ -1477,10 +1501,9 @@ export function studioKey(e) {
 /* ---------- AutoPitch (tool-row chip): adds AutoPitch when missing, then opens the AutoPitch sheet ---------- */
 async function toggleAutoPitch() {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
-  if (t.frozen && !(await frozenGuard(t, 'change AutoPitch'))) return;
-  const m = await import('./autopitch.js');
-  if (!t.fx.some(x => x.type === 'autotune')) m.ensureAutoPitch(t);
-  m.openAutoPitch(t.id);
+  if (t.frozen && !(await frozenGuard(t, 'change Tune'))) return;
+  const m = await import('./tune.js');
+  m.openTune(t.id); // 1.7.6: LumaTune edits track.tune only — never the track's effects
 }
 
 /* ---------- drag & drop audio files onto the timeline ---------- */
@@ -1527,7 +1550,7 @@ function renderInspector() {
     body = `<div class="vmixer">${p.tracks.map(strip).join('')}<div class="vstrip master" style="--c:#fff"><small class="vs-n">M</small><div class="vfader"><input type="range" min="0" max="1.5" step="0.01" value="${p.master.volume}" data-mvol2 aria-label="Master volume" orient="vertical"><div class="meter vert" data-meter="master"><i></i><i></i><b class="clipled"></b></div></div><button class="chip" data-imfx>FX</button><small class="vs-name">Master</small></div></div>`;
   } else {
     const ms = p.mastering;
-    body = `<div class="insp-master"><label class="switch"><input type="checkbox" data-mon2 ${ms.enabled ? 'checked' : ''}><span></span>Mastering on (studio + export, FX stay on)</label>
+    body = `<div class="insp-master"><label class="switch"><input type="checkbox" role="switch" data-mon2 ${ms.enabled ? 'checked' : ''}><span></span>Mastering on (studio + export, FX stay on)</label>
       <div class="mtiles">${Object.keys(MASTERING_PRESETS).map(n => `<button class="mtile ${n === ms.preset ? 'on' : ''}" data-mpreset="${esc(n)}"><span>${MASTER_GLYPH[n] || '◆'}</span><small>${esc(n)}</small></button>`).join('')}</div>
       <div class="seg-tabs">${[['Light', 25], ['Normal', 50], ['Heavy', 85]].map(([l, v]) => `<button class="chip ${Math.abs(ms.intensity - v) < 13 ? 'on' : ''}" data-mint="${v}">${l}</button>`).join('')}</div>
       <p class="small muted">${esc(MASTERING_PRESETS[ms.preset]?.desc || '')} Target ${ms.targetLufs} LUFS.</p>

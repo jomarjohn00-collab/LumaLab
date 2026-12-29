@@ -8,6 +8,7 @@ import { engine } from './engine.js';
 import { projectDuration } from '../model/project.js';
 import { encodeWav } from '../dsp/wav.js';
 import { atRate } from './rate.js';
+import { trackChain } from '../model/tune.js';
 
 let reqId = 0;
 function workerCall(worker, msg, transfer = [], onProgress) {
@@ -94,7 +95,7 @@ export async function renderFreeze(project, trackId, { sampleRate = engine.ctx?.
   const t = p.tracks[0]; t.volume = 1; t.pan = 0; t.mute = false; t.solo = false; t.auto = null; t.frozen = null;
   p.master = { volume: 1, fx: [] }; p.mastering = { ...p.mastering, enabled: false };
   const end = Math.max(...clips.map(c => c.start + c.duration));
-  const tail = Math.min(12, Math.max(0.25, ...t.fx.filter(f => f.enabled).map(fxTailSeconds)));
+  const tail = Math.min(12, Math.max(0.25, ...trackChain(t).filter(f => f.enabled).map(fxTailSeconds)));
   const ctx = new OfflineAudioContext(2, Math.ceil((end + tail) * sampleRate), sampleRate);
   await ensureWorklets(ctx);
   const buffers = await buffersFor(p, sampleRate);

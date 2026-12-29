@@ -7,6 +7,7 @@ import { buildChain, disposeChain, when, ensureWorklets } from './effects.js';
 import { audibleTrackIds } from '../model/project.js';
 import { customSignature, fxTailSeconds } from '../model/custom-fx.js';
 import { buildMastering } from './mastering.js';
+import { trackChain } from '../model/tune.js';
 
 const EFFECT_SYNC = new Set(['glitch', 'stutter', 'tapestop']);
 const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0, f.type === 'custom' ? customSignature(f.custom || { slots: [] }) : 0]));
@@ -116,7 +117,7 @@ export class MixGraph {
     // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
     s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    const fx = this.isFrozen(track) ? [] : track.fx; this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.latency;
+    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.latency;
     this.strips.set(track.id, s);
     return s;
   }
@@ -164,7 +165,7 @@ export class MixGraph {
     const set = (p, v) => (live ? p.setTargetAtTime(v, when(ctx), 0.02) : (p.value = v));
     for (const t of project.tracks) {
       let s = this.strips.get(t.id);
-      const frozen = this.isFrozen(t), fx = frozen ? [] : t.fx; // 1.6.6 frozen: the FX are baked into the frozen audio
+      const frozen = this.isFrozen(t), fx = frozen ? [] : trackChain(t); // 1.7.6: Tune (track.tune) runs first, then the FX rack; 1.6.6 frozen: the FX are baked into the frozen audio
       if (!s) s = this._createStrip(t);
       else if (s.sig !== fxSignature(fx)) this._rebuild(s, fx);
       else if (!this._updateParams(s, fx)) this._rebuild(s, fx);
@@ -252,15 +253,17 @@ export class MixGraph {
     const m = this.master; if (!m.mst || !ms) return;
     const on = !!ms.enabled && !this.masterBypass;
     m.mst.update(ms);
-    if (on === m.mOn) return;
-    m.mOn = on;
+    // 1.7.6 loudness-matched A/B: while comparing, the mastered side is turned down by its measured loudness gain
+    const wetG = on ? Math.pow(10, -Math.max(0, Math.min(18, this.abMatchDb || 0)) / 20) : 0;
+    if (on === m.mOn && wetG === m.mWetG) return;
+    m.mOn = on; m.mWetG = wetG;
     const live = this.ctx instanceof AudioContext;
-    for (const [g, v] of [[m.mWet.gain, on ? 1 : 0], [m.mDry.gain, on ? 0 : 1]]) {
+    for (const [g, v] of [[m.mWet.gain, wetG], [m.mDry.gain, on ? 0 : 1]]) {
       if (live) { const t = when(this.ctx); g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v, t + XFADE); } else g.value = v;
     }
   }
   /** A/B: hear the mix without mastering (the project setting is not changed) */
-  setMasteringBypass(on, project) { this.masterBypass = !!on; if (project) this._syncMastering(project.mastering); }
+  setMasteringBypass(on, project, { matchDb } = {}) { this.masterBypass = !!on; if (matchDb !== undefined) this.abMatchDb = matchDb || 0; if (project) this._syncMastering(project.mastering); }
   get masteringActive() { return !!this.master.mOn; }
 
   trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency + (this.master.mLatency || 0); }
@@ -299,8 +302,8 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
       const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
       const len = dur / rate;
       const g = ctx.createGain(); g.gain.value = 0;
-      // 3 ms fades at clip / segment edges avoid clicks at split, trim and loop points; 1.6.6 clip fade in/out on top
-      const f = Math.min(0.003, len / 4);
+      // short fades at clip / segment edges avoid clicks at split, trim and loop points; 1.6.6 clip fade in/out on top
+      const f = Math.min(0.006, len / 4); // 1.7.6: 6 ms (spec 5-10 ms)
       for (const [at, v] of clipGainPoints(c, seg.t0 + skip, seg.t0 + skip + dur, f * rate)) {
         if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
       }

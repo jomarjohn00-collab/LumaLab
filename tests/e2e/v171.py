@@ -151,7 +151,7 @@ async def main():
         ok(all(v['len'] and v['n'] for v in at.values()) and worst < 0.008, f'8-9. AutoTune (natural/pop/R&B/rap/hard/robotic @44.1/48 kHz): same length, every phrase within {worst*1000:.1f} ms (no speed change)')
         rs = await ev("""async () => { const { engine, app } = window.__lumalab, S = await import('./js/state.js'), E = await import('./js/model/effects-def.js'); await engine.resume(); engine.seek(0); await engine.play(0); await new Promise(r => setTimeout(r, 300));
           const before = engine.resyncs || 0, lat0 = engine.graph.trackLatency(app.selectedTrack);
-          S.commit('AutoPitch on', p => { p.tracks[0].fx.unshift(E.newFx('autotune', { strength: 1, speed: 0 })); }); await new Promise(r => setTimeout(r, 120));
+          S.commit('Tune on', p => { p.tracks[0].tune = { enabled: true, mode: 'classic', strength: 1 }; }); /* 1.7.6: Tune = track.tune */ await new Promise(r => setTimeout(r, 120));
           const lat1 = engine.graph.trackLatency(app.selectedTrack), pos = engine.position, resy = (engine.resyncs || 0) - before; engine.stop(); S.undo();
           return { resy, lat0, lat1, pos }; }""")
         ok(rs['resy'] >= 1 and rs['lat1'] > rs['lat0'] + 0.04, f"latency change while playing re-schedules the clips (latency {rs['lat0']*1000:.0f} -> {rs['lat1']*1000:.0f} ms, re-syncs {rs['resy']})")
@@ -178,7 +178,7 @@ async def main():
         ok(await ev(f"{J}.app.project.tracks[0].fx.length") == 0, 'nothing applied before approval')
         await shot('ai-assistant-412')
         await page.click('.fxai-acts [data-apply]'); await page.wait_for_timeout(300)
-        types = await ev(f"{J}.app.project.tracks[0].fx.map(f => f.type)"); ok('autotune' in types and len(types) >= 4, f'applied after approval: {types}')
+        types = await ev(f"{J}.app.project.tracks[0].fx.map(f => f.type)"); ok('autotune' not in types and len(types) >= 3, f'applied after approval (1.7.6: pitch correction stays in Tune, never in the rack): {types}')
         await ev("document.querySelectorAll('.sheet-close').forEach(b => b.click())"); await page.wait_for_timeout(300)
 
         # ---------- 12-13 many effects + export sync ----------
@@ -228,7 +228,7 @@ async def main():
             await pg.goto(f'http://127.0.0.1:{PORT}/#effects'); await pg.wait_for_selector('.fxb-card')
             ov = await pg.evaluate("document.documentElement.scrollWidth - innerWidth"); ok(ov <= 1, f'{w}x{h}: FX browser fits (overflow {ov}px)')
             await pg.screenshot(path=os.path.join(SHOTS, f'v171-browser-{w}x{h}.png'))
-            for typ in ['proReverb', 'autotune']:
+            for typ in ['proReverb']:  # 1.7.6: pitch correction is LumaTune, not an effect in the browser
                 await pg.click(f'.fxb-card[data-type={typ}] .fxb-open'); await pg.wait_for_selector(f'.fxe-{typ} .lk'); await pg.wait_for_timeout(350)
                 g = await pg.evaluate("""() => { const a = document.querySelector('.fxe [data-apply]').getBoundingClientRect(), s = document.querySelector('.sheet.fxed').getBoundingClientRect(); const cut = [...document.querySelectorAll('.fxe .lk, .fxe-sl, .fxe-head > *, .fxe-foot .btn')].filter(e => { const r = e.getBoundingClientRect(); return r.right > s.right + 1 || r.left < s.left - 1; }).length; return { a: a.bottom <= innerHeight + 1 && a.right <= innerWidth + 1, cut, full: s.width >= innerWidth - 1 }; }""")
                 ok(g['a'] and g['cut'] == 0 and (g['full'] or w >= 768), f"{w}x{h}: {typ} editor — Apply visible, no cut-off controls ({g}), {'full-screen' if g['full'] else 'dialog'}")

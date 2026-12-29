@@ -39,7 +39,7 @@ export class AutoTuneCore {
   constructor(sampleRate, params = {}) {
     this.sr = sampleRate;
     this.p = { ...AUTOTUNE_DEFAULTS, ...params };
-    this.minFreq = 70; this.maxFreq = 1000;
+    this.minFreq = 70; this.maxFreq = 1000; this._range();
     this.psola = new Psola(sampleRate, { minFreq: this.minFreq - 10 });
     // 1.6.6 (crackle fix): detection runs at ~16 kHz (decimate by D with a D-sample box filter) on a 40 ms window.
     // 1.6.5 used sr/2 and a window rounded up to 2048 samples (~85 ms): ~580k multiply-adds in ONE 128-frame audio
@@ -64,7 +64,9 @@ export class AutoTuneCore {
     this.qP = new Float32Array(64); this.qR = new Float32Array(64).fill(1); this.qW = 0; this.qDelay = -1;
   }
   get latency() { return this.psola.latency; }
-  setParams(p) { Object.assign(this.p, p); }
+  setParams(p) { Object.assign(this.p, p); this._range(); }
+  /** 1.7.6 voice range (Tune panel): narrows the pitch-detection window; never below the shifter's 70 Hz floor */
+  _range() { const lo = +this.p.lo, hi = +this.p.hi; this.minFreq = Number.isFinite(lo) && lo > 0 ? Math.max(70, lo) : 70; this.maxFreq = Number.isFinite(hi) && hi > this.minFreq + 50 ? Math.min(1500, hi) : 1000; }
 
   _detect() {
     const L = this.detLen, w = this.detWin;

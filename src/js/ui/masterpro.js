@@ -10,7 +10,7 @@ const val = (m, k) => (k === 'width' ? (m.width ?? 1.06) : k === 'compAmount' ? 
 const show = (k, v, u) => (u === '%' ? `${Math.round(v * 100)}%` : u === 'x' ? `${(+v).toFixed(2)}×` : `${(+v).toFixed(1)} ${u}`);
 export function masterControlsHtml(m) {
   return `<div class="glass pad-box mpro"><h3>Controls</h3><div class="fxe-sliders">${MASTER_CONTROLS.map(([k, l, a, b, st, u]) => `<label class="fxe-sl"><span>${esc(l)}</span><input type="range" min="${a}" max="${b}" step="${st}" value="${val(m, k)}" data-mc="${k}" aria-label="${esc(l)}"><b class="mono" data-mcv="${k}">${show(k, val(m, k), u)}</b></label>`).join('')}</div>
-    <label class="switch"><input type="checkbox" data-mlim ${m.limiter !== false ? 'checked' : ''}><span></span>Limiter (look-ahead, at the true-peak ceiling)</label>
+    <label class="switch"><input type="checkbox" role="switch" data-mlim ${m.limiter !== false ? 'checked' : ''}><span></span>Limiter (look-ahead, at the true-peak ceiling)</label>
     <button type="button" class="btn ghost sm" data-mcreset>Reset controls</button></div>
   <div class="glass pad-box mmeters"><h3>Loudness &amp; peak</h3><div class="mm-grid">
     <div class="mm-num"><small>Momentary</small><b data-mm="m">—</b><small>Short-term</small><b data-mm="s">—</b><small>Integrated</small><b data-mm="i">—</b><small class="muted">LUFS</small></div>

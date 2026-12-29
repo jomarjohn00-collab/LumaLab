@@ -140,7 +140,7 @@ async def main():
         # ducking under a second track
         await page.click('.fxs [data-close]'); await page.wait_for_timeout(300)
         await page.click('[data-act=addtrack]'); await page.wait_for_timeout(200)
-        if await page.locator('[data-type=drums]').count(): await page.click('[data-type=drums]'); await page.wait_for_timeout(400)
+        if await page.locator('[data-type=midi]').count(): await page.click('[data-type=midi]'); await page.wait_for_timeout(400)  # 1.7.6: Beat Maker no longer adds a track by itself
         for _ in range(4): await page.evaluate("document.querySelectorAll('.sheet-wrap .sheet-close').forEach(b => b.click())"); await page.wait_for_timeout(260)
         cols = await page.evaluate(f"{J}.app.project.tracks.map(t => t.color)")
         ok(len(set(cols)) == len(cols), f'tracks get distinct colours {cols}')

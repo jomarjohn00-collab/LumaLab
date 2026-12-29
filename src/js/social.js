@@ -2,7 +2,7 @@
 // collaborators, invite links, notifications, project chat and presence. Loaded lazily (only when a social screen opens).
 // Everything here is enforced server-side by RLS and security-definer functions in
 // supabase/migrations/20261223120000_v150_social.sql — the UI only mirrors those rules.
-import { client, auth, cloudConfigured } from './cloud.js';
+import { client, auth, cloudConfigured, respondToInvite } from './cloud.js';
 import { normalizeUsername } from './model/social-rules.js';
 
 const ok = ({ data, error }) => { if (error) { const e = new Error(friendly(error.message || String(error))); e.status = error.status; e.code = error.code; e.raw = error.message; throw e; } return data; };
@@ -79,7 +79,7 @@ export const collab = {
   async sent(projectId) { return withVerified(ok(await (await client()).rpc('project_invitations', { p: projectId })) || [], 'invitee'); },
   async cancel(shareId) { return ok(await (await client()).from('project_shares').delete().eq('id', shareId)); },
   async received() { await me(); return withVerified(ok(await (await client()).rpc('my_invitations')) || [], 'inviter'); },
-  async respond(shareId, accept) { return ok(await (await client()).rpc('respond_to_invite', { p_share: shareId, p_accept: !!accept })); },
+  async respond(shareId, accept) { try { return await respondToInvite(shareId, accept); } catch (e) { const x = new Error(friendly(e.message)); x.code = e.code; throw x; } }, // 'accepted' | 'declined' | 'already_answered'
   // invite links
   async link(projectId) { return ok(await (await client()).from('project_invite_links').select('*').eq('project_id', projectId).maybeSingle()); },
   async saveLink(projectId, patch) { return ok(await (await client()).from('project_invite_links').upsert({ project_id: projectId, updated_at: new Date().toISOString(), ...patch })); },

@@ -3,7 +3,7 @@ import { $, $$, esc, icon, sheet, toast } from './dom.js';
 import { app, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { DRUM_ROWS, stepSec } from '../dsp/music.js';
-import { DRUM_VOICES, INSTRUMENTS, playNote, renderPatternClip } from '../audio/instruments.js';
+import { DRUM_VOICES, kitOut, INSTRUMENTS, playNote, renderPatternClip } from '../audio/instruments.js';
 import { NOTE_NAMES, inScale } from '../dsp/scales.js';
 import { sourceLength } from '../model/project.js';
 
@@ -78,10 +78,10 @@ export function openDrumEditor(clipId) {
     if (b.dataset.r) {
       const row = pat.rows[b.dataset.r], i = +b.dataset.i; row[i] = (row[i] + 1) % 3;
       b.className = `cell ${row[i] === 2 ? 'acc' : row[i] ? 'on' : ''} ${(i % 16) % 4 === 0 ? 'beat' : ''}`;
-      if (row[i]) { await engine.init(); await engine.resume(); DRUM_VOICES[b.dataset.r](engine.ctx, engine.graph.strip(clip.trackId)?.input || engine.ctx.destination, engine.ctx.currentTime + 0.01, row[i] === 2 ? 1 : 0.72); }
+      if (row[i]) { await engine.init(); await engine.resume(); DRUM_VOICES[b.dataset.r](engine.ctx, kitOut(engine.ctx, engine.graph.strip(clip.trackId)?.input || engine.ctx.destination, clip.pattern.kit), engine.ctx.currentTime + 0.01, row[i] === 2 ? 1 : 0.72, clip.pattern.kit); }
       restart(); return;
     }
-    if (b.dataset.hit) { await engine.init(); await engine.resume(); DRUM_VOICES[b.dataset.hit](engine.ctx, engine.graph.strip(clip.trackId)?.input || engine.ctx.destination, engine.ctx.currentTime + 0.01, 0.9); return; }
+    if (b.dataset.hit) { await engine.init(); await engine.resume(); DRUM_VOICES[b.dataset.hit](engine.ctx, kitOut(engine.ctx, engine.graph.strip(clip.trackId)?.input || engine.ctx.destination, clip.pattern.kit), engine.ctx.currentTime + 0.01, 0.9, clip.pattern.kit); return; }
     if (b.dataset.play !== undefined) { if (pv.playing) pv.stop(true); else await pv.start(highlight); render(); return; }
     if (b.dataset.page) { page = +b.dataset.page; render(); return; }
     if (b.dataset.clear !== undefined) { for (const r of DRUM_ROWS) pat.rows[r.id].fill(0); render(); restart(); }

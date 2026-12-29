@@ -22,7 +22,8 @@ export const hardOf = f => Math.max(0, Math.min(1, 1 - Math.sqrt(Math.min(200, f
 export const tuneFromHard = x => { x = Math.max(0, Math.min(1, x)); return { speed: Math.round(200 * (1 - x) * (1 - x)), strength: Math.round((0.6 + 0.4 * x) * 100) / 100 }; };
 /** the Beat Maker's four pads on the LumaLab 808 voices, and its kits */
 export const BEAT_ROWS = [['kick', 'Kick'], ['snare', 'Snare'], ['chh', 'Hi-Hat'], ['clap', 'Clap']];
-export const KITS = [['lumalab808', 'Studio 808']];
+// 1.7.6: six kits (tunings in audio/instruments.js DRUM_KITS)
+export const KITS = [['lumalab808', 'Studio 808'], ['trap', 'Trap'], ['boombap', 'Boom Bap'], ['lofi', 'Lo-fi'], ['afrobeats', 'Afrobeats'], ['house', 'House']];
 /** virtual instruments: [instrument id, display name, track type] */
 export const VIRTUAL_INSTRUMENTS = [['keys', 'Electric Piano', 'synth'], ['lead', 'Glass Lead', 'synth'], ['pad', 'Soft Pad', 'synth'], ['pluck', 'Pluck', 'synth'], ['sub', 'Sub Bass', 'bass'], ['b808', '808 Bass', 'bass'], ['acid', 'Acid Bass', 'bass']];
 /** General MIDI drum notes → Beat Maker pads */

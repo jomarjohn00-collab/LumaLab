@@ -132,8 +132,8 @@ test('collaboration: projects upsert RLS fix, invite answers clear the notificat
   assert.ok(read('tests/sql/run.sh').includes('v175_collab.test.sql'));
 });
 
-test('version 1.7.5 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.7.5');
-  const g = read('android/app/build.gradle'); assert.ok(/versionName "1\.7\.5"/.test(g));
-  assert.ok(read('CHANGELOG.md').startsWith('# Changelog\n\n## 1.7.5'));
+test('version 1.7.5 or later everywhere; the 1.7.5 changelog entry is kept', () => {
+  const v = JSON.parse(read('package.json')).version; assert.ok(v.localeCompare('1.7.5', undefined, { numeric: true }) >= 0, v);
+  const g = read('android/app/build.gradle'); assert.ok(g.includes(`versionName "${v}"`));
+  assert.ok(read('CHANGELOG.md').includes('\n## 1.7.5'));
 });

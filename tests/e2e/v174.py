@@ -52,7 +52,7 @@ async def main():
 
         # ---------- 1-4 Smooth FX playback ----------
         await ev(f"""async () => {{ const S = await import('./js/state.js'), E = await import('./js/model/effects-def.js');
-          S.commit('AutoPitch + reverb', p => {{ const t = p.tracks.find(t => t.id === '{vid}'); t.fx = [E.newFx('autotune', {{ strength: 1, speed: 10, key: 9, scale: 'major' }}), E.newFx('reverb', {{ mix: 0.25 }})]; }}); }}""")
+          S.commit('AutoPitch + reverb', p => {{ const t = p.tracks.find(t => t.id === '{vid}'); t.tune = {{ enabled: true, mode: 'classic', strength: 1, key: 9, scale: 'major' }}; t.fx = [E.newFx('reverb', {{ mix: 0.25 }})]; /* 1.7.6: Tune lives in track.tune */ }}); }}""")
         live0 = await ev(f"{J}.engine.isPrerendered('{vid}')")
         await page.wait_for_function(f"{J}.engine.isPrerendered('{vid}')", timeout=20000)
         st = await ev(f"(() => {{ const e = {J}.engine, s = e.graph.strip('{vid}'); return {{ inst: s.chain.instances.length, lat: e.graph.trackLatency('{vid}'), mlat: e.graph.trackLatency('{bid}'), beat: e.isPrerendered('{bid}') }}; }})()")
@@ -76,7 +76,7 @@ async def main():
           return {{ lenSame: Math.abs(a.length - b.length) <= 4800, lens: [a.length, b.length], detLen: c1.length === c2.length, lagMs: lag / 48, corr: best, snrDb: 10 * Math.log10(e / Math.max(1e-15, d)) }}; }}""")
         ok(cmp_['lenSame'] and cmp_['detLen'] and abs(cmp_['lagMs']) < 0.1 and cmp_['corr'] > 0.3 and cmp_['snrDb'] > 60, f"2. pre-rendered = live chain: lengths {cmp_['lens']} (reverb tail trimmed), timing offset {cmp_['lagMs']:.2f} ms (correlation {cmp_['corr']:.3f}), deterministic chain identical to {cmp_['snrDb']:.0f} dB — no speed-up, no shift")
         ed = await ev(f"""async () => {{ const S = await import('./js/state.js'), {{ engine }} = window.__lumalab; const n0 = engine.preRenders;
-          S.commit('reverb mix', p => {{ p.tracks.find(t => t.id === '{vid}').fx[1].params.mix = 0.4; }});
+          S.commit('reverb mix', p => {{ p.tracks.find(t => t.id === '{vid}').fx[0].params.mix = 0.4; /* 1.7.6: Tune is not in fx */ }});
           const liveNow = !engine.isPrerendered('{vid}') && engine.graph.strip('{vid}').chain.instances.length === 2;
           await new Promise(r => {{ const t = setInterval(() => {{ if (engine.isPrerendered('{vid}')) {{ clearInterval(t); r(); }} }}, 100); setTimeout(() => {{ clearInterval(t); r(); }}, 15000); }});
           return {{ liveNow, back: engine.isPrerendered('{vid}'), n: engine.preRenders - n0 }}; }}""")
@@ -84,7 +84,7 @@ async def main():
         pl = await ev(f"""async () => {{ const {{ engine }} = window.__lumalab; await engine.resume(); await engine.play(0); await new Promise(r => setTimeout(r, 900));
           const pos = engine.position, inst = engine.graph.strip('{vid}').chain.instances.length; engine.stop(); return {{ pos, inst, playing: engine.playing }}; }}""")
         ok(pl['inst'] == 0 and pl['pos'] > 0.5, f"4. playback runs from the pre-rendered copy (no real-time FX on the vocal, played to {pl['pos']:.2f}s)")
-        hold = await ev(f"""async () => {{ const S = await import('./js/state.js'), {{ engine }} = window.__lumalab; engine.holdPre = true; S.commit('x', p => {{ p.tracks.find(t => t.id === '{vid}').fx[1].params.mix = 0.3; }});
+        hold = await ev(f"""async () => {{ const S = await import('./js/state.js'), {{ engine }} = window.__lumalab; engine.holdPre = true; S.commit('x', p => {{ p.tracks.find(t => t.id === '{vid}').fx[0].params.mix = 0.3; }});
           await new Promise(r => setTimeout(r, 2500)); const during = engine.isPrerendered('{vid}'); engine.holdPre = false; return during; }}""")
         ok(hold is False, '   no pre-render swap while a take is being recorded (holdPre)')
 
