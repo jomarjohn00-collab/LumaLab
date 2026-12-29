@@ -114,7 +114,7 @@ async def main():
         C = f"{A}.project.clips[0]"
         await page.click('#clipbar [data-clip=more]'); await page.wait_for_selector('.clipmenu')
         items = await page.evaluate("[...document.querySelectorAll('.clipmenu > button')].map(b => b.textContent.trim())"); print('  menu', items)
-        assert items == ['Gain', 'Normalize', 'Transpose', 'Timestretch', 'Shift', 'Fade', 'Denoise', 'Reverse'], items
+        assert items == ['Gain', 'Normalize', 'Transpose', 'Timestretch', 'Shift', 'Fade', 'Denoise', 'Reverse', 'Split at playhead', 'Rename'], items  # 1.7.6: + Split, Rename
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-menu.png'))
         # Fade
         await page.click('.clipmenu [data-cm=fade]'); await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-fi]'); r.value = 0.5; r.dispatchEvent(new Event('input', {bubbles: true})); const o = document.querySelector('.clipmenu [data-fo]'); o.value = 1; o.dispatchEvent(new Event('input', {bubbles: true})); })()")

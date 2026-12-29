@@ -55,6 +55,7 @@ FAKE = r"""
   const RPC = {
     my_invitations: () => invites, my_privileges: () => ({}), sync_owner_privileges: () => true, verified_users: () => [], badges_of: () => [], my_badge_offers: () => [], am_i_app_admin: () => false,
     respond_to_invite: a => { invites = invites.filter(i => i.id !== a.p_share); db.notifications = db.notifications.filter(n => n.share_id !== a.p_share); return null; },
+    respond_invite: a => { invites = invites.filter(i => i.id !== a.p_share); db.notifications = db.notifications.filter(n => n.share_id !== a.p_share); return a.p_accept ? 'accepted' : 'declined'; }, // 1.7.6 database function
     search_profiles: a => db.profiles.filter(p => p.id !== 'u1' && (p.username.includes(String(a.q).replace('@', '')) || p.display_name.toLowerCase().includes(String(a.q).toLowerCase()))).map(p => ({ ...p, can_invite: true })),
     list_follows: () => [], project_invitations: () => [], project_members: () => [{ user_id: 'u1', username: 'jairu', display_name: 'jai', role: 'owner' }], project_role: () => 'owner',
     invite_user_to_project: a => 'share-' + a.p_user, my_shared_projects: () => [],
@@ -190,10 +191,11 @@ async def main():
         ok(n0['acc'] == 2 and n0['dec'] == 2, f"10. Notifications show Accept and Decline on each invitation {n0}")
         await snap(page, 'v175-inbox-invites.png')
         await page.click('.inbox [data-acc="s1"]'); await page.wait_for_timeout(500)
-        st1 = await ev("({ calls: window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'respond_to_invite').map(c => [c[1].p_share, c[1].p_accept]), acc: document.querySelectorAll('.inbox [data-acc]').length })")
+        st1 = await ev("({ calls: window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'respond_to_invite' || c[0] === 'respond_invite').map(c => [c[1].p_share, c[1].p_accept]), acc: document.querySelectorAll('.inbox [data-acc]').length })")
         ok(['s1', True] in st1['calls'] and st1['acc'] == 1, f"11. Accept answers the invitation (respond_to_invite accept) and its buttons go away {st1}")
+        await page.evaluate("document.querySelectorAll('.sheet-wrap .sheet-close').forEach(b => b.click())"); await page.wait_for_timeout(300)  # 1.7.6: accepting offers to open the project
         await page.click('.inbox [data-dec="s2"]'); await page.wait_for_timeout(500)
-        st2 = await ev("({ calls: window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'respond_to_invite').map(c => [c[1].p_share, c[1].p_accept]), acc: document.querySelectorAll('.inbox [data-acc], .inbox [data-dec]').length })")
+        st2 = await ev("({ calls: window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'respond_to_invite' || c[0] === 'respond_invite').map(c => [c[1].p_share, c[1].p_accept]), acc: document.querySelectorAll('.inbox [data-acc], .inbox [data-dec]').length })")
         ok(['s2', False] in st2['calls'] and st2['acc'] == 0, f"12. Decline answers with accept=false and the card is cleared {st2}")
         await snap(page, 'v175-inbox-answered.png')
         # invite sheet: chip shows name + @username, sending uploads the project then invites
@@ -202,7 +204,7 @@ async def main():
         await page.fill('.invite [data-to]', 'own'); await page.wait_for_selector('.invite [data-sug]', timeout=5000); await page.click('.invite [data-sug]')
         chip = await ev("document.querySelector('.to-chip .to-who')?.textContent.trim()")
         await page.click('.invite [data-send]'); await page.wait_for_timeout(800)
-        sent = await ev("(() => { const c = window.LUMALAB_TEST_CLOUD._calls; return { up: c.some(x => x[0] === 'upsert' && x[1] === 'projects'), inv: c.filter(x => x[0] === 'invite_user_to_project').map(x => [x[1].p_user, x[1].p_role]) }; })()")
+        sent = await ev("(() => { const c = window.LUMALAB_TEST_CLOUD._calls; return { up: c.some(x => ['upsert', 'insert', 'update'].includes(x[0]) && x[1] === 'projects'), inv: c.filter(x => x[0] === 'invite_user_to_project').map(x => [x[1].p_user, x[1].p_role]) }; })()")
         ok(chip == 'Owner @owner' and sent['up'] and ['u2', 'editor'] in sent['inv'], f"13. invite chip shows name + @username ({chip!r}); Send uploads the project and invites ({sent})")
         await snap(page, 'v175-invite-sheet.png')
         lay = await ev(OVER)

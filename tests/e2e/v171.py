@@ -228,7 +228,7 @@ async def main():
             await pg.goto(f'http://127.0.0.1:{PORT}/#effects'); await pg.wait_for_selector('.fxb-card')
             ov = await pg.evaluate("document.documentElement.scrollWidth - innerWidth"); ok(ov <= 1, f'{w}x{h}: FX browser fits (overflow {ov}px)')
             await pg.screenshot(path=os.path.join(SHOTS, f'v171-browser-{w}x{h}.png'))
-            for typ in ['proReverb', 'autotune']:
+            for typ in ['proReverb']:  # 1.7.6: pitch correction is LumaTune, not an effect in the browser
                 await pg.click(f'.fxb-card[data-type={typ}] .fxb-open'); await pg.wait_for_selector(f'.fxe-{typ} .lk'); await pg.wait_for_timeout(350)
                 g = await pg.evaluate("""() => { const a = document.querySelector('.fxe [data-apply]').getBoundingClientRect(), s = document.querySelector('.sheet.fxed').getBoundingClientRect(); const cut = [...document.querySelectorAll('.fxe .lk, .fxe-sl, .fxe-head > *, .fxe-foot .btn')].filter(e => { const r = e.getBoundingClientRect(); return r.right > s.right + 1 || r.left < s.left - 1; }).length; return { a: a.bottom <= innerHeight + 1 && a.right <= innerWidth + 1, cut, full: s.width >= innerWidth - 1 }; }""")
                 ok(g['a'] and g['cut'] == 0 and (g['full'] or w >= 768), f"{w}x{h}: {typ} editor — Apply visible, no cut-off controls ({g}), {'full-screen' if g['full'] else 'dialog'}")
