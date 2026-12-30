@@ -33,7 +33,7 @@ async def main():
           t.fx=[m.newFx('highpass',{frequency:90}),m.newFx('compressor',{}),m.newFx('plateReverb',{mix:0.2})]; L.app.emit('change');})()""")
         fx0 = await page.evaluate("JSON.stringify(window.__lumalab.app.project.tracks[0].fx)")
         # LumaTune
-        await page.click('[data-act=autopitch]'); await page.wait_for_selector('.tune-panel')
+        await page.click('[data-act=autopitch]'); await page.wait_for_selector('.vs7-sheet'); await page.click('.vs7-sheet [data-vsset]'); await page.wait_for_selector('.tune-panel')  # 1.7.7: AutoPitch pill → Vocal Styles → LumaTune
         await page.screenshot(path=os.path.join(SHOTS, 'v176_tune_off.png'))
         for mode in ['classic', 'natural', 'duet', 'choir', 'third']:
             await page.click(f'[data-tmode="{mode}"]'); await page.wait_for_timeout(150)
@@ -54,7 +54,7 @@ async def main():
         tid = await page.evaluate("window.__lumalab.app.project.tracks[0].id")
         assert ids[:2] == [f'tune_{tid}_ap', f'tune_{tid}_hm'] and len(ids) == 5, ids
         await page.screenshot(path=os.path.join(SHOTS, 'v176_tune.png'))
-        await page.click('.sheet-close'); await page.wait_for_timeout(300)
+        await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(300); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
         badge = await page.evaluate("document.querySelector('[data-act=autopitch]').classList.contains('on')"); assert badge
         # undo walks back Tune only
         await page.click('[data-act=undo]'); await page.wait_for_timeout(150)

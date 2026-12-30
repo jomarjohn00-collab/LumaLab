@@ -17,6 +17,7 @@ import { applyTheme, VERSION } from '../theme.js';
 import { t, LANGS } from '../i18n.js';
 import { mountFxBrowser } from './fxbrowser.js';
 import { masterControlsHtml, wireMasterControls, startMeters } from './masterpro.js';
+import { bandSpectrum, fitMatchEq, normMatch, MATCH_BANDS, MATCH_MAX_GAIN } from '../dsp/matcheq.js';
 import { ACCENT_PRESETS, THEMES, normHex } from '../model/appearance.js';
 
 const go = v => app.emit('navigate', v);
@@ -363,19 +364,22 @@ export function mountMastering(el) {
       <div class="progress" hidden><i></i><span></span></div>
     </div>
     <div class="glass pad-box ${mres ? '' : 'hidden'}" id="m-result">${mres ? resultHtml(mres) : ''}</div>
+    <div class="glass pad-box m-ref" data-mrefbox>${refHtml(m)}</div>
     <div class="mpro-wrap">${masterControlsHtml(m)}</div>
     <button class="banner glass fx-link" data-automix>${icon('sparkle')}<div><b>Smart Auto-Mix</b><small>Balance vocals and beat (volume, EQ, compression, peaks) before mastering — saved as a new version</small></div>${icon('chevron')}</button>
-    <p class="small muted">Signal flow: every track's FX → track volume/pan → master FX → <b>mastering</b> (high-pass → 3-band EQ → glue compressor → mid/side width → loudness gain → look-ahead limiter) → safety limiter. Track FX and mastering always run together. Exports finish with exact loudness normalisation (ITU-R BS.1770 / EBU R128 gating) and a true-peak limiter. A/B plays the studio live: A = mastering bypassed, B = mastered.</p>
+    <p class="small muted">Signal flow: every track's FX → track volume/pan → master FX → <b>mastering</b> (high-pass → 3-band EQ → reference match EQ → glue compressor → mid/side width → loudness gain → look-ahead limiter) → safety limiter. Track FX and mastering always run together. Exports finish with exact loudness normalisation (ITU-R BS.1770 / EBU R128 gating) and a true-peak limiter. A/B plays the studio live: A = mastering bypassed, B = mastered.</p>
   </div>`;
   const save = (label, fn) => { commit(label, () => fn(app.project.mastering), { render: false }); remeasure(el); };
   wireMasterControls($('.mpro-wrap', el), save); startMeters(el, () => app.project?.mastering?.ceilingDb ?? -1);
-  el.oninput = e => { if (e.target.dataset.int !== undefined) $('#m-int', el).textContent = e.target.value; };
+  el.oninput = e => { if (e.target.dataset.int !== undefined) $('#m-int', el).textContent = e.target.value; if (e.target.dataset.mrefamount !== undefined) $('[data-mrefamt]', el).textContent = e.target.value + '%'; };
   el.onchange = e => {
     const d = e.target.dataset;
     if (d.int !== undefined) save('Mastering intensity', ms => (ms.intensity = +e.target.value));
     if (d.target !== undefined) save('Loudness target', ms => (ms.targetLufs = +e.target.value));
     if (d.ceil !== undefined) save('Ceiling', ms => (ms.ceilingDb = +e.target.value));
     if (d.enabled !== undefined) save('Mastering on/off', ms => (ms.enabled = e.target.checked));
+    if (d.mrefamount !== undefined) save('Reference match amount', ms => { if (ms.match) ms.match.amount = +e.target.value / 100; });
+    if (d.mrefon !== undefined) { save(e.target.checked ? 'Reference match on' : 'Reference match off', ms => { if (ms.match) ms.match.on = e.target.checked; }); $('[data-mrefbox]', el).innerHTML = refHtml(app.project.mastering); }
   };
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -384,6 +388,8 @@ export function mountMastering(el) {
     if (b.dataset.mquick) { const n = b.dataset.mquick; save(`Master ${n}`, ms => { ms.preset = n; ms.targetLufs = MASTERING_PRESETS[n].target; ms.ceilingDb = -1; ms.enabled = true; }); return mountMastering(el); }
     if (b.dataset.preset) { save('Mastering preset', ms => { ms.preset = b.dataset.preset; ms.targetLufs = MASTERING_PRESETS[b.dataset.preset].target; }); return mountMastering(el); }
     if (b.dataset.run !== undefined) return runMaster(el);
+    if (b.dataset.mref !== undefined) return matchReference(el, pickFiles({ accept: MEDIA_ACCEPT })); // picker inside the tap
+    if (b.dataset.mrefclear !== undefined) { save('Clear reference match', ms => { delete ms.match; }); $('[data-mrefbox]', el).innerHTML = refHtml(app.project.mastering); return toast('Reference match cleared', 1200); }
     if (b.dataset.automix !== undefined) return import('./automix.js').then(x => x.openAutoMix());
     if (b.dataset.mint) { save('Mastering intensity', ms => (ms.intensity = +b.dataset.mint)); return mountMastering(el); }
     if (b.dataset.auto !== undefined) {
@@ -426,6 +432,39 @@ async function runMaster(el) {
     const sw = $('[data-enabled]', el); if (sw) sw.checked = true; showGain(el);
     const box = $('#m-result', el); box.classList.remove('hidden'); box.innerHTML = resultHtml(mres);
   } catch (err) { console.error(err); toast(err.message || 'Mastering failed'); prog.hidden = true; }
+}
+/* 1.7.7 Mastering Reference Matching: fit up to 8 EQ bands so the mix's tonal balance moves toward a reference song */
+const hz = f => (f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)}k` : `${f}`);
+function refHtml(m) {
+  const mt = normMatch(m?.match);
+  return `<h3>Reference matching</h3><p class="small muted">Pick a finished song whose sound you like. LumaLab compares its tonal balance with your mix and fits up to ${MATCH_BANDS} EQ bands (±${MATCH_MAX_GAIN} dB) so yours moves toward it. Loudness still follows the target above. The song stays on your device.</p>
+    <div class="row-gap"><button class="btn" data-mref>${icon('upload')} ${mt ? 'Match another reference' : 'Match a reference'}</button>${mt ? '<button class="chip" data-mrefclear>Clear</button>' : ''}</div>
+    ${mt ? `<label class="switch"><input type="checkbox" role="switch" data-mrefon ${mt.on ? 'checked' : ''}><span></span>Match “${esc(mt.name)}”</label>
+    <label class="ctl"><span>Match amount <b data-mrefamt>${Math.round(mt.amount * 100)}%</b></span><input type="range" min="0" max="100" step="5" value="${Math.round(mt.amount * 100)}" data-mrefamount aria-label="Match amount"></label>
+    <div class="m-ref-bands" data-mrefbands>${mt.bands.length ? mt.bands.map(b => `<span class="chip sm mono">${hz(b.freq)} Hz ${b.gain > 0 ? '+' : ''}${b.gain.toFixed(1)}</span>`).join('') : '<span class="small muted">Your mix already matches this reference closely — no bands needed.</span>'}</div>` : ''}
+    <div class="progress" hidden data-mrefprog><i></i><span></span></div>`;
+}
+async function matchReference(el, filesP) {
+  const [file] = await filesP; if (!file) return;
+  const box = $('[data-mrefbox]', el), prog = $('[data-mrefprog]', box), step = (t, f) => { prog.hidden = false; $('span', prog).textContent = t; $('i', prog).style.width = `${f * 100}%`; };
+  $$('button', box).forEach(x => (x.disabled = true));
+  try {
+    await engine.init(); step('Reading the reference…', 0.1);
+    const { decodeMediaFile } = await import('../audio/media-import.js');
+    const ref = (await decodeMediaFile(file, engine.ctx)).buffer;
+    step('Rendering your mix…', 0.35);
+    const p = structuredClone(app.project); delete p.mastering.match; p.mastering.enabled = true;
+    const mix = await renderMix(p, { sampleRate: engine.ctx?.sampleRate || 48000, mastering: 'pre', limiter: false });
+    step('Comparing the spectra…', 0.75);
+    const chans = b => Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i));
+    const a = bandSpectrum(chans(mix), mix.sampleRate), r = bandSpectrum(chans(ref), ref.sampleRate);
+    if (!a.frames || !r.frames) throw new Error(!r.frames ? 'The reference is silent.' : 'Your mix is silent.');
+    const fit = fitMatchEq(a.db, r.db, { sr: mix.sampleRate });
+    const name = file.name.replace(/\.[^.]+$/, '');
+    commit('Match reference', () => { const ms = app.project.mastering; ms.match = { name, amount: ms.match?.amount ?? 1, on: true, bands: fit.bands }; ms.enabled = true; }, { render: false });
+    box.innerHTML = refHtml(app.project.mastering); const en = $('[data-enabled]', el); if (en) en.checked = true; remeasure(el);
+    toast(fit.bands.length ? `Matched to “${name}” with ${fit.bands.length} EQ band${fit.bands.length > 1 ? 's' : ''}` : `Your mix already sounds close to “${name}”`, 2500);
+  } catch (err) { console.error(err); toast(err.message || 'Could not match that reference'); box.innerHTML = refHtml(app.project.mastering); }
 }
 const showGain = el => { const m = app.project?.mastering, n = $('[data-mgain]', el); if (!m || !n) return; n.textContent = m.enabled ? (Number.isFinite(m.gainDb) ? `Live loudness gain ${m.gainDb >= 0 ? '+' : ''}${(+m.gainDb).toFixed(1)} dB (measured), limiter at ${m.ceilingDb} dB.` : 'Measuring loudness…') : 'Off: the studio plays your mix with its track and master FX only.'; };
 /** 1.6.6: after a mastering change, re-measure the loudness gain for live playback in the background */

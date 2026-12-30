@@ -86,7 +86,7 @@ async def main():
         await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
         await page.click('[data-q=record]'); await page.wait_for_selector('.studio')
         await page.evaluate(f"(()=>{{const a={J}.app; const t=a.project.tracks.find(t=>t.type==='audio'); a.selectedTrack=t.id; a.emit('change');}})()")
-        await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.tune-sheet')  # 1.7.6: LumaTune (track.tune) replaced the voice-preset sheet
+        await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.vs7-sheet'); await page.click('.vs7-sheet [data-vsset]'); await page.wait_for_selector('.tune-sheet')  # 1.7.7: Vocal Styles → LumaTune (track.tune)
         modes = await page.eval_on_selector_all('[data-tmode]', 'e => e.map(x => x.textContent.trim())')
         ok(modes == ['Classic', 'Natural', 'Duet', 'Choir', 'Third'], f'Tune modes {modes}')
         tid = await page.evaluate(f"{J}.app.selectedTrack"); T = f"{J}.app.project.tracks.find(t=>t.id==='{tid}')"
@@ -113,7 +113,7 @@ async def main():
         await page.click('[data-tmon]'); await page.wait_for_function(f"{J}.app.settings.monitoring === false", timeout=8000); await page.wait_for_timeout(300)
         off = await page.evaluate("(async()=>{const r=(await import('./js/audio/recorder.js')).recorder; return [r.isOpen, r.monitoring];})()")
         ok(off == [False, False], f'monitor off closes the mic {off}')
-        await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250)
+        await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
         # record with monitoring on: the take still records, mic stays open afterwards
         await page.evaluate(f"{J}.app.saveSettings({{ countIn: 0 }})")
         await session(page); await page.click('[data-act=monitor]'); await page.wait_for_function(f"{J}.app.settings.monitoring === true", timeout=8000)

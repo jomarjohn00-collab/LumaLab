@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.7.7 — 2026-12-31
+
+LumaLab Studio 1.7.7 — **every effect and every style checked knob by knob**, a new **AutoPitch → Vocal Styles** panel like the reference, **Mastering Reference Matching**, a reference-style preset browser, chain editor, effects list and track menu, and tighter exports.
+
+### Fixed — effects and styles
+- Moving a Delay or Reverb knob while playing no longer crashes the effect (knob changes send the full settings to the running effect).
+- All 87 effects swept through every knob (every option, min · 25 % · 50 % · 75 % · max) while audio plays, through the same update path as the studio: 0 errors, no NaN or silent output (`src/js/audio/fxsweep.js`, `tests/e2e/v177_fxsweep.py`).
+- About 480 vocal styles, FX styles, voice / genre / chain presets audited against the dry sound and each other; pairs that sounded too alike were re-voiced.
+- Play starts with a pre-roll at least as long as the longest Tune / FX latency, so a clip at the playhead starts whole.
+- Exported tuned vocals start on time (lead-in cut from 57–112 ms to about 3 ms).
+- Sheets (album, publish, Vocal Styles …) open once — a second tap no longer stacks a second dialog.
+
+### Added — AutoPitch and Vocal Styles
+- Tool row **AutoPitch pill**: the dot switches AutoPitch on / off, the label opens **Vocal Styles** — a big animated Intensity knob (Light … Heaviest) drawn in the style of each category (Essentials · Hip Hop · Hyperpop · Sci-Fi), round style buttons, key / scale picker with Learn key, and a settings button that opens LumaTune. Styles only change the track's Tune, never its effects; recordings stay dry.
+- Tool row: FX AI, **Track tools** (Voice Cleaner, Voice Changer, Harmonizer, Splitter, FX AI) and Import.
+
+### Added — Mastering Reference Matching
+- Mastering → **Reference matching**: pick a finished song you like; LumaLab compares its long-term spectrum with your mix (1/3-octave bands, level-independent) and fits up to **8 EQ bands (±6 dB)** so your mix moves toward its tonal balance. On / off, Match amount 0–100 %, Clear. Runs in the mastering chain live and in exports; the reference never leaves your device. (Approach after the MIT-licensed audiojs/audio match EQ; written in plain JS, no new dependency.)
+
+### Changed — presets, chain, effects list, track menu
+- Preset browser tabs like the reference: My Presets · New · Recommended · Recent · Vocals · Enhanced · Modulated · Pushed · Amped · Vintage · Tones · Ambient, plus Library, Plug-ins and the chain editor; effects list in sections with icons.
+- Track menu in the reference order — Effects · Duplicate · Move Up · Move Down · Collapse · Freeze · Rename · Change Color · Export as MP3 / WAV · Remove — then automation and flatten; long-press a track header to open it. (No M4A export yet: LumaLab has no AAC encoder.)
+
+### Tests
+- `tests/v177.test.mjs` (match EQ fit, band math, sanitising, mastering wiring, AutoPitch pill, track menu order, open-once sheets, pre-roll, sweep helpers, version), `tests/e2e/v177.py` (Vocal Styles, AutoPitch dot, reference matching in the browser, 360 / 820 / 1366 px with no horizontal overflow), `tests/e2e/v177_fxsweep.py`; v130 / v150 / v167 / v173 / v176_tune browser tests updated for the AutoPitch pill opening Vocal Styles.
+
 ## 1.7.6 — 2026-12-29
 
 LumaLab Studio 1.7.6 — **LumaTune is now completely separate from your effects**, a fixed centre playhead that you scrub and zoom around, cleaner clip edges, a Mastering screen with Clean · Warm · Bright · Loud, a clip More menu with Split / Rename / 0.5x-1x-2x, Google sign-in that works in the app, collaboration and badge fixes, and recording that keeps going with the screen off.

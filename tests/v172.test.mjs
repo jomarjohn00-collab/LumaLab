@@ -77,7 +77,7 @@ test('lavender accent: readable text on it, compact header fits a phone', () => 
 test('studio markup: reference layout + every hook the app and tests rely on', () => {
   const s = src('js/ui/studio.js');
   for (const hook of ['data-act="session"', 'data-act="bpm"', 'data-act="back"', 'data-mode="tracks"', 'data-dock="beat"', 'data-dock="inst"', 'data-dock="mix"', 'data-act="loop"',
-    'data-act="input"', 'data-act="selfx"', 'data-act="autopitch"', 'data-act="styles"', 'data-act="import"', 'data-act="mixer"', 'data-act="undo"', 'data-act="start"', 'data-act="rec"', 'data-act="play"', 'data-act="redo"', 'data-mode="lyrics"',
+    'data-act="input"', 'data-act="selfx"', 'data-act="autopitch"', 'data-act="aptoggle"', 'data-act="tracktools"', 'data-act="import"', 'data-act="mixer"', 'data-act="undo"', 'data-act="start"', 'data-act="rec"', 'data-act="play"', 'data-act="redo"', 'data-mode="lyrics"',
     'data-act="save"', 'data-act="export"', 'data-mode="project"', 'data-act="transport"', 'data-act="keyboard"', 'data-act="maximize"', 'data-act="metro"', 'data-collab',
     'data-src="video"', 'data-src="audio"', 'data-type="audio"', 'data-type="midi"', 'data-type="drums"', 'data-type="synth"', 'data-newproj', 'data-act="strip"', 'data-act="trackmenu"', 'data-act="fx"', 'data-tvol'])
     assert.ok(s.includes(hook), hook);

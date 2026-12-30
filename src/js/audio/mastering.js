@@ -1,11 +1,12 @@
 // 1.6.6 mastering stage on the master bus — the SAME node chain runs live (studio playback) and offline (export,
 // mastering preview), after the master FX and independent of every track's FX:
-//   input -> high-pass 25 Hz -> low shelf -> mid peak -> high shelf -> glue compressor -> mid/side width
+//   input -> high-pass 25 Hz -> low shelf -> mid peak -> high shelf -> 8 reference-match bands (1.7.7) -> glue compressor -> mid/side width
 //         -> makeup (loudness) gain -> look-ahead brickwall limiter (ceiling) -> output
 // Turning mastering on/off never touches the track FX chains: MixGraph crossfades between this chain and a
 // latency-matched dry path.
 import { scaledPreset } from '../model/mastering-def.js';
 import { isLive, when } from './effects.js';
+import { normMatch, MATCH_BANDS } from '../dsp/matcheq.js';
 
 /** Chromium's DynamicsCompressorNode delays its signal by a fixed 6 ms look-ahead */
 export const COMPRESSOR_DELAY = 0.006;
@@ -30,7 +31,9 @@ export function buildMastering(ctx, ms, { limiter = true, makeup = true } = {}) 
   const satIn = g(), satWet = g(), satDry = g(), satOut = g(), sh = ctx.createWaveShaper(); sh.oversample = '4x';
   { const N = 2048, c = new Float32Array(N); for (let i = 0; i < N; i++) { const x = (i / (N - 1)) * 2 - 1; c[i] = Math.tanh(2.2 * x) / Math.tanh(2.2); } sh.curve = c; }
   satIn.connect(satDry).connect(satOut); satIn.connect(sh).connect(satWet).connect(satOut);
-  input.connect(hp).connect(lo).connect(mid).connect(hi).connect(satIn); satOut.connect(comp).connect(split);
+  // 1.7.7 Reference matching: 8 peaking bands (0 dB = transparent until a reference is matched)
+  const mb = Array.from({ length: MATCH_BANDS }, (_, i) => { const b = bq('peaking', 100 * Math.pow(2, i), 1); b.gain.value = 0; return b; });
+  let tail = input.connect(hp).connect(lo).connect(mid).connect(hi); for (const b of mb) tail = tail.connect(b); tail.connect(satIn); satOut.connect(comp).connect(split);
   split.connect(LtoL, 0).connect(merge, 0, 0); split.connect(RtoL, 1).connect(merge, 0, 0);
   split.connect(LtoR, 0).connect(merge, 0, 1); split.connect(RtoR, 1).connect(merge, 0, 1);
   merge.connect(mk);
@@ -43,6 +46,8 @@ export function buildMastering(ctx, ms, { limiter = true, makeup = true } = {}) 
     const s = scaledPreset(m.preset, m.intensity, m), set = live ? (p, v) => ramp(ctx, p, v) : (p, v) => { p.value = v; };
     set(lo.frequency, s.eq.lowFreq); set(lo.gain, s.eq.low); set(mid.frequency, s.eq.midFreq); set(mid.gain, s.eq.mid);
     set(hi.frequency, s.eq.highFreq); set(hi.gain, s.eq.high);
+    const mt = normMatch(m.match), on = !!mt?.on && mt.bands.length;
+    mb.forEach((b, i) => { const x = on ? mt.bands[i] : null; if (x) { set(b.frequency, Math.min(x.freq, ctx.sampleRate * 0.45)); set(b.Q, x.q); } set(b.gain, x ? x.gain * mt.amount : 0); });
     set(comp.threshold, s.comp.threshold); set(comp.ratio, s.comp.ratio); set(comp.attack, s.comp.attack / 1000); set(comp.release, s.comp.release / 1000);
     const k = s.width / 2; set(LtoL.gain, 0.5 + k); set(RtoR.gain, 0.5 + k); set(RtoL.gain, 0.5 - k); set(LtoR.gain, 0.5 - k);
     set(mk.gain, makeup ? Math.pow(10, Math.max(-12, Math.min(12, m.gainDb || 0)) / 20) : 1);
@@ -52,11 +57,11 @@ export function buildMastering(ctx, ms, { limiter = true, makeup = true } = {}) 
   };
   apply(ms, isLive(ctx) && false);
   return {
-    input, output, latency, comp, limiterNode: lim,
+    input, output, latency, comp, limiterNode: lim, matchBands: mb,
     update(m) { apply(m, true); },
     dispose() { try { lim?.port.close?.(); } catch { /* */ } try { input.disconnect(); output.disconnect(); mk.disconnect(); } catch { /* */ } },
   };
 }
 
 /** what changes the live mastering sound (rebuild-free: everything is a parameter) */
-export const masteringSig = m => JSON.stringify([m?.enabled, m?.preset, m?.intensity, m?.ceilingDb, m?.gainDb, m?.eqLow, m?.eqMid, m?.eqHigh, m?.compAmount, m?.width, m?.saturation, m?.limiter, m?.outputDb]);
+export const masteringSig = m => JSON.stringify([m?.enabled, m?.preset, m?.intensity, m?.ceilingDb, m?.gainDb, m?.eqLow, m?.eqMid, m?.eqHigh, m?.compAmount, m?.width, m?.saturation, m?.limiter, m?.outputDb, m?.match]);

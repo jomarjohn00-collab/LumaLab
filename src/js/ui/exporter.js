@@ -61,13 +61,13 @@ export function openExportSheet() {
   };
 }
 
-export async function exportTrack(trackId) {
+export async function exportTrack(trackId, { format = 'wav' } = {}) {
   const t = track(trackId), p = app.project, st = app.settings;
   try {
     toast(`Rendering ${t.name}…`);
     const buf = await renderForExport(p, { sampleRate: st.exportRate, trackIds: [trackId] });
-    const blob = await encode(buf, { format: 'wav', bitDepth: st.bitDepth });
-    const how = await shareOrDownload(blob, `${safe(p.name)}_${safe(t.name)}.wav`, { preferShare: true });
+    const blob = await encode(buf, { format, bitDepth: st.bitDepth, kbps: st.mp3Kbps || 192 }); // 1.7.7: MP3 from the track menu too
+    const how = await shareOrDownload(blob, `${safe(p.name)}_${safe(t.name)}.${format === 'mp3' ? 'mp3' : 'wav'}`, { preferShare: true });
     toast(how === 'downloaded' ? 'Track exported' : 'Ready');
   } catch (err) { toast(err.message || 'Export failed'); }
 }

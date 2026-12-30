@@ -3,7 +3,7 @@
 // verification applications, the admin review queue and badge management. Loaded lazily with the social screens.
 // Every rule here is enforced again by the database (supabase/migrations/20261225120000_v168_profiles.sql): owner and
 // admin powers come from my_privileges(), which the server works out from the signed-in account — never from the UI.
-import { $, $$, esc, icon, toast, sheet, menu, confirmDlg, fmtDate } from './dom.js';
+import { $, $$, esc, icon, toast, sheet, menu, confirmDlg, fmtDate, findSheet } from './dom.js';
 import { app } from '../state.js';
 import { people, artists, friendly, withVerified, withBadges } from '../social.js';
 import { avatar, reportSheet, openCloudProject, pickProjectAndInvite } from './social.js';
@@ -490,6 +490,8 @@ export async function privacySheet(onSaved) {
 
 /* =============================== music / portfolio items =============================== */
 export function itemSheet(item, onSaved) {
+  // 1.7.7: one album / EP / portfolio editor at a time — repeated taps on "Add" reuse the open sheet
+  const open = findSheet('portfolio-item'); if (open) return open;
   const isNew = !item.id; let audioUrl = item.audio_url || null, artUrl = item.artwork_url || null, dur = item.duration_s || null;
   // 1.6.9: songs come from LumaLab Studio only (Create → Publish music) — the portfolio can't take audio files any more
   const kinds = Object.entries(ITEM_KINDS).filter(([k]) => k !== 'track' || item.kind === 'track' && item.id);
@@ -504,7 +506,7 @@ export function itemSheet(item, onSaved) {
     <div class="two"><label class="ctl" data-credit><span>Your role / credit</span><input class="field" name="credit_role" maxlength="60" value="${esc(item.credit_role || '')}" placeholder="Producer, mixing, vocals…"></label>
       <label class="ctl"><span>Link (optional)</span><input class="field" name="url" inputmode="url" value="${esc(item.url || '')}" placeholder="https://"></label></div>
     <label class="switch-row"><span>Show on my profile</span><span class="switch"><input type="checkbox" role="switch" name="is_public" ${item.is_public === false ? '' : 'checked'}><span></span></span></label>
-    <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">${isNew ? 'Publish' : 'Save'}</button></div></form>`, { title: isNew ? (item.kind === 'track' ? 'Publish a song' : 'Add to profile') : 'Edit' });
+    <div class="row-end"><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn primary">${isNew ? 'Publish' : 'Save'}</button></div></form>`, { title: isNew ? (item.kind === 'track' ? 'Publish a song' : 'Add to profile') : 'Edit', key: 'portfolio-item' });
   const f = $('[data-f]', s.body);
   const sync = () => { $('[data-audio]', f).hidden = !['beat_collection', 'composition', 'production'].includes(f.kind.value); };
   f.kind.onchange = sync; sync();

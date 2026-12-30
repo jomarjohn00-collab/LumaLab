@@ -66,3 +66,67 @@ export function browseCustom(list = [], { q = '', category = '', sort = 'feature
 /** most-recent-first list of used ids, deduplicated, capped */
 export const pushRecent = (list = [], id, max = 16) => [id, ...list.filter(x => x !== id)].slice(0, max);
 export const toggleIn = (list = [], id) => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]);
+
+/* ---------------- 1.7.7 preset browser tabs (like the reference): what kind of sound a chain makes ---------------- */
+export const PRESET_TABS = [['c-vocals', 'Vocals'], ['c-enhanced', 'Enhanced'], ['c-modulated', 'Modulated'], ['c-pushed', 'Pushed'], ['c-amped', 'Amped'], ['c-vintage', 'Vintage'], ['c-tones', 'Tones'], ['c-ambient', 'Ambient']];
+const T_ = {
+  vocals: ['autotune', 'pitchcorrect', 'harmony', 'deesser', 'deEsser', 'vocalcomp', 'tunePro', 'doubler', 'breath'],
+  enhanced: ['enhancer', 'exciter', 'clarity', 'brightVoice', 'noiseRemover', 'deesser', 'deEsser', 'dynamicEq'],
+  modulated: ['chorus', 'chorusPro', 'flanger', 'phaser', 'tremolo', 'vibrato', 'rotary', 'autopan', 'doubler', 'widener'],
+  pushed: ['saturation', 'maximizer', 'multiband', 'punch', 'transient', 'proComp', 'limiter'],
+  amped: ['distortion', 'overdrive', 'fuzz', 'radio'],
+  vintage: ['tape', 'vinyl', 'lofi', 'radio', 'telephone', 'bitcrusher', 'analogDelay', 'echo', 'springReverb'],
+  tones: ['eq3', 'eq5', 'eq8', 'eq10', 'geq', 'parametric', 'eqTone', 'lowpass', 'highpass', 'bandpass', 'sweepFilter', 'notch'],
+  ambient: ['shimmer', 'hallReverb', 'reverseReverb', 'convolution', 'proReverb', 'reverb', 'plateReverb', 'pingpong', 'dualDelay', 'proDelay'],
+};
+/** the browser tabs a chain ([[type, params], …]) belongs to: Vocals · Enhanced · Modulated · Pushed · Amped · Vintage · Tones · Ambient */
+export function presetTabs(chain = []) {
+  const types = chain.map(c => (Array.isArray(c) ? c[0] : c?.type)).filter(Boolean), par = t => (chain.find(c => (Array.isArray(c) ? c[0] : c?.type) === t) || [])[1] || {};
+  const has = k => types.some(t => T_[k].includes(t)), out = [];
+  if (has('vocals')) out.push('c-vocals');
+  if (has('enhanced')) out.push('c-enhanced');
+  if (has('modulated')) out.push('c-modulated');
+  const comp = ['compressor', 'vocalcomp'].some(t => types.includes(t) && ((par(t).ratio ?? 0) >= 5 || (par(t).amount ?? 0) >= 0.6 || (par(t).makeup ?? 0) >= 6));
+  if (has('pushed') || comp) out.push('c-pushed');
+  if (has('amped')) out.push('c-amped');
+  if (has('vintage')) out.push('c-vintage');
+  const eqs = types.filter(t => T_.tones.includes(t) && !(t === 'highpass' && (par(t).frequency ?? 90) < 160)).length;
+  if (eqs >= 2 || (eqs >= 1 && types.length <= 3) || types.some(t => ['sweepFilter', 'bandpass', 'lowpass'].includes(t))) out.push('c-tones');
+  const wet = types.some(t => ['shimmer', 'hallReverb', 'reverseReverb', 'convolution'].includes(t)) || types.some(t => /reverb|Reverb|Delay|delay|pingpong/.test(t) && ((par(t).mix ?? 0) >= 0.25 || (par(t).decay ?? 0) >= 3));
+  if (wet) out.push('c-ambient');
+  return out;
+}
+/** 1.7.7 effects browser categories (the reference's Recommended · One Knobs · Polish · Amps · Limiter · Rhythmic · Reverb …) */
+export const EFFECT_SECTIONS = [
+  ['recommended', 'Recommended', 'Picked for this kind of track.'],
+  ['oneknob', 'One Knobs', 'Big-knob effects: one or two controls, instant results.'],
+  ['polish', 'Polish', 'Clean up noise, harsh "s" sounds, rumble and mud.'],
+  ['amps', 'Amps', 'Warmth, grit, drive and distortion.'],
+  ['limiter', 'Limiter', 'Tame sharp and sudden volume changes.'],
+  ['dynamics', 'Dynamics', 'Compressors, levelers and transient shapers.'],
+  ['rhythmic', 'Rhythmic', 'Add movement to your track with tempo-synced effects.'],
+  ['reverb', 'Reverb', 'Recreate the ambiance of rooms, halls or plates for added depth.'],
+  ['delay', 'Delay', 'Echoes: stereo, ping-pong, tape, slapback and more.'],
+  ['modulation', 'Modulation', 'Chorus, flanger, phaser and width.'],
+  ['eq', 'EQ & Filters', 'Shape the frequency balance.'],
+  ['pitch', 'Pitch & Voice', 'Pitch, harmony and voice character.'],
+  ['creative', 'Creative', 'Lo-fi, radio, robots and glitches.'],
+];
+/** the section of the effects browser an effect is listed under (besides Recommended) */
+export function effectSection(type, def) {
+  if (!def) return 'creative';
+  if (def.rack) return 'oneknob';
+  if (['limiter', 'maximizer'].includes(type)) return 'limiter';
+  if (def.tempoSync || ['tremolo', 'autopan', 'tapestop', 'stutter', 'glitch', 'sidechain'].includes(type)) return 'rhythmic';
+  const c = def.category, tag = (def.tag || '').toLowerCase();
+  if (def.worklet && /pitch|tune|harmon|formant/i.test(type + ' ' + tag) || ['autotune', 'pitchcorrect', 'pitch', 'harmony', 'formant', 'deepVoice', 'alien'].includes(type)) return 'pitch';
+  if (c === 'drive' || ['distortion', 'overdrive', 'fuzz', 'saturation', 'tape'].includes(type)) return 'amps';
+  if (c === 'polish' || c === 'vocal') return 'polish';
+  if (c === 'dynamics') return 'dynamics';
+  if (tag.includes('reverb') || /reverb|shimmer|convolution|earlyRef/i.test(type)) return 'reverb';
+  if (tag.includes('delay') || c === 'delay' || /delay|echo|pingpong|slapback|multitap/i.test(type)) return 'delay';
+  if (c === 'modulation') return 'modulation';
+  if (c === 'tone' || c === 'eq') return 'eq';
+  if (c === 'pitch') return 'pitch';
+  return 'creative';
+}

@@ -153,7 +153,9 @@ export class MixGraph {
     const enabled = (fx || []).filter(f => f.enabled);
     for (let i = 0; i < enabled.length; i++) {
       const inst = obj.chain.instances.find(x => x.id === enabled[i].id);
-      if (inst && inst.update({ ...enabled[i].params }, enabled[i]) === false) return false;
+      if (!inst) continue;
+      // 1.7.7: an effect that can't take a knob move is rebuilt with the new settings instead of breaking the sync
+      try { if (inst.update({ ...enabled[i].params }, enabled[i]) === false) return false; } catch (e) { console.warn('effect update failed — rebuilding', enabled[i].type, e); return false; }
     }
     return true;
   }
@@ -266,6 +268,13 @@ export class MixGraph {
   setMasteringBypass(on, project, { matchDb } = {}) { this.masterBypass = !!on; if (matchDb !== undefined) this.abMatchDb = matchDb || 0; if (project) this._syncMastering(project.mastering); }
   get masteringActive() { return !!this.master.mOn; }
 
+  /**
+   * 1.7.7: the longest latency any track's audio goes through (its chain — Tune's pitch corrector + harmony voices +
+   * FX — plus the master chain and mastering). Clips are started that much EARLY so their output lines up with the
+   * timeline; a render or a playback start needs at least this much pre-roll, or the beginning of every clip that
+   * starts at the render / play position is skipped (the "tuned vocals lose their first beat in exports" bug).
+   */
+  maxLatency(project) { let m = 0; for (const t of project?.tracks || []) m = Math.max(m, this.trackLatency(t.id)); return Math.min(2, m); }
   trackLatency(trackId) { return (this.strips.get(trackId)?.chain.latency || 0) + this.master.chain.latency + (this.master.mLatency || 0); }
 
   dispose() {
@@ -280,7 +289,10 @@ export class MixGraph {
  * @param {Map<string,AudioBuffer>} buffers  audioId or pattern clip id -> buffer
  * @returns {AudioBufferSourceNode[]}
  */
-export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter, rate = 1 } = {}) {
+export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { trackFilter, rate = 1, earliest = when } = {}) {
+  // `when` = the context time at which song time `fromSec` is HEARD; each clip starts its track's latency earlier.
+  // 1.7.7: `earliest` = the first context time a source may start (renders pass 0 and play `when` after a pre-roll).
+  // It used to be `when` itself, so every clip at the play / render position lost its first `latency` seconds.
   // rate = varispeed playback (tape style: pitch follows speed). Timeline seconds map to context seconds / rate.
   const sources = [];
   // 1.6.6 frozen tracks: their clips are replaced by one pre-rendered buffer (clips + FX), starting at song time 0
@@ -296,8 +308,8 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
     // happened to be zero crossings.
     for (const seg of clipSegments(c, buf.duration)) {
       let start = when + (seg.t0 - fromSec) / rate - lat, offset = seg.offset, dur = seg.t1 - seg.t0, skip = 0;
-      if (start + dur / rate <= when) continue;
-      if (start < when) { skip = (when - start) * rate; offset += skip; dur -= skip; start = when; }
+      if (start + dur / rate <= earliest) continue;
+      if (start < earliest) { skip = (earliest - start) * rate; offset += skip; dur -= skip; start = earliest; }
       if (dur <= 0.001) continue;
       const src = ctx.createBufferSource(); src.buffer = buf; if (rate !== 1) src.playbackRate.value = rate;
       const len = dur / rate;
@@ -309,7 +321,7 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
       }
       src.connect(g).connect(s.input);
       src.start(start, offset, dur);
-      src.fadeGain = g; sources.push(src);
+      src.fadeGain = g; src.lat = lat; sources.push(src);
     }
   }
   return sources;

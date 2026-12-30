@@ -45,7 +45,7 @@ export const GENRE_PRESETS = {
     G('Deep Rap', 'Heavy low end and a dark tone.', [HP(70), DE(-30, 6), COMP(-24, 5, 6, 120, 6), EQ({ g2: 2.5, g3: 1.5, g9: -1, g10: -2 }), ['saturation', { drive: 0.3, mix: 0.4 }], VERB('room', 0.07)]),
     G('Melodic Rap', 'Musical tuning with a dreamy tail.', [HP(100), AT(0.95, 8, { transition: 15 }), DE(), COMP(-23, 4, 6, 120, 5), ['chorus', { mix: 0.18 }], DLY(0.75, 0.35, 0.15), VERB('hall', 0.22, { decay: 2.8 })]),
     G('Aggressive Rap', 'Saturated, compressed and loud.', [HP(110), ['gate', {}], COMP(-30, 8, 2, 80, 9), ['distortion', { drive: 0.2, type: 'tube', output: -4 }], EQ({ g6: 1.5, g7: 3, g8: 2 }), ['limiter', { gain: 3, ceiling: -1 }]]),
-    G('Dry Rap', 'No space at all — pure, close vocal.', [HP(100), ['gate', { threshold: -50 }], DE(), COMP(-24, 5, 4, 100, 6), EQ({ g4: -2, g7: 2 })]),
+    G('Dry Rap', 'No space at all — pure, close vocal.', [HP(120), ['gate', { threshold: -50 }], DE(), COMP(-28, 7, 2, 80, 8), EQ({ g2: 2, g4: -3.5, g6: 2.5, g7: 3 }), ['saturation', { drive: 0.3, mix: 0.35 }]]), // 1.7.7: harder and grittier than Clean Rap
     G('Wide Rap', 'Doubles and stereo spread for hooks.', [HP(100), DE(), COMP(-25, 5, 4, 100, 6), ['doubler', { amount: 0.5, spread: 1 }], ['widener', { width: 1.5, haas: 8 }], DLY(0.5, 0.2, 0.1, { pingpong: 1 }), VERB('room', 0.1)]),
   ],
   Other: [
@@ -53,7 +53,7 @@ export const GENRE_PRESETS = {
     G('Acoustic', 'Natural, transparent and open.', [HP(70), AT(0.4, 140, { humanize: 0.7, flex: 0.5 }), COMP(-20, 2, 20, 200, 2), EQ({ g4: -1, g8: 1.5, g9: 1 }), VERB('studio', 0.15, { decay: 1 })]),
     G('Indie', 'Slightly lo-fi, roomy and characterful.', [HP(120), COMP(-22, 3, 12, 160, 3), ['tape', { drive: 0.35, mix: 0.6 }], EQ({ g3: 1, g9: -1 }), DLY(0.75, 0.3, 0.12, { highCut: 3000 }), VERB('room', 0.2)]),
     G('Rock', 'Gritty, compressed and slapped back.', [HP(110), COMP(-22, 5, 5, 110, 5), ['overdrive', { drive: 0.2, mix: 0.3, output: -3 }], EQ({ g6: 2, g7: 2 }), DLY(0, 0, 0.18, { time: 0.12, feedback: 0.08 }), VERB('plate', 0.15)]),
-    G('Ballad', 'Gentle tuning in a long, lush hall.', [HP(85), AT(0.6, 75, { humanize: 0.6, vibrato: 8 }), COMP(-22, 2.5, 18, 220, 4), EQ({ g3: 1, g9: 1.5 }), DLY(1, 0.25, 0.08), VERB('hall', 0.32, { decay: 3.6 })]),
+    G('Ballad', 'Gentle tuning in a long, lush hall.', [HP(85), AT(0.5, 110, { humanize: 0.8, vibrato: 0 }), COMP(-20, 2, 25, 260, 3), EQ({ g2: 2, g3: 1.5, g8: -1, g10: 2.5 }), VERB('plate', 0.38, { decay: 4.6, size: 1 })]), // 1.7.7: softer, warmer and plate-lush (was a near copy of Emotional R&B)
     G('Hyperpop', 'Pitched-up hard tune, crunchy and wide.', [HP(150), AT(1, 0, { shift: 4, formant: 2 }), ['saturation', { drive: 0.45, mix: 0.45 }], ['bitcrusher', { bits: 10, mix: 0.2 }], ['widener', { width: 1.7, haas: 9 }], VERB('plate', 0.22)]),
     G('Lo-fi', 'Dusty, band-limited and wobbly.', [HP(200), COMP(-22, 3, 10, 160, 3), ['lofi', { amount: 0.45 }], ['vinyl', { crackle: 0.3, hiss: 0.15, wow: 0.2 }], ['lowpass', { frequency: 6000 }], VERB('room', 0.15)]),
     G('Afrobeat', 'Bright, bouncy and tuned with a groove delay.', [HP(100), AT(0.85, 20, { transition: 25 }), DE(), COMP(-22, 3.5, 8, 130, 4), EQ({ g7: 1.5, g8: 2, g9: 2 }), DLY(0.75, 0.3, 0.14, { pingpong: 1 }), VERB('plate', 0.18)]),

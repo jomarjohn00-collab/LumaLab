@@ -482,7 +482,7 @@ Object.assign(PRE, {
   proComp: { Gentle: { threshold: -18, ratio: 2, attack: 25, release: 200, knee: 10, makeup: 2 }, Vocal: { threshold: -22, ratio: 4, attack: 8, release: 140, knee: 6, makeup: 4 },
     'Rap upfront': { threshold: -26, ratio: 6, attack: 3, release: 90, knee: 4, makeup: 6 }, 'Parallel smash': { threshold: -35, ratio: 12, attack: 1, release: 80, makeup: 10, mix: 0.4 }, Glue: { threshold: -14, ratio: 1.8, attack: 30, release: 300, knee: 12, makeup: 1 } },
   eq10: { 'Vocal Clean': { hp: 90, g2: -2, g4: -2.5, g7: 1.5, g8: 2, g9: 2.5 }, Warm: { g2: 2, g3: 2.5, g5: -1, g9: -1.5, g10: -2 }, Bright: { hp: 80, g8: 2, g9: 3, g10: 4 }, 'Telephone': { hp: 400, lp: 3400, g6: 4, g7: 3 }, 'Mud cut': { g4: -4, q4: 1.6, g5: -2 } },
-  exciter: { Subtle: { amount: 0.2, freq: 6000, drive: 0.35 }, Presence: { amount: 0.4, freq: 3500, drive: 0.5 }, Air: { amount: 0.45, freq: 9000, drive: 0.6 } },
+  exciter: { Subtle: { amount: 0.3, freq: 5000, drive: 0.45 }, Presence: { amount: 0.4, freq: 3500, drive: 0.5 }, Air: { amount: 0.45, freq: 9000, drive: 0.6 } },
 });
 export const FX_PRESETS = PRE;
 
@@ -547,14 +547,14 @@ export const CHAIN_PRESETS = {
   'Wide Vocal': [['highpass', { frequency: 100 }], ['compressor', { threshold: -22, ratio: 3.5, makeup: 4 }], ['chorus', { mix: 0.25, depth: 0.35 }], ['widener', { width: 1.7, haas: 12 }], ['delay', { time: 0.3, feedback: 0.25, mix: 0.12, pingpong: 1 }], ['plateReverb', { mix: 0.2 }]],
   Vintage: [['highpass', { frequency: 180 }], ['lowpass', { frequency: 6500 }], ['saturation', { drive: 0.55, mix: 0.7 }], ['compressor', { threshold: -20, ratio: 4, attack: 15, makeup: 4 }], ['echo', { time: 0.12, feedback: 0.15, mix: 0.18 }], ['plateReverb', { mix: 0.18, damping: 0.6 }]],
   // earlier presets (kept so saved projects and habits still work)
-  'Clean Vocal': [['highpass', { frequency: 90 }], ['gate', { threshold: -50 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 4 }], ['eq3', { low: -1, mid: 1, midFreq: 2500, high: 2.5 }], ['reverb', { mix: 0.15, decay: 1.4 }]],
+  'Clean Vocal': [['highpass', { frequency: 90 }], ['gate', { threshold: -50 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 4 }], ['eq3', { low: -1, mid: 1, midFreq: 2500, high: 3.5 }], ['plateReverb', { mix: 0.22, decay: 1.9 }]], // 1.7.7: brighter + plate (was too close to Clean)
   'Modern Pop': [['highpass', { frequency: 100 }], ['autotune', { strength: 0.8, speed: 20 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 4, makeup: 5 }], ['eq3', { low: -2, high: 3.5 }], ['delay', { time: 0.25, feedback: 0.2, mix: 0.12 }], ['reverb', { mix: 0.18, decay: 1.8 }]],
   'Club Echo': [['highpass', { frequency: 120 }], ['compressor', { threshold: -18, ratio: 4 }], ['delay', { time: 0.375, feedback: 0.45, mix: 0.3, pingpong: 1 }], ['reverb', { mix: 0.3, decay: 3 }]],
   'Full Drip': [['autotune', { strength: 1, speed: 0 }], ['chorus', { mix: 0.3 }], ['delay', { time: 0.3, feedback: 0.35, mix: 0.2 }], ['reverb', { mix: 0.35, decay: 3.5 }], ['widener', { width: 1.6, haas: 8 }]],
   'Hard Tune': [['highpass', { frequency: 110 }], ['autotune', { strength: 1, speed: 0 }], ['compressor', { threshold: -20, ratio: 5 }], ['reverb', { mix: 0.15 }]],
   'Lo-Fi': [['highpass', { frequency: 300 }], ['lowpass', { frequency: 3500 }], ['saturation', { drive: 0.6 }], ['reverb', { mix: 0.12, decay: 0.8 }]],
   'Telephone': [['highpass', { frequency: 500, q: 1.2 }], ['lowpass', { frequency: 3000, q: 1.2 }], ['distortion', { drive: 0.25, type: 'tube', output: -3 }]],
-  'Rap Vocal': [['highpass', { frequency: 100 }], ['gate', {}], ['compressor', { threshold: -24, ratio: 6, attack: 4, makeup: 7 }], ['eq3', { mid: 2, midFreq: 3000, high: 2 }], ['saturation', { drive: 0.25, mix: 0.4 }]],
+  'Rap Vocal': [['highpass', { frequency: 120 }], ['gate', {}], ['compressor', { threshold: -27, ratio: 8, attack: 2, makeup: 8 }], ['eq3', { low: 2, mid: 3.5, midFreq: 2000, high: 3 }], ['saturation', { drive: 0.45, mix: 0.5 }], ['slapback', { mix: 0.14 }]], // 1.7.7: harder, with a slap (was too close to Rap)
   'Big Room': [['compressor', {}], ['reverb', { mix: 0.45, decay: 5, size: 1, preDelay: 0.04 }]],
   'Guitar Crunch': [['highpass', { frequency: 80 }], ['distortion', { drive: 0.55, type: 'tube', tone: 4500 }], ['eq3', { mid: 3, midFreq: 900 }], ['reverb', { mix: 0.18 }]],
 };
@@ -593,7 +593,7 @@ Object.assign(CHAIN_PRESETS, {
 });
 // 1.6.6 presets: cleaner, lighter on CPU (no convolution reverb where a delay does the job), with the new effects
 Object.assign(CHAIN_PRESETS, {
-  'Clean Studio (light CPU)': [['highpass', { frequency: 90 }], ['deesser', {}], ['compressor', { threshold: -20, ratio: 3, makeup: 2 }], ['eq3', { low: -1, mid: 0.5, midFreq: 2500, high: 1.5 }], ['limiter', { gain: 0, ceiling: -1 }]],
+  'Clean Studio (light CPU)': [['highpass', { frequency: 110 }], ['deesser', {}], ['compressor', { threshold: -18, ratio: 2.5, makeup: 2 }], ['eq3', { low: 2, mid: -3, midFreq: 600, high: 4.5, highFreq: 10000 }], ['limiter', { gain: 3, ceiling: -1 }]], // 1.7.7: airier, less boxy (was too close to Clean)
   'Radio Ready': [['highpass', { frequency: 100 }], ['rider', { target: -18, range: 6 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 3.5, makeup: 2 }], ['eq3', { mid: 1.5, midFreq: 3000, high: 2 }], ['tape', { drive: 0.25 }], ['limiter', { gain: 2, ceiling: -1 }]],
   'Tape Vocal': [['highpass', { frequency: 90 }], ['compressor', { threshold: -20, ratio: 3, makeup: 2 }], ['tape', { drive: 0.45, bump: 2, tone: 12000 }], ['plateReverb', { mix: 0.14 }]],
   'Doubled Pop': [['highpass', { frequency: 100 }], ['pitchcorrect', { strength: 0.6, speed: 60 }], ['deesser', {}], ['compressor', { threshold: -22, ratio: 3.5, makeup: 2.5 }], ['doubler', {}], ['plateReverb', { mix: 0.16 }]],

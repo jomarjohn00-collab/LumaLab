@@ -161,10 +161,10 @@ export class Engine extends EventTarget {
   }
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
   _resync() {
-    const ctx = this.ctx, when = ctx.currentTime + 0.03, pos = this.from + (when - this.t0) * this.rate;
+    const ctx = this.ctx, when = ctx.currentTime + Math.max(0.03, this.graph.maxLatency(this.project) + 0.01), pos = this.from + (when - this.t0) * this.rate;
     for (const s of this.sources) { try { const g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(when - 0.004); g.setValueAtTime(g.value, when - 0.004); g.linearRampToValueAtTime(0, when); } s.stop(when + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } }
     if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } } this.nextLoop = null; }
-    this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate });
+    this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate, earliest: ctx.currentTime + 0.01 });
     this.t0 = when; this.from = pos; this.resyncs = (this.resyncs || 0) + 1;
   }
 
@@ -234,9 +234,9 @@ export class Engine extends EventTarget {
     from = this.pos; // a seek() while loading moves the start
     this.stopSources();
     this._applyPre(); this.graph.sync(this.project);
-    const when = at ?? this.ctx.currentTime + 0.06;
+    const when = at ?? this.ctx.currentTime + Math.max(0.06, this.graph.maxLatency(this.project) + 0.01); // 1.7.7: pre-roll ≥ the longest track latency, so a clip at the play position starts whole (Tune / FX latency)
     const L = this.loop; if (L && at === undefined && (from >= L.end || from < L.start - 1e-6)) from = L.start;
-    this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate });
+    this.sources = scheduleClips(this.ctx, this.graph, this.project, this.buffers, when, from, { rate: this.rate, earliest: at ?? this.ctx.currentTime + 0.02 });
     this.graph.syncTempo?.(when, from); // beat-synced effects line up with the song's bars
     this.graph.autoRunning = true; scheduleAutomation(this.ctx, this.graph, this.project, when, from, { rate: this.rate, until: L?.on !== false && L ? L.end : Infinity });
     this.t0 = when; this.from = from; this.playing = true;
@@ -295,8 +295,9 @@ export class Engine extends EventTarget {
       }
       const endAt = this.t0 + (L.end - this.from) / this.rate;
       if (!this.nextLoop && this.from < L.end && now > endAt - 0.2) {
-        for (const s of this.sources) { try { s.fadeGain?.gain.cancelScheduledValues(endAt - 0.004); s.fadeGain?.gain.setValueAtTime(s.fadeGain.gain.value, endAt - 0.004); s.fadeGain?.gain.linearRampToValueAtTime(0, endAt); s.stop(endAt + 0.001); } catch { /* */ } }
-        this.nextLoop = { when: endAt, sources: scheduleClips(this.ctx, this.graph, this.project, this.buffers, endAt, L.start, { rate: this.rate }) };
+        // 1.7.7: each source runs its track's latency early, so it ends that much before the loop end is heard
+        for (const s of this.sources) { try { const e = endAt - (s.lat || 0); s.fadeGain?.gain.cancelScheduledValues(e - 0.004); s.fadeGain?.gain.setValueAtTime(s.fadeGain.gain.value, e - 0.004); s.fadeGain?.gain.linearRampToValueAtTime(0, e); s.stop(e + 0.001); } catch { /* */ } }
+        this.nextLoop = { when: endAt, sources: scheduleClips(this.ctx, this.graph, this.project, this.buffers, endAt, L.start, { rate: this.rate, earliest: now + 0.005 }) };
         scheduleAutomation(this.ctx, this.graph, this.project, endAt, L.start, { rate: this.rate, until: L.end });
         this.graph.syncTempo?.(endAt, L.start);
       }

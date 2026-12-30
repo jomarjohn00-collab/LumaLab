@@ -150,7 +150,7 @@ function fakeEngine() {
   const e = new Engine(); let prepares = 0, scheduled = 0;
   e.ctx = { currentTime: 0, state: 'running', resume: async () => { } };
   e.project = { tracks: [], clips: [], loop: null };
-  e.graph = { sync() { }, trackLatency: () => 0 };
+  e.graph = { sync() { }, trackLatency: () => 0, maxLatency: () => 0 };
   e._applyPre = () => { }; e._startMetro = () => { }; e._stopMetro = () => { }; e._startLoopWatch = () => { }; e._stopLoopWatch = () => { };
   let release; e.prepare = () => { prepares++; return new Promise(r => { release = r; }); };
   const realSchedule = e.play.bind(e);
