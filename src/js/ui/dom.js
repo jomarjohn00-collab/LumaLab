@@ -108,6 +108,7 @@ export const ICONS = {
   next: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>',
   gauge: P('<path d="M3.5 17a9 9 0 1 1 17 0"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.2"/>'),
   verified: '<svg class="vbadge" viewBox="0 0 24 24" aria-label="Verified" role="img"><path fill="#1d9bf0" d="M12 1.5l2.6 1.9 3.2-.2 1 3 2.6 1.9-1 3.1 1 3.1-2.6 1.9-1 3-3.2-.2L12 22.5l-2.6-1.9-3.2.2-1-3L2.6 16l1-3.1-1-3.1 2.6-1.9 1-3 3.2.2z"/><path d="M7.8 12.3l2.8 2.8 5.6-5.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  info: P('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
   history: P('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/>'),
 };
 export const icon = n => ICONS[n] || '';
@@ -121,7 +122,9 @@ export function toast(msg, ms = 2600) {
 }
 
 /** bottom sheet; returns {el, close}. content is an HTML string or element */
-export function sheet(content, { title = '', full = false, onClose, cls = '' } = {}) {
+export function sheet(content, { title = '', full = false, onClose, cls = '', key = '' } = {}) {
+  // 1.7.7: a keyed sheet opens once — a second open while it is still up returns the open one (no stacked dialogs)
+  if (key) { const open = findSheet(key); if (open) return open; }
   const wrap = h(`<div class="sheet-wrap"><div class="sheet-backdrop"></div><section class="sheet glass ${full ? 'full' : ''} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <header class="sheet-head"><h2>${esc(title)}</h2><button class="chip sheet-playing" data-sheet-stop title="Playback continues behind this window — tap to stop" aria-label="Stop playback">${icon('stop')}<span>Playing</span></button><button class="icon-btn sheet-close" aria-label="Close">${icon('x')}</button></header>
     <div class="sheet-body"></div></section></div>`);
@@ -133,11 +136,28 @@ export function sheet(content, { title = '', full = false, onClose, cls = '' } =
   const close = () => { if (closed) return; closed = true; wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 220); onClose?.(); sheetStack.splice(sheetStack.indexOf(api), 1); };
   $('.sheet-backdrop', wrap).onclick = close; $('.sheet-close', wrap).onclick = close;
   $('[data-sheet-stop]', wrap).onclick = () => document.dispatchEvent(new Event('lumalab:stop')); // 1.7.6: playback state is always visible
-  const api = { el: wrap, body, close };
+  const api = { el: wrap, body, close, key, reused: false };
   sheetStack.push(api);
   return api;
 }
 export const sheetStack = [];
+/** 1.7.7: the open sheet with this key (or null) */
+export const findSheet = key => (key && sheetStack.find(s => s.key === key)) || null;
+/**
+ * 1.7.7 single-flight guard for "open a dialog" actions that await the network before showing anything: while a call
+ * with the same key is still running, further calls return that same promise instead of starting another one, so
+ * repeated or slow taps open exactly one sheet. Pure (no DOM) — unit-tested in tests/v177.test.mjs.
+ */
+const inflight = new Map();
+export function singleFlight(key, fn) {
+  if (inflight.has(key)) return inflight.get(key);
+  let p;
+  try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
+  const done = p.finally(() => { if (inflight.get(key) === done) inflight.delete(key); });
+  inflight.set(key, done);
+  return done;
+}
+export const inFlight = key => inflight.has(key);
 export const closeTopSheet = () => { const s = sheetStack[sheetStack.length - 1]; if (s) { s.close(); return true; } return false; };
 
 /**

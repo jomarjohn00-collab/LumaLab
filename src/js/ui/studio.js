@@ -112,12 +112,12 @@ export function mountStudio(container) {
       <div class="tl-grp">
         <button class="tool" data-act="input" title="Input, gain & monitoring" aria-label="Input">${icon('mic')}</button>
         <button class="tool" data-act="selfx" title="Presets & effects on the selected track"><span>+ FX</span></button>
-        <button class="tool pill" data-act="autopitch" title="LumaTune pitch correction on the selected track (separate from its effects)">${icon('tune')}<span>Tune</span><i class="tune-badge">On</i></button>
-        <button class="tool pill fxai-tool" data-act="fxai" title="FX AI: analyze the track and make an effect that fits it" aria-label="FX AI">${icon('wand')}<span>FX AI</span></button>
+        <span class="tool pill ap-pill" data-ap-pill><button class="ap-dot" data-act="aptoggle" role="switch" aria-checked="false" aria-label="AutoPitch on / off" title="AutoPitch on / off"><i class="tune-badge">On</i></button><button class="ap-open" data-act="autopitch" title="AutoPitch Vocal Styles on the selected track (separate from its effects)">${icon('tune')}<span>AutoPitch</span></button></span>
       </div>
       <span class="spacer"></span>
-      <button class="tool wv" data-act="styles" title="Vocal presets" aria-label="Vocal presets">${icon('waveBars')}</button>
-      <button class="tool imp" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('note')}<span>Import</span></button>
+      <button class="tool fxai-tool" data-act="fxai" title="FX AI: analyze the track and make an effect that fits it" aria-label="FX AI">${icon('wand')}</button>
+      <button class="tool" data-act="tracktools" title="Track tools: Voice Cleaner, Voice Changer, Harmonizer, Splitter" aria-label="Track tools">${icon('sparkle')}</button>
+      <button class="tool imp" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
     </div>
     <footer class="transport">
       <button class="icon-btn" data-act="mixer" aria-label="Mixer" title="Mixer">${icon('mixer')}</button>
@@ -131,6 +131,15 @@ export function mountStudio(container) {
   </div>`;
   if (dock) renderDock();
   root.onclick = onClick;
+  // 1.7.7: long-press a track header (≈0.5 s, finger held still) = the track menu, like the reference
+  root.onpointerdown = e => {
+    const head = e.target.closest('.tl-row[data-track] .tl-head'); if (!head || e.button > 0) return;
+    const row = head.closest('[data-track]'), x0 = e.clientX, y0 = e.clientY;
+    const cancel = () => { clearTimeout(timer); head.removeEventListener('pointerup', cancel); head.removeEventListener('pointercancel', cancel); head.removeEventListener('pointermove', move); };
+    const move = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) cancel(); };
+    const timer = setTimeout(() => { cancel(); const t = track(row.dataset.track); if (!t) return; selectTrack(t.id, false); longPressAt = Date.now(); trackMenu(head, t); }, 500);
+    head.addEventListener('pointerup', cancel); head.addEventListener('pointercancel', cancel); head.addEventListener('pointermove', move);
+  };
   root.oninput = e => { // 1.7.2 mini strip volume
     const r = e.target; if (r.dataset.tvol === undefined) return;
     const t = track(r.closest('[data-track]')?.dataset.track); if (!t) return;
@@ -150,6 +159,15 @@ export function mountStudio(container) {
 
 export function unmountStudio() { cancelAnimationFrame(raf); raf = 0; }
 
+/** 1.7.7 AutoPitch pill: On / Off follows the selected track's Tune (also refreshed on every audio change) */
+function apPill(st = track(app.selectedTrack)) {
+  const pill = root && $('[data-ap-pill]', root); if (!pill) return;
+  const on = !!st?.tune?.enabled, off = !!st && st.type !== 'audio';
+  pill.classList.toggle('on', on); $('[data-act=autopitch]', pill).classList.toggle('on', on);
+  const dot = $('[data-act=aptoggle]', pill); dot.setAttribute('aria-checked', on); dot.classList.toggle('on', on);
+  $$('button', pill).forEach(b => (b.disabled = off));
+}
+app.addEventListener('audiochange', () => { if (root?.isConnected) apPill(); });
 function renderHeader() {
   const p = app.project; if (!root || !p) return;
   $('.st-title', root).textContent = p.name + (app.dirty ? ' •' : '');
@@ -166,7 +184,7 @@ function renderHeader() {
   $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode && !(b.dataset.mode === 'tracks' && dock)));
   $$('[data-dock]', root).forEach(b => { b.classList.toggle('on', b.dataset.dock === dock); b.setAttribute('aria-selected', String(b.dataset.dock === dock)); });
   const st = track(app.selectedTrack);
-  $('[data-act=autopitch]', root).classList.toggle('on', !!st?.tune?.enabled); $('[data-act=autopitch]', root).disabled = !!st && st.type !== 'audio';
+  apPill(st);
   $('[data-act=monitor]', root).classList.toggle('on', !!app.settings.monitoring);
   $$('[data-act=fxai]', root).forEach(b => { b.disabled = !st; });
   $('[data-act=undo]', root).disabled = !app.history.canUndo;
@@ -628,8 +646,10 @@ function placeClipbar() {
 }
 
 /* ---------- actions ---------- */
+let longPressAt = 0;
 async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
+  if (Date.now() - longPressAt < 700 && b.closest('.tl-head')) return; // the click that ends a long-press
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
   if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
   if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar') && !wideStudio()) toggleSession(false, { remember: false }); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
@@ -668,6 +688,8 @@ async function onClick(e) {
     case 'selfx': return openPresets(app.selectedTrack);
     case 'styles': return openPresets(app.selectedTrack, { tab: 'library' });
     case 'autopitch': return toggleAutoPitch();
+    case 'aptoggle': return toggleAutoPitch({ toggle: true });
+    case 'tracktools': return trackTools(b);
     case 'bug': return import('./bugreport.js').then(m => m.openBugReport()); // 1.7.3
     case 'monitor': { await setMonitoring(!app.settings.monitoring); renderHeader(); return; }
     case 'transport': return transportSheet();
@@ -982,24 +1004,28 @@ function pickMedia(kind = 'all') {
 }
 
 function trackMenu(anchor, t) {
+  // 1.7.7: the reference order — Effects · Duplicate · Move Up · Move Down · Collapse · Freeze · Rename · Change Color ·
+  // Export (MP3 / WAV) · Remove — then the LumaLab extras (automation, flatten …). (M4A is not offered: LumaLab
+  // has no AAC encoder yet, so it exports MP3 instead — no button that doesn't work.)
   const items = [
     { label: 'Effects', icon: 'fx', action: () => openFxSheet(t.id) },
-    { label: 'All effect settings', icon: 'fx', action: () => openFxPanel(t.id) },
-    ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
-    ...(t.frozen ? [{ label: 'Unfreeze (edit FX and clips again)', icon: 'snow', action: () => unfreeze(t) }]
-      : canFreeze(app.project, t.id) ? [{ label: 'Freeze track (render FX, saves CPU)', icon: 'snow', action: () => freeze(t) }] : []),
-    ...(t.type === 'audio' && canFreeze(app.project, t.id) ? [{ label: 'Freeze & flatten (commit FX to audio)', icon: 'snow', action: () => freeze(t, { flatten: true }) }] : []),
     { label: 'Duplicate', icon: 'copy', action: () => { commit('Duplicate track', p => duplicateTrack(p, t.id)); } },
+    { label: 'Move Up', icon: 'arrowUp', action: () => commit('Move track', p => moveTrack(p, t.id, -1)) },
+    { label: 'Move Down', icon: 'arrowDown', action: () => commit('Move track', p => moveTrack(p, t.id, 1)) },
+    { label: t.collapsed ? 'Expand' : 'Collapse', icon: 'chevron', action: () => commit(t.collapsed ? 'Expand track' : 'Collapse track', () => { t.collapsed = !t.collapsed; }) },
+    ...(t.frozen ? [{ label: 'Unfreeze', icon: 'snow', action: () => unfreeze(t) }]
+      : canFreeze(app.project, t.id) ? [{ label: 'Freeze', icon: 'snow', action: () => freeze(t) }] : []),
+    { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); } },
+    { label: 'Change Color', icon: 'star', action: () => colorSheet(t) },
+    { label: 'Export as MP3', icon: 'download', action: () => exportTrack(t.id, { format: 'mp3' }) },
+    { label: 'Export as WAV', icon: 'download', action: () => exportTrack(t.id) },
+    { label: 'All effect settings', icon: 'sliders', action: () => openFxPanel(t.id) },
+    ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
+    ...(t.type === 'audio' && !t.frozen && canFreeze(app.project, t.id) ? [{ label: 'Freeze & flatten (commit FX to audio)', icon: 'snow', action: () => freeze(t, { flatten: true }) }] : []),
     { label: t.autoLane ? 'Hide automation' : 'Volume automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = t.autoLane ? null : 'volume'; }) },
     ...(t.autoLane ? [] : [{ label: 'Pan automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = 'pan'; }) }]),
     ...(t.auto?.volume?.length || t.auto?.pan?.length ? [{ label: 'Clear automation', icon: 'trash', action: () => commit('Clear automation', () => { t.auto = {}; }) }] : []),
-    { label: t.collapsed ? 'Expand' : 'Collapse', icon: 'chevron', action: () => commit(t.collapsed ? 'Expand track' : 'Collapse track', () => { t.collapsed = !t.collapsed; }) },
-    { label: 'Move up', icon: 'back', action: () => commit('Move track', p => moveTrack(p, t.id, -1)) },
-    { label: 'Move down', icon: 'chevron', action: () => commit('Move track', p => moveTrack(p, t.id, 1)) },
-    { label: 'Rename', icon: 'edit', action: async () => { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); } },
-    { label: 'Change color', icon: 'star', action: () => colorSheet(t) },
-    { label: 'Export as WAV', icon: 'download', action: () => exportTrack(t.id) },
-    { label: 'Delete track', icon: 'trash', danger: true, action: async () => { if (await confirmDlg('Delete track?', `“${t.name}” and its clips will be removed. You can undo this.`, { ok: 'Delete', danger: true })) commit('Delete track', p => deleteTrack(p, t.id)); } },
+    { label: 'Remove', icon: 'trash', danger: true, action: async () => { if (await confirmDlg('Remove track?', `“${t.name}” and its clips will be removed. You can undo this.`, { ok: 'Remove', danger: true })) commit('Delete track', p => deleteTrack(p, t.id)); } },
   ];
   menu(anchor, items);
 }
@@ -1499,11 +1525,43 @@ export function studioKey(e) {
 }
 
 /* ---------- AutoPitch (tool-row chip): adds AutoPitch when missing, then opens the AutoPitch sheet ---------- */
-async function toggleAutoPitch() {
+async function toggleAutoPitch({ toggle = false } = {}) {
   const t = track(app.selectedTrack); if (!t || t.type !== 'audio') return toast('Select a voice/audio track');
   if (t.frozen && !(await frozenGuard(t, 'change Tune'))) return;
-  const m = await import('./tune.js');
-  m.openTune(t.id); // 1.7.6: LumaTune edits track.tune only — never the track's effects
+  if (toggle) { // 1.7.7: the On dot of the AutoPitch pill switches Tune on / off without opening anything
+    if (app.readOnly || !app.canEditTrack(t)) return toast('This track is read-only');
+    const { normTune } = await import('../model/tune.js'), on = !t.tune?.enabled;
+    commit(on ? 'AutoPitch on' : 'AutoPitch off', () => { t.tune = normTune({ ...t.tune, enabled: on }, app.project); });
+    return toast(on ? 'AutoPitch on' : 'AutoPitch off', 900);
+  }
+  const m = await import('./vocalstyles.js');
+  m.openVocalStyles(t.id); // 1.7.7: Vocal Styles (track.tune only — never the track's effects); its settings button opens LumaTune
+}
+
+/* ---------- 1.7.7 track tools (tool row): only tools LumaLab really has ---------- */
+function trackTools(anchor) {
+  const t = track(app.selectedTrack); if (!t) return toast('Select a track');
+  const audio = t.type === 'audio', has = app.project.clips.some(c => c.trackId === t.id && c.kind === 'audio');
+  const need = fn => () => (audio ? fn() : toast('Select a voice/audio track'));
+  menu(anchor, [
+    { label: 'Voice Cleaner', icon: 'sparkle', action: need(() => import('./enhancer.js').then(m => m.openEnhancer(t.id))) },
+    { label: 'Voice Changer', icon: 'tune', action: need(() => import('./autopitch.js').then(m => m.openAutoPitch(t.id))) },
+    { label: 'Harmonizer', icon: 'stems', action: need(() => import('./fxeditor.js').then(m => m.openEffectEditor({ fx: newFx('harmony', { thirdUp: 0.5, fifthUp: 0.3, key: t.tune?.key ?? app.project.key }), targetId: t.id, mode: 'add' }))) },
+    { label: 'Splitter', icon: 'split', action: need(() => (has ? splitTrack(t) : toast('Record or import audio on this track first'))) },
+    { label: 'FX AI', icon: 'wand', action: () => import('./fxai.js').then(m => m.openFxAI(t.id)) },
+  ]);
+}
+/** Splitter on a track: the track is rendered (dry, no FX) and opened in the Splitter */
+async function splitTrack(t) {
+  try {
+    toast(`Preparing ${t.name} for the Splitter…`, 4000);
+    const { renderForExport, encode } = await import('../audio/render.js');
+    const p = structuredClone(app.project); for (const x of p.tracks) { x.fx = []; x.tune = { ...x.tune, enabled: false }; }
+    const buf = await renderForExport(p, { sampleRate: 44100, trackIds: [t.id] });
+    const file = new File([await encode(buf, { format: 'wav', bitDepth: 16 })], `${t.name}.wav`, { type: 'audio/wav' });
+    app.emit('navigate', 'splitter');
+    const m = await import('./splitter.js'); setTimeout(() => m.__splitter.startSplit(file), 400);
+  } catch (err) { toast(err.message || 'Could not open the Splitter'); }
 }
 
 /* ---------- drag & drop audio files onto the timeline ---------- */

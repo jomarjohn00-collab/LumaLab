@@ -14,6 +14,8 @@ import { addEffect, applyPreset, applyUserPreset } from './fxpanel.js';
 import { listPresets, savePreset, deletePreset, toggleFavorite, presetImage, presetNameError, blobToDataUrl, syncPresets, PRESET_NAME_MAX } from '../model/fx-presets.js';
 
 import { GALLERY, MAX_CHAIN, RECOMMENDED, shortDesc, hardOf, tuneFromHard } from '../model/studio172.js';
+import { PRESET_TABS, presetTabs, EFFECT_SECTIONS, effectSection } from '../model/fx-library.js';
+import { typeIcon } from './fxicons.js';
 export { GALLERY, MAX_CHAIN };
 const artCss = a => `background: radial-gradient(120% 90% at 15% 15%, ${a[0]} 0%, transparent 55%), radial-gradient(90% 90% at 85% 30%, ${a[1]} 0%, transparent 60%), radial-gradient(100% 100% at 50% 110%, ${a[2]} 0%, transparent 65%), linear-gradient(135deg, ${a[1]}, #0d0d14);`;
 const isTuner = f => f.type === 'autotune';
@@ -32,6 +34,7 @@ export function openPresets(trackId, { tab = 'chain' } = {}) {
 }
 
 const T = () => track(st?.trackId);
+const isGridTab = tab => ['fav', 'mine', 'new', 'vocal', 'recent', 'library'].includes(tab) || /^c-/.test(tab);
 const chainOf = t => (t?.fx || []).filter(f => !isTuner(f));
 
 function render() {
@@ -39,8 +42,8 @@ function render() {
   const wrap = $('.pfx-wrap', st.s.body);
   $('.sheet-head h2', st.s.el).textContent = st.view === 'add' ? 'Add effect' : 'Presets & effects';
   st.s.el.querySelector('.sheet')?.classList.toggle('pfx-add', st.view === 'add');
-  const grid = ['fav', 'mine', 'new', 'vocal', 'library'].includes(st.tab);
-  wrap.innerHTML = playerHtml(t) + (st.view === 'add' ? addHtml(t) : tabsHtml(t) + `<div class="pfx-body">${tabBody(t)}</div>` + (grid ? dockHtml() : footerHtml(t)));
+  const grid = isGridTab(st.tab);
+  wrap.innerHTML = playerHtml(t) + (st.view === 'add' ? addHtml(t) : (st.tab === 'chain' ? '' : tabsHtml(t)) + `<div class="pfx-body">${tabBody(t)}</div>` + (grid ? dockHtml(selBarHtml(t)) : footerHtml(t)));
   updatePlayer();
 }
 
@@ -74,7 +77,9 @@ function restoreBypass() {
 function tabsHtml(t) {
   const n = chainOf(t).length; // 1.7.6: Tune never counts as an effect
   // 1.7.5: preset browser like the reference — ★ favourites · My Presets · New · Recommended, then the library, plug-ins and the chain
-  const tabs = [['fav', `${icon('star')}<span class="sr">Favourites</span>`], ['mine', 'My Presets'], ['new', 'New <i class="pfx-dot"></i>'], ['vocal', 'Recommended'], ['library', 'Library'], ['plugins', 'Plug-ins'], ['chain', `Chain${n ? ` <i class="pfx-badge">${n}</i>` : ''}`]];
+  // 1.7.7: the reference's tab strip — My Presets · New · Recommended · Recent · Vocals · Enhanced · Modulated · Pushed ·
+  // Amped · Vintage · Tones · Ambient, then the whole library, plug-ins and the chain editor
+  const tabs = [['fav', `${icon('star')}<span class="sr">Favourites</span>`], ['mine', 'My Presets'], ['new', 'New <i class="pfx-dot"></i>'], ['vocal', 'Recommended'], ...((app.settings.recentPresets || []).length ? [['recent', 'Recent']] : []), ...PRESET_TABS, ['library', 'Library'], ['plugins', 'Plug-ins'], ['chain', `Chain${n ? ` <i class="pfx-badge">${n}</i>` : ''}`]];
   return `<nav class="pfx-tabs" role="tablist">${tabs.map(([id, l]) => `<button class="${id === st.tab ? 'on' : ''}" data-ptab="${id}" role="tab" aria-selected="${id === st.tab}" ${id === 'fav' ? 'aria-label="Favourites"' : ''}>${l}</button>`).join('')}</nav>`;
 }
 const myPresets = () => listPresets(app.settings.userPresets || []);
@@ -96,10 +101,27 @@ function tabBody(t) {
       : `<div class="pfx-empty"><p><b>No presets yet</b></p><p class="muted small">Build a chain, then tap <b>Create</b> to save it with a name and a photo.</p><button class="btn primary" data-pcreate>${icon('plus')} Create preset</button></div>`;
   }
   if (st.tab === 'plugins') return effectList(t, 'plugins');
+  if (st.tab === 'recent') { const pool = presetPool(), items = (app.settings.recentPresets || []).map(k => pool.find(x => x.key === k)).filter(Boolean); return items.length ? galleryHtml(items) : '<p class="muted small pad">Presets you apply show up here.</p>'; }
+  if (/^c-/.test(st.tab)) { const items = presetPool().filter(x => presetTabs(x.chain).includes(st.tab)); return items.length ? galleryHtml(items, { search: false }) : '<p class="muted small pad">No presets in this group yet.</p>'; }
   return '';
 }
+/** 1.7.7: every preset the browser can show — My Presets, the photo gallery and the named chains — with a stable key */
+function presetPool() {
+  return [...myPresets().map(userItem).map(x => ({ ...x, key: 'u:' + x.name })), ...GALLERY.map(galleryItem).map(x => ({ ...x, key: 'g:' + x.name })),
+    ...Object.keys(CHAIN_PRESETS).map((n, i) => ({ name: n, desc: chainSummary(CHAIN_PRESETS[n]), chain: CHAIN_PRESETS[n], art: artFor(n, i), kind: 'chain', fav: favGallery().includes(n), key: 'c:' + n }))];
+}
+/** 1.7.7 selected-preset bar (reference): the applied preset's photo, name, author and the Blend 0–100 % slider */
+function selBarHtml(t) {
+  if (!t.fxPreset && !t.fx.length) return '';
+  const u = t.fxPreset?.startsWith('u:') ? myPresets().find(x => x.name === t.fxPreset.slice(2)) : null, img = u && presetImage(u), bl = Math.round((t.fxBlend ?? 1) * 100);
+  const g = GALLERY.find(x => x.name === t.fxPreset), art = img ? `background-image:url('${esc(img)}')` : artCss(g?.art || artFor(presetLabel(t), 0));
+  return `<div class="pfx-sel"><span class="art" style="${art}"></span><div class="pfx-headrow">${img ? `<img class="pfx-headimg" src="${esc(img)}" alt="" hidden>` : ''}<b class="pfx-title">${esc(presetLabel(t))}</b></div>
+    <button class="icon-btn sm" data-ptab="chain" aria-label="Edit the effect chain" title="Edit the chain">${icon('sliders')}</button>
+    <small>${u ? `by ${esc(app.settings.username ? '@' + app.settings.username : 'you')}` : t.fxPreset ? 'LumaLab preset' : `${chainOf(t).length} effects`}</small>
+    <label class="blend"><span>Blend</span><input type="range" class="ll-range" min="0" max="100" step="1" value="${bl}" data-pblend style="--v:${bl}%" aria-label="Blend"><output>${bl} %</output></label></div>`;
+}
 const chainSummary = ch => (ch || []).map(([ty]) => EFFECTS[ty]?.name).filter(Boolean).slice(0, 3).join(' · ');
-function artFor(name, i) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; const G = GALLERY[(h + i) % GALLERY.length].art; return [G[(h >> 3) % 3], G[(h >> 5) % 3 === (h >> 3) % 3 ? ((h >> 5) + 1) % 3 : (h >> 5) % 3], G[2]]; }
+function artFor(name, i) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; const G = GALLERY[(h + i) % GALLERY.length].art, a = (h >>> 3) % 3, b0 = (h >>> 5) % 3, b = b0 === a ? (b0 + 1) % 3 : b0; return [G[a], G[b], G[2]]; } // 1.7.7: unsigned shifts (a negative index left some tiles blank)
 function galleryHtml(items, { search = false, create = false } = {}) {
   const t = T(), cur = t?.fxPreset || '', q = st.q.toLowerCase();
   const card = g => `<div class="pg-card ${cur === g.name || cur === 'u:' + g.name ? 'on' : ''}">
@@ -112,8 +134,8 @@ function galleryHtml(items, { search = false, create = false } = {}) {
     ${list.length || create ? '' : '<p class="muted small pad">Nothing matches.</p>'}`;
 }
 /** bottom bar of the preset browser: Generate (AI) · Create · Search */
-function dockHtml() {
-  return `<div class="pfx-dock"><button class="pfx-gen" data-pgen>${icon('sparkle')} Generate <i>AI</i></button><button class="pfx-new" data-pcreate>${icon('plus')} Create</button><button class="icon-btn pfx-find ${st.searchOpen ? 'on' : ''}" data-psearch aria-label="Search presets">${icon('search')}</button></div>`;
+function dockHtml(top = '') {
+  return `<div class="pfx-dock ${top ? 'has-sel' : ''}">${top}<button class="pfx-gen" data-pgen>${icon('sparkle')} Generate <i>AI</i></button><button class="pfx-new" data-pcreate>${icon('plus')} Create</button><button class="icon-btn pfx-find ${st.searchOpen ? 'on' : ''}" data-psearch aria-label="Search presets">${icon('search')}</button></div>`;
 }
 
 /* ---------- create / edit a preset with a name and a photo ---------- */
@@ -188,17 +210,19 @@ function autoTuneCard(t) {
   return `<button class="pfx-at tune-link ${on ? 'on' : ''}" data-opentune>${icon('tune')}<b>LumaTune</b><span class="at-amt">${on ? Math.round((t.tune.strength ?? 0.85) * 100) + '%' : 'Off'}</span><small class="muted">Separate from effects — not in the chain</small>${icon('chevron')}</button>`;
 }
 function chainHtml(t) {
-  const ch = chainOf(t), sel = ch.find(f => f.id === st.sel) || null, bl = Math.round((t.fxBlend ?? 1) * 100);
-  return `${autoTuneCard(t)}
-    ${presetHead(t)}
-    <div class="pfx-chainhead"><b>Effect chain</b><span class="muted">${ch.length} / ${MAX_CHAIN}</span><span class="spacer"></span><button class="link" data-rack title="Big-knob rack with live meters">${icon('gauge')} Knobs</button><button class="link" data-padd ${ch.length >= MAX_CHAIN ? 'disabled' : ''}>${icon('plus')} Add effect</button></div>
-    <div class="pfx-chain">${ch.map((f, i) => `<div class="pfx-fx ${f.id === st.sel ? 'sel' : ''} ${f.enabled ? '' : 'off'}" data-fxid="${f.id}">
-        <button class="pfx-pow ${f.enabled ? 'on' : ''}" data-fxpow aria-label="${f.enabled ? 'Turn off' : 'Turn on'}" aria-pressed="${f.enabled}">${icon('power')}</button>
-        <button class="pfx-name" data-fxsel><i>${String(i + 1).padStart(2, '0')}</i><b>${esc(fxName(f))}</b></button>
-        <button class="icon-btn sm" data-fxup aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${icon('arrowUp')}</button><button class="icon-btn sm" data-fxdown aria-label="Move down" ${i === ch.length - 1 ? 'disabled' : ''}>${icon('arrowDown')}</button><button class="icon-btn sm" data-fxdel aria-label="Remove">${icon('trash')}</button></div>`).join('') || `<button class="pfx-addrow" data-padd>${icon('plus')} Add your first effect</button>`}</div>
-    <label class="pfx-blend"><span>Blend <b>${bl}%</b></span><input type="range" class="ll-range" min="0" max="100" step="1" value="${bl}" data-pblend style="--v:${bl}%" aria-label="Blend"></label>
-    <div class="pfx-btns"><button class="btn ll-outline" data-psave>${icon('bookmark')} Save preset</button><button class="btn ll-outline" data-ppost>${icon('send')} Post preset</button></div>
-    ${sel ? paramCard(sel) : ''}`;
+  // 1.7.7 chain editor like the reference: back · name, Blend, a row of effect-slot thumbnails with +, and the selected
+  // effect as a card — on/off, info, move, delete — with labelled sliders and a value box for every control
+  const ch = chainOf(t), sel = ch.find(f => f.id === st.sel) || ch[0] || null, bl = Math.round((t.fxBlend ?? 1) * 100);
+  if (sel && st.sel !== sel.id) st.sel = sel.id;
+  return `<div class="ce-head"><button class="icon-btn sm" data-ptab="${st.back || 'mine'}" aria-label="Back to presets">${icon('arrowLeft')}</button>${presetHead(t)}<span class="spacer"></span>
+      <button class="link" data-rack title="Big-knob rack with live meters">${icon('gauge')} Knobs</button></div>
+    ${autoTuneCard(t)}
+    <label class="ce-blend"><span>Blend</span><input type="range" class="ll-range" min="0" max="100" step="1" value="${bl}" data-pblend style="--v:${bl}%" aria-label="Blend"><output>${bl} %</output></label>
+    <div class="pfx-chainhead"><b>Effect chain</b><span class="muted">${ch.length} / ${MAX_CHAIN}</span></div>
+    <div class="ce-slots pfx-chain" role="listbox" aria-label="Effects in the chain">${ch.map((f, i) => `<button class="ce-slot pfx-fx ${f.id === sel?.id ? 'sel' : ''} ${f.enabled ? '' : 'off'}" data-fxid="${f.id}" data-fxsel role="option" aria-selected="${f.id === sel?.id}" aria-label="${i + 1}. ${esc(fxName(f))}${f.enabled ? '' : ' (off)'}" title="${esc(fxName(f))}"><i>${i + 1}</i>${typeIcon(f.type)}</button>`).join('')}
+      <button class="ce-slot add" data-padd ${ch.length >= MAX_CHAIN ? 'disabled' : ''} aria-label="Add effect">${icon('plus')}</button></div>
+    ${sel ? paramCard(sel, ch.indexOf(sel), ch.length) : `<button class="pfx-addrow" data-padd>${icon('plus')} Add your first effect</button>`}
+    <div class="ce-foot pfx-btns"><button class="btn ll-outline" data-psave>${icon('bookmark')} Save preset</button><button class="btn ll-outline" data-ppost>${icon('send')} Post preset</button></div>`;
 }
 function presetHead(t) {
   const u = t.fxPreset?.startsWith('u:') ? myPresets().find(x => x.name === t.fxPreset.slice(2)) : null, img = u && presetImage(u);
@@ -206,15 +230,22 @@ function presetHead(t) {
 }
 const fxName = f => (f.type === 'custom' ? f.custom?.name : EFFECTS[f.type]?.name) || f.type;
 const presetLabel = t => (t.fxPreset ? t.fxPreset.replace(/^u:/, '') : t.style?.name || 'Custom chain');
-function paramCard(f) {
-  const def = EFFECTS[f.type]; if (!def) return `<div class="pfx-param"><h3>${esc(fxName(f))}</h3><p class="muted small">Custom effect — open it from My FX to edit.</p></div>`;
+function paramCard(f, i = 0, n = 1) {
+  const def = EFFECTS[f.type];
+  const head = `<div class="ce-card-head"><button class="ce-tog pfx-pow ${f.enabled ? 'on' : ''}" data-fxpow role="switch" aria-checked="${f.enabled}" aria-label="${f.enabled ? 'Turn off' : 'Turn on'}"></button>
+      <button class="icon-btn sm" data-fxinfo aria-label="About this effect" aria-expanded="${!!st.info}">${icon('info')}</button>
+      <div class="ttl"><b>${esc(fxName(f))}</b><small>${esc(def?.tag || 'Custom')}</small></div>
+      <button class="icon-btn sm" data-fxup aria-label="Move left" ${i === 0 ? 'disabled' : ''}>${icon('back')}</button><button class="icon-btn sm" data-fxdown aria-label="Move right" ${i >= n - 1 ? 'disabled' : ''}>${icon('chevron')}</button>
+      <button class="icon-btn sm" data-fxdel aria-label="Remove">${icon('trash')}</button></div>`;
+  if (!def) return `<div class="ce-card pfx-param ${f.enabled ? '' : 'off'}" data-fxid="${f.id}">${head}<p class="muted small">Custom effect — open it from My FX to edit.</p></div>`;
   const rows = Object.entries(def.params).filter(([k, p]) => !p.hidden && !['key', 'scale', 'source', 'mask'].includes(k)).map(([k, p]) => {
     const v = f.params[k] ?? p.def;
-    if (p.type === 'choice') return `<div class="pp-row"><span class="pp-l">${esc(p.label)}</span><div class="pp-seg">${p.options.map(([ov, ol]) => `<button class="${String(ov) === String(v) ? 'on' : ''}" data-pchoice="${k}" data-v="${esc(String(ov))}">${esc(ol)}</button>`).join('')}</div></div>`;
+    if (p.type === 'choice') return `<div class="ce-row pp-row"><span class="lab">${esc(p.label)}</span><span></span><div class="seg pp-seg">${p.options.map(([ov, ol]) => `<button class="${String(ov) === String(v) ? 'on' : ''}" data-pchoice="${k}" data-v="${esc(String(ov))}">${esc(ol)}</button>`).join('')}</div></div>`;
     const sv = toSlider(p, v), lo = p.log ? 0 : p.min, hi = p.log ? 1 : p.max, pc = ((sv - lo) / (hi - lo)) * 100;
-    return `<label class="pp-row"><span class="pp-l">${esc(p.label)}<b data-pv="${k}">${esc(fmt(p, v))}</b></span><input type="range" class="ll-range" min="${lo}" max="${hi}" step="${p.log ? 0.001 : p.step}" value="${sv}" data-pparam="${k}" style="--v:${pc}%"></label>`;
+    return `<label class="ce-row pp-row"><span class="lab">${esc(p.label)}</span><b class="val" data-pv="${k}">${esc(fmt(p, v))}</b><input type="range" class="ll-range" min="${lo}" max="${hi}" step="${p.log ? 0.001 : p.step}" value="${sv}" data-pparam="${k}" style="--v:${pc}%" aria-label="${esc(p.label)}"></label>`;
   }).join('');
-  return `<div class="pfx-param" data-pfx="${f.id}"><div class="pp-head"><h3>${esc(def.name)}</h3><button class="icon-btn sm" data-preset-reset aria-label="Reset to default">${icon('reset')}</button></div><p class="muted">${esc(shortDesc(def.desc))}</p>${rows}</div>`;
+  return `<div class="ce-card pfx-param ${f.enabled ? '' : 'off'}" data-fxid="${f.id}" data-pfx="${f.id}">${head}${st.info ? `<p class="ce-info">${esc(def.desc)}</p>` : ''}${rows}
+    <div class="row-end"><button class="link small" data-preset-reset>${icon('reset')} Reset</button></div></div>`;
 }
 function footerHtml(t) {
   const n = t.fx.filter(f => f.enabled).length;
@@ -223,20 +254,26 @@ function footerHtml(t) {
 
 /* ---------- add effect ---------- */
 function addHtml(t) {
-  const all = Object.keys(EFFECTS).length;
-  const chips = [['presets', `${icon('globe')}Preset library`], ['plugins', 'Plug-ins'], ['all', `All (${all})`], ['recommended', 'Recommended']];
-  return `<div class="pfx-addbar"><button class="link" data-pback>${icon('arrowLeft')} Chain</button><label class="ll-search">${icon('search')}<input data-pfind placeholder="Search effects" value="${esc(st.q)}" aria-label="Search effects"></label></div>
-    <div class="pfx-chips">${chips.map(([id, l]) => `<button class="${st.filter === id ? 'on' : ''}" data-pfilter="${id}">${l}</button>`).join('')}</div>
+  // 1.7.7 effects browser like the reference: back · Effects · search, category tabs (Recommended · One Knobs · Polish ·
+  // Amps · Limiter · Rhythmic · Reverb …), each section with its one-line explanation and list cards (type tag, name,
+  // one-line description, favourite star). "Preset library" keeps the named chains.
+  const cats = [...EFFECT_SECTIONS.map(([id, l]) => [id, l]), ['presets', 'Preset library']];
+  if (!cats.some(c => c[0] === st.filter)) st.filter = 'recommended';
+  return `<div class="pfx-addbar"><button class="link" data-pback>${icon('arrowLeft')} Effects</button><label class="ll-search">${icon('search')}<input data-pfind placeholder="Search effects" value="${esc(st.q)}" aria-label="Search effects"></label></div>
+    <nav class="eb-cats pfx-chips" role="tablist">${cats.map(([id, l]) => `<button class="${st.filter === id ? 'on' : ''}" data-pfilter="${id}" role="tab" aria-selected="${st.filter === id}">${esc(l)}</button>`).join('')}</nav>
     <div class="pfx-list">${st.filter === 'presets' ? presetRows() : effectList(t, st.filter)}</div>`;
 }
 function effectList(t, filter) {
   const favs = app.settings.favorites || [], q = st.q.toLowerCase();
   let types = Object.keys(EFFECTS).filter(k => !EFFECTS[k].hidden);
-  if (filter === 'plugins') types = types.filter(k => EFFECTS[k].pro || EFFECTS[k].rack);
-  if (filter === 'recommended') types = (RECOMMENDED[t.type] || RECOMMENDED.audio).filter(k => EFFECTS[k] && !EFFECTS[k].hidden);
   if (q) types = types.filter(k => (EFFECTS[k].name + ' ' + EFFECTS[k].desc + ' ' + (EFFECTS[k].tag || '')).toLowerCase().includes(q));
-  if (filter !== 'recommended') types.sort((a, b) => (favs.includes(b) - favs.includes(a)) || EFFECTS[a].name.localeCompare(EFFECTS[b].name));
-  return `<div class="pfx-list">${types.map(k => `<div class="pfx-item" data-type="${k}"><button class="pfx-plus" data-padd-type="${k}" aria-label="Add ${esc(EFFECTS[k].name)}">${icon('plus')}</button><button class="pfx-itxt" data-padd-type="${k}"><b>${esc(EFFECTS[k].name)}</b><small>${esc(shortDesc(EFFECTS[k].desc))}</small></button><button class="pfx-star ${favs.includes(k) ? 'on' : ''}" data-pstar="${k}" aria-label="Favorite" aria-pressed="${favs.includes(k)}">${icon('star')}</button></div>`).join('') || '<p class="muted small pad">No effects match.</p>'}</div>`;
+  const card = k => `<div class="eb-card pfx-item" data-type="${k}"><button class="eb-ic" data-padd-type="${k}" aria-label="Add ${esc(EFFECTS[k].name)}">${typeIcon(k)}</button><button class="eb-tx pfx-itxt" data-padd-type="${k}"><span class="eb-tag">${esc(EFFECTS[k].tag || EFFECTS[k].category)}</span><b>${esc(EFFECTS[k].name)}</b><small>${esc(shortDesc(EFFECTS[k].desc))}</small></button><button class="eb-star pfx-star ${favs.includes(k) ? 'on' : ''}" data-pstar="${k}" aria-label="Favorite" aria-pressed="${favs.includes(k)}">${icon('star')}</button></div>`;
+  const sortF = list => list.sort((a, b) => (favs.includes(b) - favs.includes(a)) || EFFECTS[a].name.localeCompare(EFFECTS[b].name));
+  if (filter === 'plugins') return `<div class="pfx-list">${sortF(types.filter(k => EFFECTS[k].pro || EFFECTS[k].rack)).map(card).join('')}</div>`;
+  if (q) return `<div class="pfx-list">${sortF(types).map(card).join('') || '<p class="muted small pad">No effects match.</p>'}</div>`;
+  const sec = EFFECT_SECTIONS.find(x => x[0] === filter) || EFFECT_SECTIONS[0];
+  const list = sec[0] === 'recommended' ? (RECOMMENDED[t.type] || RECOMMENDED.audio).filter(k => EFFECTS[k] && !EFFECTS[k].hidden) : sortF(types.filter(k => effectSection(k, EFFECTS[k]) === sec[0]));
+  return `<section class="eb-sec"><h3>${esc(sec[1])}</h3><p>${esc(sec[2])}</p>${list.map(card).join('') || '<p class="muted small pad">Nothing here yet.</p>'}</section>`;
 }
 function presetRows() {
   const q = st.q.toLowerCase(), names = [...GALLERY.map(g => g.name), ...Object.keys(CHAIN_PRESETS)].filter(n => !q || n.toLowerCase().includes(q));
@@ -266,7 +303,8 @@ function bind(s) {
       if (st.bypass) restoreBypass(); else { st.bypass = Object.fromEntries(t.fx.map(f => [f.id, f.enabled])); t.fx.forEach(f => (f.enabled = false)); changed({ render: false }); }
       b.classList.toggle('on', !!st.bypass); b.setAttribute('aria-pressed', String(!!st.bypass)); return;
     }
-    if (d.ptab) { st.tab = d.ptab; st.q = ''; return render(); }
+    if (d.ptab) { if (d.ptab === 'chain' && st.tab !== 'chain') st.back = st.tab; st.tab = d.ptab; st.q = ''; return render(); }
+    if (d.fxinfo !== undefined) { st.info = !st.info; return render(); }
     if (d.rack !== undefined) { const { openFxSheet } = await import('./fxsheet.js'); restoreBypass(); s.close(); return openFxSheet(t.id); } // the big-knob rack replaces this sheet
     if (d.pcreate !== undefined) { if (locked) return toast('You cannot edit this track'); return presetSheet(t); } // 1.7.5: name + photo
     if (locked && (d.pkind || d.paddType || d.fxpow !== undefined || d.fxup !== undefined || d.fxdown !== undefined || d.fxdel !== undefined || d.psave !== undefined || d.presetReset !== undefined || d.pchoice)) { restoreBypass(); return toast('You cannot edit this track'); }
@@ -281,7 +319,9 @@ function bind(s) {
     if (d.pkind) {
       restoreBypass();
       if (d.pkind === 'gallery') applyGallery(t, d.pname); else if (d.pkind === 'user') applyUserPreset(t.id, d.pname); else applyPreset(t.id, d.pname);
-      st.view = 'main'; st.tab = 'chain'; st.sel = chainOf(T())[0]?.id || null; render(); return toastFx(`Preset “${d.pname}” applied`);
+      const key = (d.pkind === 'user' ? 'u:' : d.pkind === 'gallery' ? 'g:' : 'c:') + d.pname; app.saveSettings({ recentPresets: [key, ...(app.settings.recentPresets || []).filter(x => x !== key)].slice(0, 24) });
+      // 1.7.7: like the reference, the browser stays open with the selected-preset bar (Blend + edit); the chain is one tap away
+      st.view = 'main'; st.sel = chainOf(T())[0]?.id || null; render(); return toastFx(`Preset “${d.pname}” applied`);
     }
     if (d.padd !== undefined) { st.view = 'add'; st.q = ''; return render(); }
     if (d.pback !== undefined) { st.view = 'main'; st.q = ''; return render(); }
@@ -320,7 +360,7 @@ function bind(s) {
     if (d.pscrub !== undefined) { r._drag = true; engine.seek(+r.value); r.style.setProperty('--v', (+r.value / +r.max) * 100 + '%'); return; }
     if (app.readOnly || !app.canEditTrack(t)) return;
     const pct = () => r.style.setProperty('--v', ((+r.value - +r.min) / (+r.max - +r.min)) * 100 + '%');
-    if (d.pblend !== undefined) { if (gesture !== 'blend') { snapshotForUndo('Blend'); gesture = 'blend'; } t.fxBlend = +r.value / 100; r.previousElementSibling.querySelector('b').textContent = r.value + '%'; pct(); return changed({ render: false }); }
+    if (d.pblend !== undefined) { if (gesture !== 'blend') { snapshotForUndo('Blend'); gesture = 'blend'; } t.fxBlend = +r.value / 100; const lb = r.previousElementSibling?.querySelector?.('b') || r.nextElementSibling; if (lb) lb.textContent = r.value + (lb.tagName === 'OUTPUT' ? ' %' : '%'); pct(); return changed({ render: false }); }
     if (d.pparam) {
       const f = t.fx.find(x => x.id === st.sel); if (!f) return; const p = EFFECTS[f.type].params[d.pparam];
       if (gesture !== f.id + d.pparam) { snapshotForUndo(p.label); gesture = f.id + d.pparam; }

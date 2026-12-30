@@ -64,11 +64,11 @@ async def main():
         method = await page.evaluate("""(async () => { const r = await fetch('data:video/mp4;base64,""" + base64.b64encode(open(media['mp4'], 'rb').read()).decode() + """'); const f = new File([await r.blob()], 'x.mp4', { type: 'video/mp4' }); const { decodeMediaFile } = await import('./js/audio/media-import.js'); const x = await decodeMediaFile(f, window.__lumalab.engine.ctx, { deviceMemory: 1 }); return [x.method, x.codec, +x.buffer.duration.toFixed(2)]; })()""")
         ok(method[0] == 'demux' and method[1] == 'AAC', f'MP4 audio read by extracting only the audio track (low-memory path) {method}')
         # +Fx / AutoPitch on the imported track, then play it
-        await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.tune-sheet')
-        ok(not await page.evaluate(f"!!{J}.app.project.tracks.at(-1).tune?.enabled"), '1.7.6: opening Tune does not switch it on by itself')
+        await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.vs7-sheet'); await page.click('.vs7-sheet [data-vsset]'); await page.wait_for_selector('.tune-sheet')  # 1.7.7 Vocal Styles → LumaTune
+        ok(not await page.evaluate(f"!!{J}.app.project.tracks.at(-1).tune?.enabled"), '1.7.6/1.7.7: opening Vocal Styles / Tune does not switch it on by itself')
         await page.click('.tune-sheet [data-ton]'); await page.wait_for_timeout(100)
         ok(await page.evaluate(f"!!{J}.app.project.tracks.at(-1).tune?.enabled && !{J}.app.project.tracks.at(-1).fx.some(f => f.type === 'autotune')"), 'Tune works on the imported track (and is not an effect)')
-        await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250)
+        await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
         await page.evaluate(f'{J}.engine.seek(1.5)'); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)
         pos = await page.evaluate(f'{J}.engine.position'); await page.click('[data-act=play]')
         ok(pos > 2.2, f'imported clip plays (position {pos:.2f}s)')

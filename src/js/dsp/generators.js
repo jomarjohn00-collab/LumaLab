@@ -29,7 +29,9 @@ export function generateImpulse(sampleRate, { decay = 2.2, preDelay = 0.015, dam
     for (let i = pd; i < len; i++) {
       const t = (i - pd) / sampleRate;
       let env = Math.pow(10, -3 * t / decay);           // -60 dB at `decay` seconds
-      if (build) env *= 1 - Math.exp(-t / build);        // hall: diffuse energy builds up before it decays
+      // hall: diffuse energy builds up before it decays; 1.7.7: Size also sets the build-up time for every character
+      // (a big space takes longer to fill), so the Size knob is audible on plate / spring / reverse / convolution too
+      const bt = build + size * 0.05; if (bt > 0) env *= 1 - Math.exp(-t / bt);
       // damping: one-pole lowpass whose cutoff falls over time
       const k = Math.min(0.99, k0 + damping * kd * Math.min(1, t / decay));
       const n = rnd() * 2 - 1;

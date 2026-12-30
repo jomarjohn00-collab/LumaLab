@@ -36,8 +36,11 @@ function impulse(ctx, p) {
 export const isLive = ctx => typeof AudioContext !== 'undefined' && ctx instanceof AudioContext;
 export const LOOKAHEAD = 0.006;
 export const when = ctx => ctx.currentTime + (isLive(ctx) ? LOOKAHEAD : 0);
-const set = (param, v, ctx) => { try { param.setTargetAtTime(v, when(ctx), param.automationRate === 'k-rate' ? 0.05 : 0.015); } catch { param.value = v; } };
-const setNow = (param, v) => { param.value = v; };
+// 1.7.7: a value that is not a finite number (a knob of an effect saved by an older version, a preset missing a key)
+// is ignored instead of throwing inside the audio graph update — that TypeError is what crashed the studio when a
+// Delay / Reverb knob was moved. buildEffect() also fills every missing parameter with its default before update().
+const set = (param, v, ctx) => { v = +v; if (!Number.isFinite(v)) return; try { param.setTargetAtTime(v, when(ctx), param.automationRate === 'k-rate' ? 0.05 : 0.015); } catch { try { param.value = v; } catch { /* out of range */ } } };
+const setNow = (param, v) => { v = +v; if (!Number.isFinite(v)) return; try { param.value = v; } catch { /* out of range */ } };
 
 function wetDry(ctx) {
   const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
@@ -74,7 +77,7 @@ export function cleanShaper(ctx, { oversample = '4x', dcBlock = true } = {}) {
     input, output,
     /** set a new curve; `pre` = the gain in front of the shaper (for the gain match); autoGain 0 turns the match off */
     setCurve(curve, { pre = 1, autoGain = 1 } = {}) {
-      const job = [curve, +autoGain ? Math.max(0.12, Math.min(2, 1 / shaperGain(curve, pre))) : 1];
+      const g = 1 / shaperGain(curve, pre), job = [curve, +autoGain && Number.isFinite(g) ? Math.max(0.12, Math.min(2, g)) : 1];
       const wait = first || !isLive(ctx) ? 0 : 40 - (performance.now() - lastSwap); // offline renders apply changes at exact times
       if (wait <= 0) { pending = null; swap(job); return; }
       pending = job; if (!timer) timer = setTimeout(() => { timer = null; if (pending) { const x = pending; pending = null; swap(x); } }, wait);
@@ -150,7 +153,11 @@ const builders = {
       w.mix(q.mix, live);
     };
     apply(p, false);
-    return { input: w.input, output: w.output, tail: Math.min(8, p.time * Math.log(0.001) / Math.log(Math.max(0.01, p.feedback))), update(q) { apply(q, true); this.tail = Math.min(8, q.time * Math.log(0.001) / Math.log(Math.max(0.01, q.feedback))); return true; }, dispose() { shp.dispose(); try { wow.osc.stop(); flutter.osc.stop(); } catch { /* */ } } };
+    // 1.7.7: update() no longer uses `this` — wrappers (Analog Delay, the rack's M-Delay …) call it detached, which
+    // threw "Cannot set properties of undefined (setting 'tail')" on every knob move
+    const tailOf = q => Math.min(8, q.time * Math.log(0.001) / Math.log(Math.max(0.01, Math.min(0.99, q.feedback))));
+    const inst = { input: w.input, output: w.output, tail: tailOf(p), update(q) { apply(q, true); inst.tail = tailOf(q); return true }, dispose() { shp.dispose(); try { wow.osc.stop(); flutter.osc.stop(); } catch { /* */ } } };
+    return inst;
   },
 
   geq(ctx, p) {
@@ -492,7 +499,15 @@ Object.assign(builders, {
 
   pingpong(ctx, p) { const i = builders.delay(ctx, { ...p, pingpong: 1 }), up = i.update; i.update = q => up({ ...q, pingpong: 1 }); return i; },
   digitalDelay(ctx, p) { const i = builders.delay(ctx, { ...p, tone: 20000, pingpong: 0 }), up = i.update; i.update = q => up({ ...q, tone: 20000, pingpong: 0 }); return i; },
-  slapback(ctx, p) { const i = builders.delay(ctx, { ...p, feedback: 0, pingpong: 0 }), up = i.update; i.update = q => up({ ...q, feedback: 0, pingpong: 0 }); return i; },
+  slapback(ctx, p) {
+    // 1.7.7: its own single echo with the Tone filter ON the echo — on the shared delay the tone filter only sits in
+    // the feedback loop, and with no feedback the Tone knob did nothing
+    const w = wetDry(ctx), d = ctx.createDelay(1), lp = biquad(ctx, 'lowpass', p.tone), hp = biquad(ctx, 'highpass', 120, 0.6);
+    series(w.input, d, lp, hp, w.wet);
+    const apply = (q, live) => { const fn = liveSet(ctx, live); fn(d.delayTime, q.time); fn(lp.frequency, q.tone); w.mix(q.mix, live); };
+    apply(p, false);
+    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; } };
+  },
   analogDelay(ctx, p) {
     const map = q => ({ time: q.time, feedback: q.feedback, tone: q.tone, drive: 0.15, wow: q.mod * 0.5, mix: q.mix });
     const i = builders.echo(ctx, map(p)), up = i.update; i.update = q => up(map(q)); return i;
@@ -613,7 +628,7 @@ Object.assign(builders, {
     return { input: w.input, output: w.output, latency: 0.008, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); l.osc.stop(); crush.port.close?.(); } };
   },
   radio(ctx, p) {
-    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 450, 0.9), lp = biquad(ctx, 'lowpass', 3800, 0.9), shp = cleanShaper(ctx), out = ctx.createGain(), noise = fxNode(ctx, 'vinyl', { crackle: 0.1, hiss: 0, rumble: 0 });
+    const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 450, 0.9), lp = biquad(ctx, 'lowpass', 3800, 0.9), shp = cleanShaper(ctx), out = ctx.createGain(), noise = fxNode(ctx, 'vinyl', { crackle: p.noise * 0.6, hiss: p.noise * 3, rumble: 0 }); // 1.7.7: start with the knob's noise (a port message can arrive after an offline export has started)
     series(w.input, hp, lp, shp.input); series(shp.output, noise, out, w.wet);
     let last = {};
     const apply = (q, live) => { if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.1 + q.drive * 0.5, 'hard'), { autoGain: q.autoGain ?? 1 }); last = { ...q }; } noise.port.postMessage({ params: { crackle: q.noise * 0.6, hiss: q.noise * 3, rumble: 0 } }); liveSet(ctx, live)(out.gain, +(q.autoGain ?? 1) ? 1 : dbToLin(-3 - q.drive * 4)); w.mix(q.mix, live); };
@@ -727,7 +742,7 @@ Object.assign(builders, {
   mDelay(ctx, p) { return mapped(builders.delay(ctx, rackMaps.mDelay(p)), rackMaps.mDelay); },
   noiseRemover(ctx, p) {
     const hp = biquad(ctx, 'highpass', 70, 0.6);
-    const map = q => ({ threshold: -72 + q.amount * 40, ratio: 1.5 + q.amount * 3, attack: 2, release: 40 + q.fade * 600, range: -(4 + q.amount * 40) });
+    const map = q => ({ threshold: -62 + q.amount * 36, ratio: 1.5 + q.amount * 3, attack: 2, release: 40 + q.fade * 600, range: -(4 + q.amount * 40) }); // 1.7.7: threshold sits above a phone's noise floor from Amount 30 % up (it never closed at the default before)
     const node = fxNode(ctx, 'expander', map(p)); hp.connect(node);
     const apply = (q, live) => liveSet(ctx, live)(hp.frequency, 40 + q.amount * 50);
     apply(p, false);
@@ -841,14 +856,31 @@ export function buildEffect(ctx, fx) {
   if (fx.type === 'custom') return Object.assign(buildCustom(ctx, fx), { type: 'custom', tempoSync: false });
   const b = builders[fx.type];
   if (!b) throw new Error('Unknown effect ' + fx.type);
-  const def = EFFECTS[fx.type], params = { ...(def ? defaultsOf(def) : {}), ...fx.params }; // older projects: fill new params
+  const def = EFFECTS[fx.type], params = fullParams(def, fx.params); // older projects: fill new params
   let inst = b(ctx, params);
   inst.latency = inst.latency || 0;
   if (def?.autoMix) inst = withMix(ctx, inst, params.mix ?? 1);
+  // 1.7.7: knob moves get the same treatment as the build — missing / non-numeric values become the defaults — so an
+  // effect stored by an older version (or a preset without every key) can't throw when a knob is moved
+  const raw = inst.update.bind(inst);
+  inst.update = (q, item) => raw(fullParams(def, q), item);
   inst.type = fx.type; inst.tempoSync = !!def?.tempoSync;
   return inst;
 }
 const defaultsOf = def => Object.fromEntries(Object.entries(def.params).map(([k, p]) => [k, p.def]));
+/** every catalogue parameter present, numeric knobs as finite numbers (strings from inputs are converted) */
+export function fullParams(def, q = {}) {
+  if (!def) return { ...q };
+  const out = { ...defaultsOf(def), ...q };
+  for (const [k, p] of Object.entries(def.params)) {
+    const v = out[k];
+    if (p.type === 'choice') { if (v === undefined || v === null || v === '') out[k] = p.def; else if (typeof p.def === 'number' && Number.isFinite(+v)) out[k] = +v; continue; }
+    if (p.type === 'track') continue;
+    const n = typeof v === 'number' ? v : (v === '' || v === null || v === undefined ? NaN : +v);
+    out[k] = Number.isFinite(n) ? n : p.def;
+  }
+  return out;
+}
 /** 1.6.5: wet/dry around an effect that has no mix of its own; the dry path is delayed by the effect's latency */
 function withMix(ctx, inner, mix) {
   const w = wetDry(ctx), dd = ctx.createDelay(1); dd.delayTime.value = inner.latency || 0;

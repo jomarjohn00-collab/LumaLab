@@ -3,7 +3,7 @@
 //   4 Artwork (built-in editor)  5 Preview  6 Publish (Public · Followers only · Private · Unlisted · Save as draft)
 // Every track is rendered by the Studio's own export pipeline from a Studio project and validated by the server before it
 // can be published (supabase/migrations/…_v169_releases.sql). There is no way to pick an audio file here.
-import { $, $$, esc, icon, toast, sheet, fmtDate } from './dom.js';
+import { $, $$, esc, icon, toast, sheet, fmtDate, findSheet, singleFlight } from './dom.js';
 import { app, newProject, commit, saveProject } from '../state.js';
 import { store } from '../store/db.js';
 import { createTrack } from '../model/project.js';
@@ -23,7 +23,8 @@ function needAccountSheet(localMode) {
   const s = sheet(`<div class="dlg pub-gate"><div class="perm-ic">${icon('master')}</div>
     <p><b>${localMode ? 'Publishing needs LumaLab cloud' : 'Sign in to publish your music'}</b></p>
     <p class="muted small">${localMode ? 'This build runs in Local mode (no cloud configured), so releases can’t be stored or shared. Your projects stay on this device.' : 'Releases live on your LumaLab profile. Your Studio projects stay on this device and in your own cloud space.'}</p>
-    <div class="row-end"><button class="btn ghost" data-c>Close</button>${localMode ? '' : '<button class="btn primary" data-in>Sign in</button>'}</div></div>`, { title: 'Publish music' });
+    <div class="row-end"><button class="btn ghost" data-c>Close</button>${localMode ? '' : '<button class="btn primary" data-in>Sign in</button>'}</div></div>`, { title: 'Publish music', key: 'publish-gate' });
+  if (s.wired) return s; s.wired = true;
   $('[data-c]', s.body).onclick = () => s.close();
   $('[data-in]', s.body)?.addEventListener('click', () => { s.close(); go('account'); });
 }
@@ -31,7 +32,13 @@ function needAccountSheet(localMode) {
 /**
  * Open the publish wizard. o.projectId preselects a Studio project; o.releaseId continues a draft release.
  */
-export async function openPublish(o = {}) {
+export function openPublish(o = {}) {
+  // 1.7.7: one publish wizard at a time — a tap while it is loading (sign-in check, profile, projects) or while it is
+  // open reuses it instead of stacking another sheet on top (the "album/EP create opens several dialogs" bug)
+  const open = findSheet('publish') || findSheet('publish-gate'); if (open) return Promise.resolve(open);
+  return singleFlight('publish', () => openPublishNow(o));
+}
+async function openPublishNow(o = {}) {
   if (!cloudOn()) return needAccountSheet(true);
   const m = await data();
   const user = await m.signedInUser();
@@ -52,7 +59,7 @@ export async function openPublish(o = {}) {
     } catch (e) { toast(e.message); return; }
   } else if (o.projectId) { const p = projects.find(x => x.id === o.projectId); if (p && projectStatus(p, m.localRender(p.id)).eligible) st.sel = [p.id]; }
 
-  const s = sheet('<div class="pub" data-pub></div>', { title: o.releaseId ? 'Continue draft release' : 'Publish music', full: true, cls: 'pub-sheet', onClose: () => { aborter.abort(); } });
+  const s = sheet('<div class="pub" data-pub></div>', { title: o.releaseId ? 'Continue draft release' : 'Publish music', full: true, cls: 'pub-sheet', key: 'publish', onClose: () => { aborter.abort(); } });
   const aborter = new AbortController();
   const root = $('[data-pub]', s.body);
   let artApi = null;

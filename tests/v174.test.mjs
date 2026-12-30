@@ -42,6 +42,6 @@ test('smooth FX playback is wired: pre-rendered audio, recording hold, settings 
   assert.match(graph, /frozenAudio\(t\)/);
   const studio = readFileSync(new URL('../src/js/ui/studio.js', import.meta.url), 'utf8');
   assert.match(studio, /engine\.holdPre = true/); assert.match(studio, /finally \{ engine\.holdPre = false; \}/);
-  assert.match(studio, /data-act="fxai"[^>]*class|class="tool pill fxai-tool" data-act="fxai"/);
+  assert.match(studio, /data-act="fxai"[^>]*class|class="tool (pill )?fxai-tool" data-act="fxai"/);
   const st = readFileSync(new URL('../src/js/state.js', import.meta.url), 'utf8'); assert.match(st, /smoothFx: true/);
 });

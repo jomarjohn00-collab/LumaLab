@@ -87,7 +87,7 @@ async def main():
         await page.evaluate(f"(()=>{{const a={J}.app; a.selectedTrack=a.project.tracks.find(t=>t.type==='audio')?.id || a.project.tracks[0].id; a.emit('change');}})()")
         aud = await page.evaluate(f"{J}.app.project.tracks.some(t=>t.type==='audio')")
         if aud:
-            await page.click('[data-act=autopitch]'); await page.wait_for_selector('.tune-sheet'); await page.click('.tune-sheet [data-ton]'); await page.wait_for_timeout(100); on = await page.evaluate(f"!!{J}.app.project.tracks.find(t=>t.id==={J}.app.selectedTrack).tune?.enabled"); ok(on, 'Tune chip turns LumaTune on (1.7.6: track.tune)'); await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250)
+            await page.click('[data-act=autopitch]'); await page.wait_for_selector('.vs7-sheet'); await page.click('.vs7-sheet [data-vsset]'); await page.wait_for_selector('.tune-sheet')  # 1.7.7: the AutoPitch pill opens Vocal Styles; its settings button opens LumaTune; await page.click('.tune-sheet [data-ton]'); await page.wait_for_timeout(100); on = await page.evaluate(f"!!{J}.app.project.tracks.find(t=>t.id==={J}.app.selectedTrack).tune?.enabled"); ok(on, 'Tune chip turns LumaTune on (1.7.6: track.tune)'); await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(250); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
         await page.evaluate(f"{J}.app.emit('navigate','mastering')"); await page.click('[data-auto]')
         await page.wait_for_selector('.m-stats', timeout=60000); why = await page.inner_text('[data-autowhy]'); ok('·' in why, f'automatic mastering: {why}')
         await b.close()

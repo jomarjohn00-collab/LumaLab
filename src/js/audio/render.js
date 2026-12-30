@@ -71,16 +71,34 @@ export async function renderMix(project, o = {}) {
   if (o.trackIds) { for (const t of p.tracks) { t.solo = false; t.mute = !o.trackIds.includes(t.id); } }
   if (o.masterFx === false) p.master.fx = [];
   const mastering = o.mastering ?? (o.trackIds ? 'off' : 'live');
-  const tail = o.tail ?? 3, ctx = new OfflineAudioContext(2, Math.ceil((dur + tail) * sr), sr);
-  await ensureWorklets(ctx);
+  const tail = o.tail ?? 3;
   const buffers = await buffersFor(p, sr);
+  // 1.7.7: pre-roll = the longest track latency (Tune's pitch corrector, harmony, FX look-ahead …). Clips are scheduled
+  // that much early to stay in time; rendering from context time 0 used to skip that first part of every clip at the
+  // song start, so tuned vocals lost their first beat. The pre-roll is rendered and then cut off again.
+  const pre = await prerollOf(p, sr, buffers, { limiter: o.limiter !== false, mastering });
+  const ctx = new OfflineAudioContext(2, pre.n + Math.ceil((dur + tail) * sr), sr);
+  await ensureWorklets(ctx);
   const graph = new MixGraph(ctx, { meters: false, limiter: o.limiter !== false, mastering, buffers });
   graph.sync(p);
-  scheduleClips(ctx, graph, p, buffers, 0, 0, o.trackIds ? { trackFilter: new Set(o.trackIds) } : {});
-  scheduleAutomation(ctx, graph, p, 0, 0);
+  const at = pre.n / sr;
+  scheduleClips(ctx, graph, p, buffers, at, 0, { earliest: 0, ...(o.trackIds ? { trackFilter: new Set(o.trackIds) } : {}) });
+  scheduleAutomation(ctx, graph, p, at, 0);
+  graph.syncTempo?.(at, 0);
   const out = await ctx.startRendering();
-  return trimTail(out, Math.round(dur * sr));
+  return trimTail(dropPreroll(out, pre.n), Math.round(dur * sr));
 }
+
+/** 1.7.7: the pre-roll (in samples) a render of this project needs — measured on a throw-away graph of the same chains */
+async function prerollOf(p, sr, buffers, opts) {
+  const probe = new OfflineAudioContext(2, 128, sr); await ensureWorklets(probe);
+  const g = new MixGraph(probe, { meters: false, buffers, ...opts }); g.sync(p);
+  const lat = g.maxLatency(p); try { g.dispose?.(); } catch { /* */ }
+  // whole 128-frame render quanta, plus one quantum so a source never starts at a negative time
+  return { n: lat > 0 ? Math.ceil((lat * sr) / 128) * 128 + 128 : 0, lat };
+}
+const dropPreroll = (buf, n) => (n > 0 ? bufferOf(chansOf(buf).map(c => c.subarray(n)), buf.sampleRate) : buf);
+export { prerollOf };
 
 /**
  * 1.6.6 freeze: one track rendered through its own FX chain only (pre-fader: no volume, pan, automation, master FX,
@@ -96,14 +114,17 @@ export async function renderFreeze(project, trackId, { sampleRate = engine.ctx?.
   p.master = { volume: 1, fx: [] }; p.mastering = { ...p.mastering, enabled: false };
   const end = Math.max(...clips.map(c => c.start + c.duration));
   const tail = Math.min(12, Math.max(0.25, ...trackChain(t).filter(f => f.enabled).map(fxTailSeconds)));
-  const ctx = new OfflineAudioContext(2, Math.ceil((end + tail) * sampleRate), sampleRate);
-  await ensureWorklets(ctx);
   const buffers = await buffersFor(p, sampleRate);
+  const pre = await prerollOf(p, sampleRate, buffers, { limiter: false, mastering: 'off' }); // 1.7.7: see renderMix
+  const ctx = new OfflineAudioContext(2, pre.n + Math.ceil((end + tail) * sampleRate), sampleRate);
+  await ensureWorklets(ctx);
   const graph = new MixGraph(ctx, { meters: false, limiter: false, mastering: 'off', buffers });
   graph.sync(p);
-  scheduleClips(ctx, graph, p, buffers, 0, 0);
+  const at = pre.n / sampleRate;
+  scheduleClips(ctx, graph, p, buffers, at, 0, { earliest: 0 });
+  graph.syncTempo?.(at, 0);
   const out = await ctx.startRendering();
-  return trimTail(out, Math.round(end * sampleRate));
+  return trimTail(dropPreroll(out, pre.n), Math.round(end * sampleRate));
 }
 
 /**

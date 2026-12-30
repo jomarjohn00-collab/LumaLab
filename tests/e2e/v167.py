@@ -92,7 +92,7 @@ async def main():
                 nc = await page.evaluate(f"{J}.app.project.clips.length")
                 await page.set_input_files('#hidden-import', wav); await page.wait_for_function(f"{J}.app.project.clips.length > {nc}", timeout=15000)
                 await page.evaluate(f"(()=>{{const a={J}.app; const c=a.project.clips.at(-1); a.selectedTrack=c.trackId; a.emit('change');}})()"); await page.wait_for_timeout(300)
-                await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.tune-sheet')  # 1.7.6: LumaTune (track.tune)
+                await page.click('.st-tools [data-act=autopitch]'); await page.wait_for_selector('.vs7-sheet'); await page.click('.vs7-sheet [data-vsset]'); await page.wait_for_selector('.tune-sheet')  # 1.7.7: Vocal Styles → LumaTune (track.tune)
                 if not await page.locator('.tune-sheet .ap-switch.on').count(): await page.click('.tune-sheet [data-ton]'); await page.wait_for_timeout(100)
                 tid = await page.evaluate(f"{J}.app.selectedTrack")
                 TU = f"{J}.app.project.tracks.find(t=>t.id==='{tid}').tune"
@@ -111,7 +111,7 @@ async def main():
                 for mode in ('natural', 'duet', 'choir', 'third', 'classic'):
                     await page.click(f'[data-tmode={mode}]'); await page.wait_for_timeout(80)
                     ok(await page.evaluate(FX) == fx0 and await page.evaluate(f"{TU}.mode") == mode, f'Tune {mode}: FX untouched')
-                await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(200)
+                await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(200); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
                 await page.click('[data-act=undo]'); ok(await page.evaluate(f"{TU}.mode") == 'third' and await page.evaluate(FX) == fx0, 'undo walks back Tune only')
                 # +Fx vocal style without a confirm
                 await page.click('.st-tools [data-act=selfx]'); await page.wait_for_selector('.pfx [data-rack]')  # 1.7.2: +FX opens Presets & effects

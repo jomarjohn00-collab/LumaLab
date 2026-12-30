@@ -170,7 +170,7 @@ async def main():
         await page.evaluate("location.hash = '#studio'"); await page.wait_for_selector('.studio'); await page.wait_for_timeout(400)
 
         # ---- freeze from the track menu
-        await track_menu(page); await page.click('.popmenu >> text=Freeze track')
+        await track_menu(page); await page.click('.popmenu >> text=Freeze >> nth=0')
         await page.wait_for_function(f"!!{A}.project.tracks[0].frozen", timeout=30000)
         chip = await page.evaluate("(() => { const r = document.querySelector('.tl-row[data-track]'); const c = r.querySelector('.fx-chip'); return c ? c.innerText : (r.querySelector('.trk-flag.frz') ? 'Frozen' : r.innerText); })()"); assert 'Frozen' in chip, chip
         await page.evaluate("window.__lumalab.engine.seek(0)"); await page.click('[data-act=play]'); await page.wait_for_timeout(1200)
