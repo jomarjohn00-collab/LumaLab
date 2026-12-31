@@ -1529,37 +1529,47 @@ export async function changeSampleRate(value) {
 
 /* ---------- mixer ---------- */
 function renderMixer(main) {
-  const p = app.project;
+  // 1.8.1 mixer like the reference: each track a card in its own colour (number, name, Fx chip, M | S, menu, volume and a
+  // pan knob), then AutoMix, Mastering with an on / off switch, and the master volume
+  const p = app.project, db = v => (20 * Math.log10(Math.max(1e-4, v))).toFixed(1), pctV = v => Math.round(Math.min(1, v / 1.5) * 100);
+  const panKnob = v => { const a = (-135 + 135 * Math.max(-1, Math.min(1, v))) * Math.PI / 180, x = 22 + 11 * Math.sin(a), y = 22 - 11 * Math.cos(a);
+    let ticks = ''; for (let i = 0; i <= 8; i++) { const t = (-135 + i * 33.75) * Math.PI / 180; ticks += `<circle class="pk-dot" cx="${(22 + 20 * Math.sin(t)).toFixed(1)}" cy="${(22 - 20 * Math.cos(t)).toFixed(1)}" r="1.4"/>`; }
+    return `<svg viewBox="0 0 44 44" aria-hidden="true">${ticks}<circle class="pk-face" cx="22" cy="22" r="15"/><line class="pk-ind" x1="22" y1="22" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/></svg>`; };
+  const fxLabel = t => (t.fxPreset ? 'Fx ' + esc(t.fxPreset) : t.fx.some(f => f.enabled) ? 'Fx ' + t.fx.filter(f => f.enabled).length : '+Fx');
   const row = (t, i) => `<div class="mx-row" data-track="${t.id}" style="--c:${t.color}">
     <div class="mx-top"><span class="mx-n">${i + 1}</span><span class="mx-name">${esc(t.name)}</span>
-      <button class="fx-chip ${t.fx.some(f => f.enabled) ? 'has' : ''}" data-act="fx">${t.fxPreset ? 'Fx ' + esc(t.fxPreset) : t.fx.some(f => f.enabled) ? 'Fx ' + t.fx.filter(f => f.enabled).length : '+ Fx'}</button>
-      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo">S</button></div>
+      <button class="fx-chip ${t.fx.some(f => f.enabled) ? 'has' : ''}" data-act="fx">${fxLabel(t)}</button>
+      <div class="ms ms8"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-pressed="${!!t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-pressed="${!!t.solo}">S</button></div>
       <button class="icon-btn sm" data-act="trackmenu" aria-label="Track menu">${icon('more')}</button></div>
-    <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-vol aria-label="Volume">
-      <span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1)}</span>
-      <label class="pan"><span>L</span><input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-pan aria-label="Pan"><span>R</span></label></div>
+    <div class="mx-ctl8"><input type="range" class="vol vol8" min="0" max="1.5" step="0.01" value="${t.volume}" data-vol aria-label="${esc(t.name)} volume" style="--p:${pctV(t.volume)}%">
+      <span class="mx-db mono">${db(t.volume)}</span>
+      <label class="pan pan8" title="Pan — double-tap for centre">${panKnob(t.pan)}<input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-pan aria-label="${esc(t.name)} pan"><small class="l">L</small><small class="r">R</small></label></div>
     <div class="meter st" data-meter="${t.id}"><i></i><i></i><b class="clipled"></b></div></div>`;
   const m = p.master, ms = p.mastering;
-  main.innerHTML = `<div class="mixer">${p.tracks.map(row).join('') || '<p class="muted pad">No tracks yet.</p>'}
-    <div class="mx-row master"><div class="mx-top"><span class="mx-n">M</span><span class="mx-name">Master</span>
-      <button class="fx-chip ${m.fx.some(f => f.enabled) ? 'has' : ''}" data-act="masterfx">${m.fx.some(f => f.enabled) ? 'Fx ' + m.fx.filter(f => f.enabled).length : '+ Fx'}</button></div>
-      <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, m.volume))).toFixed(1)}</span></div>
-      <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
-      <div class="small mono mx-lufs" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div></div>
-    <button class="mx-row mastering-row" data-go="mastering"><span>${icon('master')}</span><div><b>Mastering</b><small>${ms.enabled ? `On · ${esc(ms.preset)} · ${ms.intensity} — after your FX` : 'Off — tap to master your mix'}</small></div>${icon('chevron')}</button>
+  main.innerHTML = `<div class="mixer mx8">${p.tracks.map(row).join('') || '<p class="muted pad">No tracks yet.</p>'}
+    <button class="mx-row8" data-mxautomix><span class="ic8">${icon('mixer')}</span><span class="grow"><b>AutoMix<span class="ai8">AI</span></b><small>Balance levels, pan and space for every track</small></span>${icon('chevron')}</button>
+    <div class="mx-row8 mastering8 mastering-row"><span class="ic8">${icon('master')}</span><button class="grow" data-go="mastering" style="text-align:left"><b>Mastering</b><small>${ms.enabled ? `${esc(ms.preset)} · ${ms.intensity}` : 'Off — tap to choose a master'}</small></button>
+      <button class="sw8 ${ms.enabled ? 'on' : ''}" data-mstoggle role="switch" aria-checked="${!!ms.enabled}" aria-label="Mastering on / off"><i></i></button></div>
+    <div class="mx-row master master8"><span>${icon('volume')}</span><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${db(m.volume)} dB</span>
+      <button class="fx-chip ${m.fx.some(f => f.enabled) ? 'has' : ''}" data-act="masterfx" aria-label="Master effects">${m.fx.some(f => f.enabled) ? 'Fx ' + m.fx.filter(f => f.enabled).length : '+Fx'}</button></div>
+    <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
+    <div class="small mono mx-lufs muted" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div>
     <button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Add track</button></div>`;
   let pushed = null;
   main.oninput = e => {
     const r = e.target, row = r.closest('[data-track]'); const t = row && track(row.dataset.track);
     const key = (row?.dataset.track || 'm') + (r.dataset.pan !== undefined ? 'p' : 'v');
     if (pushed !== key) { snapshotForUndo(r.dataset.pan !== undefined ? 'Pan' : 'Volume'); pushed = key; }
-    if (r.dataset.vol !== undefined && t) { t.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1); }
-    else if (r.dataset.pan !== undefined && t) t.pan = +r.value;
-    else if (r.dataset.mvol !== undefined) { p.master.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, p.master.volume))).toFixed(1); }
+    if (r.dataset.vol !== undefined && t) { t.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1); r.style.setProperty('--p', Math.round(Math.min(1, t.volume / 1.5) * 100) + '%'); }
+    else if (r.dataset.pan !== undefined && t) { t.pan = +r.value; const lab = r.closest('.pan8'); if (lab) $('svg', lab).outerHTML = panKnob(t.pan); }
+    else if (r.dataset.mvol !== undefined) { p.master.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, p.master.volume))).toFixed(1) + ' dB'; }
     changed({ render: false });
   };
   main.onchange = () => { pushed = null; };
+  let panTap = 0; main.ondblclick = e => { const r = e.target.closest('[data-pan]'); if (!r) return; const t = track(r.closest('[data-track]')?.dataset.track); if (!t) return; commit('Pan centre', () => { t.pan = 0; }); void panTap; };
   main.onclick = e => {
+    if (e.target.closest('[data-mxautomix]')) { import('./automix.js').then(x => x.openAutoMix()); return; }
+    if (e.target.closest('[data-mstoggle]')) { if (app.readOnly || !app.canEditProject) return toast('Only the owner can change mastering'); commit(p.mastering.enabled ? 'Mastering off' : 'Mastering on', () => { p.mastering.enabled = !p.mastering.enabled; }); return; }
     const go = e.target.closest('[data-go]'); if (go) { app.emit('navigate', go.dataset.go); return; }
     const led = e.target.closest('.meter'); if (led) { const id = led.dataset.meter; const s = id === 'master' ? engine.graph.master : engine.graph.strip(id); if (s) s.clip = false; led.classList.remove('clip'); }
     const b = e.target.closest('button[data-act]'); if (b?.dataset.act === 'mute' || b?.dataset.act === 'solo') setTimeout(() => refreshStudio(), 0);

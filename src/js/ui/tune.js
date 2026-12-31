@@ -5,7 +5,7 @@ import { $, esc, icon, sheet, toast } from './dom.js';
 import { app, commit, changed, track, snapshotForUndo } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
-import { TUNE_MODES, TUNE_SCALES, normTune, setTuneMode, tuneNotes, toggleTuneNote } from '../model/tune.js';
+import { TUNE_MODES, TUNE_SCALES, TUNE_ALGORITHMS, normTune, setTuneMode, tuneNotes, toggleTuneNote, tuneCorrects } from '../model/tune.js';
 
 const MODE_ICON = { classic: 'tune', natural: 'feather', duet: 'users', choir: 'stems', third: 'note' };
 const BLACK = new Set([1, 3, 6, 8, 10]);
@@ -33,7 +33,16 @@ export function openTune(trackId) {
   const render = () => {
     const t = T(); if (!t) return s.close();
     const x = tune(), on = x.enabled, lit = new Set(tuneNotes(x)), pct = Math.round(x.strength * 100), mon = !!app.settings.monitoring;
+    const hm = Math.round(x.harmonyMix * 100), alg = TUNE_ALGORITHMS.find(a => a.id === x.algorithm) || TUNE_ALGORITHMS[0];
     box.innerHTML = `
+      <section class="ap-settings" aria-label="AutoPitch settings">
+        <header><button class="icon-btn sm" data-apinfo aria-label="About AutoPitch settings" title="About these settings">${icon('info')}</button><b>AutoPitch Settings</b><span></span></header>
+        <div class="ap-set-row"><label for="aphm">Harmony Mix</label><output class="ap-pct" data-aphmv for="aphm">${hm} %</output></div>
+        <input id="aphm" type="range" class="ap-range" min="0" max="100" step="1" value="${hm}" data-aphm style="--p:${hm}%" aria-label="Harmony mix" aria-valuetext="${hm} percent">
+        <div class="ap-set-row"><label for="apalg">Algorithm</label><span class="dd"><select id="apalg" data-apalg aria-label="Algorithm">${TUNE_ALGORITHMS.map(a => `<option value="${a.id}" ${a.id === alg.id ? 'selected' : ''}>${a.name}</option>`).join('')}</select></span></div>
+        <p class="small muted" data-apdesc>${esc(alg.desc)}${tuneCorrects(x) ? '' : ' <b>Applies to Classic</b> — the style on this track does not pitch-correct.'} Harmony Mix sets how loud the harmony voices of Duet, Choir, Third and harmony styles are.</p>
+        <p class="small ap-info" data-apinfotext hidden>AutoPitch settings belong to this track's Tune only — they never change its effects. Recordings stay dry; you can change these any time.</p>
+      </section>
       <div class="tune-top">
         <label class="tune-trk"><span class="sr-only">Track</span><span class="dd"><select data-ttrack aria-label="Track">${audioTracks().map(a => `<option value="${a.id}" ${a.id === t.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>${icon('chevDown')}</span></label>
         <button class="ap-switch ${on ? 'on' : ''}" data-ton role="switch" aria-checked="${on}" aria-label="Tune on/off"><i></i></button><b class="ap-state">${on ? 'On' : 'Off'}</b>
@@ -77,6 +86,7 @@ export function openTune(trackId) {
 
   box.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+    if (d.apinfo !== undefined) { const i = $('[data-apinfotext]', box); if (i) i.hidden = !i.hidden; return; }
     if (d.ton !== undefined) return setTune(tune().enabled ? 'Tune off' : 'Tune on', x => { x.enabled = !x.enabled; });
     if (d.tmode) return setTune(`Tune ${d.tmode}`, x => { Object.assign(x, setTuneMode({ tune: x }, d.tmode, app.project)); });
     if (d.tnote !== undefined) return setTune('Tune notes', x => { toggleTuneNote(x, +d.tnote); });
@@ -98,6 +108,8 @@ export function openTune(trackId) {
     if (d.tkey !== undefined) return setTune('Tune key', x => { x.key = +el.value; });
     if (d.tscale !== undefined && el.value) return setTune('Tune scale', x => { x.scale = el.value; x.mask = null; });
     if (d.trange !== undefined) return setTune('Voice range', x => { x.range = el.value; });
+    if (d.apalg !== undefined) return setTune('AutoPitch algorithm', x => { x.algorithm = el.value; });
+    if (d.aphm !== undefined) { gesture = null; return render(); }
   });
   // knob + detune: live while dragging, one undo step per gesture
   const live = (label, fn) => {
@@ -111,6 +123,10 @@ export function openTune(trackId) {
       const k = +el.value / 100; live('Tune strength', x => { x.strength = k; x.enabled = true; });
       const kn = el.closest('.vs-knob'), C = 2 * Math.PI * 44; kn.classList.remove('idle'); $('.val', kn).style.strokeDasharray = `${C * 0.75 * k} ${C}`; $('.vs-needle', kn).style.transform = `rotate(${-135 + 270 * k}deg)`; $('[data-tpct]', kn).textContent = `${el.value}%`;
       const sw = $('[data-ton]', box); if (sw && !sw.classList.contains('on')) { sw.classList.add('on'); sw.setAttribute('aria-checked', 'true'); $('.ap-state', box).textContent = 'On'; }
+    }
+    if (d.aphm !== undefined) { // 1.8.1 Harmony Mix: live while dragging, one undo step
+      const v = Math.max(0, Math.min(100, Math.round(+el.value))); live('Harmony mix', x => { x.harmonyMix = v / 100; });
+      el.style.setProperty('--p', v + '%'); el.setAttribute('aria-valuetext', `${v} percent`); const o = $('[data-aphmv]', box); if (o) o.textContent = `${v} %`;
     }
     if (d.tdet !== undefined) {
       let v = +el.value; if (Math.abs(v) <= 3) v = 0; // the centre is Off

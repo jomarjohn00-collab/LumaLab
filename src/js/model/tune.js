@@ -16,6 +16,12 @@ export const TUNE_MODES = [
 ];
 export const TUNE_MODE_IDS = TUNE_MODES.map(m => m.id);
 /** the scales offered in the Tune panel */
+/** 1.8.1 AutoPitch Settings → Algorithm: how Classic's pitch correction moves between notes (only Classic corrects) */
+export const TUNE_ALGORITHMS = [
+  { id: 'original', name: 'Original', desc: 'LumaLab Classic: quick retune that keeps a little of your natural movement.' },
+  { id: 'smooth', name: 'Smooth', desc: 'Slower, glidier retune that leaves vibrato and slides — a polished, natural lead.' },
+  { id: 'hard', name: 'Hard', desc: 'Instant snap to every note with no glide — the hard, robotic tuned sound.' },
+];
 export const TUNE_SCALES = [['major', 'Major'], ['minor', 'Minor'], ['majorPentatonic', 'Major pentatonic'], ['minorPentatonic', 'Minor pentatonic'], ['chromatic', 'Chromatic']];
 /** voice range -> pitch-detection window (Hz) */
 export const TUNE_RANGES = { auto: [70, 1000], low: [70, 420], mid: [110, 700], high: [180, 1100] };
@@ -156,6 +162,8 @@ export function normTune(t, project) {
   x.mask = x.mask == null ? null : (Number(x.mask) | 0) & 4095;
   x.detune = clamp(Math.round(+x.detune || 0), -100, 100);
   x.range = TUNE_RANGES[x.range] ? x.range : 'auto';
+  x.harmonyMix = Math.round(clamp(Number.isFinite(+x.harmonyMix) && x.harmonyMix !== null ? +x.harmonyMix : 1, 0, 1) * 100) / 100; // 1.8.1 AutoPitch Settings
+  x.algorithm = TUNE_ALGORITHMS.some(a => a.id === x.algorithm) ? x.algorithm : 'original';
   return x;
 }
 
@@ -180,10 +188,13 @@ const charOf = t => { const st = t.style && findTuneStyle(t.style); return st?.t
 export function tuneParams(tune) {
   const t = normTune(tune), m = charOf(t), k = t.strength, [lo, hi] = TUNE_RANGES[t.range];
   const scale = m.scale && t.mask == null ? m.scale : t.mask != null ? 'custom' : t.scale;
+  let speed = Math.round(lerp(m.soft, m.speed, k)), flex = +lerp(m.softFlex, m.flex, k).toFixed(3);
+  if (t.algorithm === 'smooth') { speed = Math.round(speed * 2.5 + 25); flex = +Math.min(1, flex + 0.3).toFixed(3); } // 1.8.1 Algorithm
+  else if (t.algorithm === 'hard') { speed = 0; flex = 0; }
   return {
     key: t.key, scale, mask: t.mask != null ? t.mask : 4095,
     strength: k <= 0 ? 0 : Math.max(0.05, lerp(0.45, 1, k)),
-    speed: Math.round(lerp(m.soft, m.speed, k)), flex: +lerp(m.softFlex, m.flex, k).toFixed(3),
+    speed, flex,
     humanize: m.humanize || 0, transition: m.transition || 0, formant: (m.formant || 0) * (k > 0 ? lerp(0.5, 1, k) : 0), shift: (m.shift || 0) + t.detune / 100, mix: 1, preserve: 1, vibrato: 0, lo, hi,
   };
 }
@@ -207,6 +218,7 @@ export function tuneChain(track) {
     for (const n of HARM_KEYS) h[n] = 0;
     Object.assign(h, m.harmony);
     if (!corrects) for (const n of HARM_KEYS) h[n] = +(h[n] * k).toFixed(4); // 1.8.0: harmony voices follow the style Intensity
+    if (t.harmonyMix < 1) for (const n of HARM_KEYS) h[n] = +(h[n] * t.harmonyMix).toFixed(4); // 1.8.1 AutoPitch Settings → Harmony Mix
     out.push({ id: `tune_${track.id}_hm`, type: 'harmony', enabled: true, tune: true, params: h });
   }
   // a Vocal Style's own chain (inside Tune, not the FX rack), scaled by its Intensity (1.8.0: every parameter, not only wet)
