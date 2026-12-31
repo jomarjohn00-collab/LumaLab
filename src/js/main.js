@@ -114,11 +114,14 @@ async function boot() {
     if (app.view === 'studio') refreshStudio();
   });
   // 1.8.2: repeated output dropouts while playing → Auto moves to a bigger buffer as soon as playback stops
-  watchGlitches(engine, () => { toast('Audio dropouts detected — switching to a steadier audio buffer when playback stops', 4000); });
+  // (only this switch — monitoring and Bluetooth change the buffer through their own paths)
+  let glitchSwitch = false;
+  watchGlitches(engine, () => { glitchSwitch = true; toast('Audio dropouts detected — switching to a steadier audio buffer when playback stops', 4000); });
   engine.addEventListener('transport', () => {
-    if (engine.playing || engine.starting || !engine.ctx || recorder.state !== 'idle' || recorder.isOpen) return;
+    if (!glitchSwitch || engine.playing || engine.starting || !engine.ctx || recorder.state !== 'idle' || recorder.isOpen || app.settings.monitoring) return;
+    glitchSwitch = false;
     const hint = engineOpts().latencyHint;
-    if (engine.latencyHint && hint !== engine.latencyHint) { lastHint = hint; engine.restart(engineOpts()).catch(() => { }); }
+    if (engine.latencyHint && hint !== engine.latencyHint) { lastHint = hint; setTimeout(() => { if (!engine.busy && !recorder.isOpen) engine.restart(engineOpts()).catch(() => { }); }, 0); }
   });
 
   // global hidden importer (used by "Master a song")
