@@ -18,7 +18,7 @@
 //    (after mastering, before the -0.3 dBFS safety limiter, so a loud voice can't hurt your ears) -> output
 //  * the chain follows effect / preset changes while you listen, and re-attaches when the mixer graph is rebuilt
 import { engine } from './engine.js';
-import { buildChain, disposeChain } from './effects.js';
+import { buildChain, disposeChain, when as whenOf } from './effects.js';
 import { fxSignature } from './graph.js';
 import { setRecordRoute } from './native.js';
 import { store } from '../store/db.js';
@@ -122,7 +122,7 @@ export class Recorder extends EventTarget {
     this.stream = null; this.source = null; this.capture = null; this.protect = null; this.track = null;
   }
 
-  setGain(v) { if (this.gain) this.gain.gain.setTargetAtTime(v, engine.ctx.currentTime, 0.02); }
+  setGain(v) { if (this.gain) this.gain.gain.setTargetAtTime(v, whenOf(engine.ctx), 0.02); }
 
   /**
    * Live monitoring. mode 'fx': through a private copy of the track's effects (its voice preset) · 'direct': dry,
@@ -142,8 +142,9 @@ export class Recorder extends EventTarget {
     try { this.monOut.disconnect(); } catch { /* */ }
     this.monOut.connect(engine.graph?.master?.final || ctx.destination);
     this._routeMonitor(mode === 'fx' ? (this.monFx || []) : []);
-    this.monitor.gain.cancelScheduledValues(ctx.currentTime);
-    this.monitor.gain.setTargetAtTime(on ? this.monitorVolume : 0, ctx.currentTime, 0.02);
+    const t0 = whenOf(ctx); // 1.8.2: a ramp that starts in the past jumps (a click when monitoring turns on / off)
+    this.monitor.gain.cancelScheduledValues(t0);
+    this.monitor.gain.setTargetAtTime(on ? this.monitorVolume : 0, t0, 0.02);
   }
   /** (re)build the monitor path for an effect list; cheap when the chain's structure didn't change */
   _routeMonitor(fx) {
@@ -165,7 +166,7 @@ export class Recorder extends EventTarget {
   updateMonitorFx(fx) { this.monFx = fx || []; if (this.monitoring && this.monitor && this.monitorMode === 'fx') this._routeMonitor(this.monFx); }
   /** the mixer graph was rebuilt (another project): re-attach the monitor output */
   reattachMonitor() { if (!this.monOut || !engine.ctx) return; try { this.monOut.disconnect(); } catch { /* */ } try { this.monOut.connect(engine.graph?.master?.final || engine.ctx.destination); } catch { /* */ } }
-  setMonitorVolume(v) { this.monitorVolume = Math.max(0, Math.min(1, v)); if (this.monitoring && this.monitor) this.monitor.gain.setTargetAtTime(this.monitorVolume, engine.ctx.currentTime, 0.02); }
+  setMonitorVolume(v) { this.monitorVolume = Math.max(0, Math.min(1, v)); if (this.monitoring && this.monitor) this.monitor.gain.setTargetAtTime(this.monitorVolume, whenOf(engine.ctx), 0.02); }
 
   /** estimated time from voice to ear while monitoring (ms), from what the platform reports */
   monitorLatencyMs() {

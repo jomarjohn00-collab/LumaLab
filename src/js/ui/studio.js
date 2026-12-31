@@ -1332,13 +1332,21 @@ async function finishRecording() {
   const latency = recordLatencyMs() / 1000;
   const skip = Math.min(Math.max(0, latency), res.channels[0].length / res.sampleRate - 0.05);
   const id = uid('aud');
-  await store.putAudio(audioRecord(id, `Take ${new Date().toLocaleTimeString()}`, res.sampleRate, res.channels));
-  recorder.discardBackup(res.takeId); // the take is safely stored: drop its crash backup
+  // 1.8.2 "save quickly": the take is already safe on the device — its chunks were written to IndexedDB while it
+  // recorded (crash backup). So the clip appears at once (playable from memory) and the full copy is written right
+  // after the screen updates; the backup is dropped only once that write has finished. Then the project autosaves
+  // and, when signed in, syncs to the cloud in the background (sync queue with retry / offline support).
   const buf = new AudioBuffer({ numberOfChannels: res.channels.length, length: res.channels[0].length, sampleRate: res.sampleRate });
   res.channels.forEach((c, i) => buf.copyToChannel(c, i));
-  engine.cacheBuffer(id, buf);
   const dur = buf.duration;
-  if (dur < 0.1) return toast('Take too short — discarded');
+  if (dur < 0.1) { recorder.discardBackup(res.takeId); return toast('Take too short — discarded'); }
+  engine.cacheBuffer(id, buf);
+  const persisted = (async () => {
+    await new Promise(r => setTimeout(r, 0)); // let the new clip paint first
+    await store.putAudio(audioRecord(id, `Take ${new Date().toLocaleTimeString()}`, res.sampleRate, res.channels));
+    recorder.discardBackup(res.takeId); // the take is safely stored: drop its crash backup
+  })();
+  persisted.catch(e => { console.warn('take save failed — kept in the recording backup', e); toast("Couldn't save the take to storage — it is kept as a recovered take", 5000); });
   const takeNo = app.project.clips.filter(c => c.trackId === L.trackId).length + 1;
   const clip = commit('Record take', p => { const c = addAudioClip(p, L.trackId, id, res.timelineStart, dur, `Take ${takeNo}`); c.offset = skip; c.duration = dur - skip; return c; });
   app.selectedClip = clip.id;
@@ -1346,7 +1354,9 @@ async function finishRecording() {
   refreshStudio();
   const st2 = res.stats || {};
   toast(`Recorded ${clip.duration.toFixed(1)} s${st2.clipped || recorder.clipped ? ' — input clipped, lower the gain' : ''}${st2.dropouts ? ` — ${st2.dropouts} dropout(s) detected, see Diagnostics` : ''}`, st2.dropouts ? 5000 : 2600);
-  saveProject({ quiet: true });
+  await persisted.catch(() => { });
+  await saveProject({ quiet: true });
+  import('../sync.js').then(m => m.queueSync(app.project?.id, { soon: true })).catch(() => { }); // 1.8.2: background cloud sync when signed in
 }
 
 export const autoLatencyMs = () => Math.round(((engine.ctx?.baseLatency || 0) + (engine.ctx?.outputLatency || 0)) * 1000 + 10);
@@ -1548,6 +1558,7 @@ function renderMixer(main) {
       <label class="pan pan8" title="Pan — double-tap for centre">${panKnob(t.pan)}<input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-pan aria-label="${esc(t.name)} pan"><small class="l">L</small><small class="r">R</small></label></div>
     <div class="meter st" data-meter="${t.id}"><i></i><i></i><b class="clipled"></b></div></div>`;
   const m = p.master, ms = p.mastering;
+  main.scrollLeft = 0; // 1.8.2: the timeline's sideways scroll must not carry over into the mixer (it was cut on the left)
   main.innerHTML = `<div class="mixer mx8">${p.tracks.map(row).join('') || '<p class="muted pad">No tracks yet.</p>'}
     <button class="mx-row8" data-mxautomix><span class="ic8">${icon('mixer')}</span><span class="grow"><b>AutoMix<span class="ai8">AI</span></b><small>Balance levels, pan and space for every track</small></span>${icon('chevron')}</button>
     <div class="mx-row8 mastering8 mastering-row"><span class="ic8">${icon('master')}</span><button class="grow" data-go="mastering" style="text-align:left"><b>Mastering</b><small>${ms.enabled ? `${esc(ms.preset)} · ${ms.intensity}` : 'Off — tap to choose a master'}</small></button>

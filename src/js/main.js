@@ -17,7 +17,7 @@ const importAudioFile = (...a) => studioP().then(m => m.importAudioFile(...a));
 const stopAllAudio = () => (studioMod ? studioMod.stopAllAudio() : engine.stop());
 import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, stopMasteringPreview } from './ui/views.js';
 import { isNative, onNativeInputsChanged, setAudioActive } from './audio/native.js';
-import { watchBluetooth, onBluetoothChange, bt } from './audio/bluetooth.js';
+import { watchBluetooth, onBluetoothChange, bt, watchGlitches } from './audio/bluetooth.js';
 import { recorder } from './audio/recorder.js';
 import { openCreateSheet } from './ui/views.js';
 import { t } from './i18n.js';
@@ -92,8 +92,11 @@ async function boot() {
   }
   app.addEventListener('navigate', e => navigate(e.detail));
   app.addEventListener('readonly', () => toast('You are a Viewer on this project — duplicate it from the Library to edit a copy'));
-  app.addEventListener('signedin', () => { social().then(m => m.startBadge()); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); });
-  app.addEventListener('signedout', () => social().then(m => m.stopBadge()));
+  // 1.8.2: after every sign-in — register this install (ban evasion check) + ban screen, and sync pending recordings
+  const afterAuth = () => { import('./moderation.js').then(m => m.enforce()).catch(e => console.warn('moderation', e)); import('./sync.js').then(m => m.startSync()).catch(e => console.warn('sync', e)); };
+  if (restored) afterAuth();
+  app.addEventListener('signedin', () => { social().then(m => m.startBadge()); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); afterAuth(); });
+  app.addEventListener('signedout', () => { social().then(m => m.stopBadge()); import('./ui/banscreen.js').then(m => m.hideBanScreen()).catch(() => { }); });
   app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('savefailed', e => toast(e.detail?.message || "Couldn't save", 6000));
@@ -109,6 +112,16 @@ async function boot() {
     if (hint !== lastHint && engine.ctx && !engine.playing && recorder.state === 'idle') { lastHint = hint; engine.restart(engineOpts()).catch(() => { }); }
     if (bt.output && bt.source === 'native') toast(`Bluetooth output${bt.outputName ? ` (${bt.outputName})` : ''} — recordings are shifted ≈ ${app.settings.btLatencyMs ?? 200} ms to line up`, 3500);
     if (app.view === 'studio') refreshStudio();
+  });
+  // 1.8.2: repeated output dropouts while playing → Auto moves to a bigger buffer as soon as playback stops
+  // (only this switch — monitoring and Bluetooth change the buffer through their own paths)
+  let glitchSwitch = false;
+  watchGlitches(engine, () => { glitchSwitch = true; toast('Audio dropouts detected — switching to a steadier audio buffer when playback stops', 4000); });
+  engine.addEventListener('transport', () => {
+    if (!glitchSwitch || engine.playing || engine.starting || !engine.ctx || recorder.state !== 'idle' || recorder.isOpen || app.settings.monitoring) return;
+    glitchSwitch = false;
+    const hint = engineOpts().latencyHint;
+    if (engine.latencyHint && hint !== engine.latencyHint) { lastHint = hint; setTimeout(() => { if (!engine.busy && !recorder.isOpen) engine.restart(engineOpts()).catch(() => { }); }, 0); }
   });
 
   // global hidden importer (used by "Master a song")

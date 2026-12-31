@@ -2,7 +2,7 @@
 import { app } from './state.js';
 import { setLang } from './i18n.js';
 import { appearanceVars } from './model/appearance.js';
-export const VERSION = '1.8.1';
+export const VERSION = '1.8.2';
 
 export function isLowEnd() {
   const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;

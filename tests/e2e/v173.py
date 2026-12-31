@@ -101,7 +101,7 @@ async def main():
         await page.click('[data-tmon]'); await page.wait_for_function(f"{J}.app.settings.monitoring === true", timeout=8000); await page.wait_for_timeout(600)
         st = await page.evaluate(f"(async()=>{{const r=(await import('./js/audio/recorder.js')).recorder; return {{open: r.isOpen, mon: r.monitoring, chain: r.monChain?.instances?.length || 0, hint: {J}.engine.latencyHint}}; }})()")
         n_fx = await page.evaluate(f"(async()=>(await import('./js/model/tune.js')).trackChain({T}).length)()")
-        ok(st['open'] and st['mon'] and st['chain'] == n_fx and st['hint'] == 'interactive', f'monitor on: mic open, Tune chain of {n_fx}, low-latency buffer {st}')
+        ok(st['open'] and st['mon'] and st['chain'] == n_fx and st['hint'] in ('interactive', 'balanced'), f'monitor on: mic open, Tune chain of {n_fx}, low-latency buffer (1.8.2: balanced through AutoPitch) {st}')
         lvl = await page.evaluate(LEVEL)
         ok(lvl > 0.01, f'you hear yourself: monitored signal reaches the output (peak {lvl:.3f})')
         await page.evaluate(f"(()=>{{const a={J}.app; const t={T}; t.mute=true; a.project.tracks.forEach(x=>{{ if(x.id!==t.id) x.solo=true; }}); {J}.engine.sync(); }})()")

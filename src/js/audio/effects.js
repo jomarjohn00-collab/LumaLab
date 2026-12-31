@@ -35,7 +35,16 @@ function impulse(ctx, p) {
 // start time is already in the past jumps part of the way at once.
 export const isLive = ctx => typeof AudioContext !== 'undefined' && ctx instanceof AudioContext;
 export const LOOKAHEAD = 0.006;
-export const when = ctx => ctx.currentTime + (isLive(ctx) ? LOOKAHEAD : 0);
+/**
+ * 1.8.2 (crackle root cause): how far ahead of ctx.currentTime a live event must be scheduled. The main thread's
+ * currentTime is only updated once per audio callback, so it can lag the audio thread by a whole output buffer. 1.8.1
+ * made the large 'playback' buffer the default (Android WebView: 20–120 ms), but fades, stops and ramps were still
+ * scheduled 3–6 ms ahead — already in the past when they reached the audio thread, so an 8 ms fade-out became an
+ * instant cut (a click) and a ramp jumped part of the way at once. The lead now follows the context's real buffer
+ * (baseLatency) + a margin, capped at 120 ms. Offline renders use exact times (0).
+ */
+export const lead = ctx => { if (!isLive(ctx)) return 0; const b = Number(ctx.baseLatency); return Math.min(0.12, Math.max(LOOKAHEAD, (Number.isFinite(b) ? b : 0) + 0.004)); };
+export const when = ctx => ctx.currentTime + lead(ctx);
 // 1.7.7: a value that is not a finite number (a knob of an effect saved by an older version, a preset missing a key)
 // is ignored instead of throwing inside the audio graph update — that TypeError is what crashed the studio when a
 // Delay / Reverb knob was moved. buildEffect() also fills every missing parameter with its default before update().

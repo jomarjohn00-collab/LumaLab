@@ -68,11 +68,38 @@ export const latencyHintFor = (setting = 'balanced', btOutput = false, auto = tr
  * crackle-free 'playback' buffer. A fixed choice (interactive / balanced / playback) is respected, except that Bluetooth
  * output still gets the larger buffer when "bigger buffer on Bluetooth" is on.
  */
-export function resolveLatencyHint(s = {}, { btOutput = false, native = false } = {}) {
+export function resolveLatencyHint(s = {}, { btOutput = false, native = false, heavyMonitor = false, glitchy = false } = {}) {
   const setting = s.latencyHint || 'auto';
   if (setting !== 'auto') return latencyHintFor(setting, btOutput, s.btBuffer !== false);
   if (btOutput && s.btBuffer !== false) return 'playback';
-  if (s.monitoring && s.monitorLowLatency !== false) return 'interactive';
+  // 1.8.2: the smallest buffer only when the monitor chain is light. Monitoring through AutoPitch / a vocal style (PSOLA
+  // + compressors + reverb in the audio thread) or on a phone that already had dropouts uses 'balanced' — about one
+  // more buffer of delay, but no underruns (the crackle you heard while monitoring, which then carried into playback).
+  if (s.monitoring && s.monitorLowLatency !== false) return heavyMonitor || glitchy ? 'balanced' : 'interactive';
   return 'playback'; // 1.8.1: the large, underrun-free buffer everywhere (browsers too) unless you monitor yourself live
 }
 
+
+/* ---------------- 1.8.2 underrun watch ---------------- */
+// Chrome reports output glitches through AudioContext.playbackStats (underrunEvents) — older builds through
+// playoutStats (fallbackFramesEvents). When dropouts keep happening, the phone is marked "glitchy" for a week and Auto
+// picks a bigger buffer the next time the audio restarts (while stopped), instead of crackling every session.
+const GLITCH_KEY = 'lumalab.audio.glitchy';
+export const glitchCount = ctx => { try { const a = ctx?.playbackStats, b = ctx?.playoutStats; if (a && Number.isFinite(a.underrunEvents)) return a.underrunEvents; if (b && Number.isFinite(b.fallbackFramesEvents)) return b.fallbackFramesEvents; } catch { /* */ } return null; };
+export const isGlitchy = (now = Date.now()) => { try { const t = +localStorage.getItem(GLITCH_KEY) || 0; return t > 0 && now - t < 7 * 86400e3; } catch { return false; } };
+export const markGlitchy = (on = true) => { try { if (on) localStorage.setItem(GLITCH_KEY, String(Date.now())); else localStorage.removeItem(GLITCH_KEY); } catch { /* */ } };
+/** decide from two readings (events, seconds of playing) whether dropouts are frequent: ≥ 3 in the window, ≥ 1 per 20 s */
+export const tooManyGlitches = (events, seconds) => events >= 3 && events / Math.max(1, seconds) >= 1 / 20;
+let watchTimer = 0;
+export function watchGlitches(engine, onGlitchy) {
+  clearInterval(watchTimer);
+  let base = null, playedS = 0, last = performance.now();
+  watchTimer = setInterval(() => {
+    const ctx = engine.ctx, n = glitchCount(ctx), now = performance.now(); if (n == null) return;
+    if (!engine.playing) { base = n; playedS = 0; last = now; return; }
+    if (base == null || n < base) base = n;
+    playedS += (now - last) / 1000; last = now;
+    if (tooManyGlitches(n - base, playedS)) { if (!isGlitchy()) { markGlitchy(true); onGlitchy?.(n - base); } base = n; playedS = 0; }
+  }, 2000);
+  return () => clearInterval(watchTimer);
+}

@@ -8,6 +8,7 @@ import { normalizeUsername } from './model/social-rules.js';
 const ok = ({ data, error }) => { if (error) { const e = new Error(friendly(error.message || String(error))); e.status = error.status; e.code = error.code; e.raw = error.message; throw e; } return data; };
 /** turn database errors into something a person can act on */
 export function friendly(m) {
+  if (/account is banned/i.test(m)) return 'Your LumaLab account is banned — open the app to see why and send an appeal'; // 1.8.2
   if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m) && /give_badge|respond_badge|badge_offers|badge_application|can_issue_badges|bug_reports/i.test(m)) return 'This feature needs the LumaLab 1.7.3 database update (supabase/migrations/…_v173_badges_bugs.sql).';
   if (/function .* does not exist|could not find the function|relation .* does not exist|schema cache/i.test(m)) return /badge|verification|follow_request|profile_projects|profile_settings|discover|privileges|activity/i.test(m) ? 'This feature needs the LumaLab 1.6.8 database update (supabase/migrations/…_v168_profiles.sql).' : 'This feature needs the LumaLab 1.5 database update (run supabase/migrations/…_v150_social.sql in Supabase).';
   if (/duplicate key|already exists|taken/i.test(m)) return /username/i.test(m) ? 'That username is taken' : m.replace(/^duplicate key.*$/i, 'Already done');

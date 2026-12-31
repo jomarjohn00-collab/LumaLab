@@ -2,8 +2,8 @@
 
 ## Android (APK)
 
-1. Open the repository's **Releases** page (`https://github.com/jomarjohn00-collab/LumaLab/releases`) and download `LumaLab-1.8.1.apk`
-   (the installable APK of each release, e.g. 1.8.1). Every run of the **Android** workflow also has the files under *Artifacts*.
+1. Open the repository's **Releases** page (`https://github.com/jomarjohn00-collab/LumaLab/releases`) and download `LumaLab-1.8.2.apk`
+   (the installable APK of each release, e.g. 1.8.2). Every run of the **Android** workflow also has the files under *Artifacts*.
 2. On the phone, open the APK. Android will ask you to allow installs from your browser/file manager: **Settings → Apps → Special access → Install unknown apps → allow** for that app.
 3. Tap **Install**, then **Open**.
 4. The first time you press record, LumaLab explains why it needs the microphone and Android asks for permission. Audio stays on the phone.
@@ -16,7 +16,7 @@ Notes
 ## Android via adb
 
 ```bash
-adb install -r LumaLab-1.8.1.apk
+adb install -r LumaLab-1.8.2.apk
 ```
 
 ## Web
@@ -42,3 +42,14 @@ Open the web app, then: **iPhone/iPad** Safari → Share → *Add to Home Screen
 ## Environment variables
 
 None are needed to use LumaLab. Cloud accounts are optional — see README → *Cloud accounts (optional) — environment variables*.
+
+## Database update for 1.8.2 (moderation) — owner, once
+
+1. Open your Supabase project → **SQL editor** → New query.
+2. Paste the whole of `supabase/migrations/20261231180000_v182_moderation.sql` and press **Run**. It is additive and safe to run again; nothing is deleted. (A fresh project can run `supabase/schema.sql`, which already includes it.)
+3. You are the admin automatically when you sign in with the confirmed owner account **jomarjohn00@gmail.com** (the same owner check the badges and verification already use). To make someone else an administrator, run in the SQL editor:
+   `insert into public.app_admins (user_id, role) values ('<their auth user id>', 'admin') on conflict (user_id) do update set role = 'admin';`
+   (find the id under Authentication → Users).
+4. Optional: change the auto-ban thresholds with `update public.moderation_settings set report_threshold = 5, report_window = interval '3 days' where id = 1;` or turn ban-evasion bans off with `update public.moderation_settings set ban_evasion = false where id = 1;`.
+
+Until the migration is run, 1.8.2 works as before and nobody is treated as banned.

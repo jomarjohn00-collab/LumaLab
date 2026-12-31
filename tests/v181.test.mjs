@@ -124,10 +124,10 @@ test('brand + palette: LumaLab only, studio palette kept, every new control ≥ 
   for (const sel of ['.lp-play, .lp-add { width: 44px; height: 44px', '.vs8-keys button, .vs8-scales button { flex: none; min-height: 44px', '.ap-set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px', '.mx8 .ms8 button { min-width: 44px']) assert.ok(css.includes(sel), sel);
 });
 
-test('version 1.8.1 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.8.1');
-  assert.equal(JSON.parse(read('package-lock.json')).version, '1.8.1');
-  assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.1'/);
-  assert.match(read('android/app/build.gradle'), /versionCode 10801/); assert.match(read('android/app/build.gradle'), /versionName "1\.8\.1"/);
+test('version 1.8.x everywhere, in sync (1.8.2: not pinned)', () => {
+  const ver = JSON.parse(read('package.json')).version; assert.match(ver, /^1\.8\.\d+$/);
+  assert.equal(JSON.parse(read('package-lock.json')).version, ver);
+  assert.ok(read('src/js/theme.js').includes(`VERSION = '${ver}'`));
+  assert.match(read('android/app/build.gradle'), /versionCode 108\d\d/); assert.ok(read('android/app/build.gradle').includes(`versionName "${ver}"`));
   assert.match(read('CHANGELOG.md'), /^## 1\.8\.1 — 2026-12-31/m);
 });

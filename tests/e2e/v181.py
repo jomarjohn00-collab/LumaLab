@@ -40,7 +40,7 @@ async def main():
         ctx = await b.new_context(viewport={'width': 412, 'height': 915}, device_scale_factor=2, is_mobile=True, has_touch=True, permissions=['microphone'])
         page = await ctx.new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
         await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
-        ok((await page.evaluate("window.__lumalabVersion")) == '1.8.1', 'app reports version 1.8.1')
+        ok(str(await page.evaluate("window.__lumalabVersion")).startswith('1.8.'), 'app reports version 1.8.x')  # 1.8.2: not pinned
         await page.click('[data-q=record]'); await page.wait_for_selector('.studio')
 
         # ---------- crackle: offline click suite ----------

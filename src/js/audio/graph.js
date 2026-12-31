@@ -84,7 +84,7 @@ export class MixGraph {
   /** chain Blend (wet/dry): input -> [chain] -> wet -> post, and input -> latency-matched delay -> dry -> post */
   _blendNodes(obj) {
     const ctx = this.ctx;
-    obj.wet = ctx.createGain(); obj.dry = ctx.createGain(); obj.dryDelay = ctx.createDelay(1); obj.dry.gain.value = 0;
+    obj.wet = ctx.createGain(); obj.dry = ctx.createGain(); obj.dryDelay = ctx.createGain(); /* 1.8.2: a plain sum point — each chain brings its own delay */ obj.dry.gain.value = 0;
     // 1.7.8: the dry side is fed by each chain (see _newChain) — after Tune, so Blend never mixes the untuned voice back in
     obj.wet.connect(obj.post); obj.dryDelay.connect(obj.dry).connect(obj.post);
   }
@@ -118,7 +118,7 @@ export class MixGraph {
     // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
     s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.fxLatency ?? s.chain.latency;
+    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx);
     this.strips.set(track.id, s);
     return s;
   }
@@ -131,8 +131,13 @@ export class MixGraph {
     const { tunePart, fxPart } = splitTune(fx);
     const mid = this.ctx.createGain();
     const a = buildChain(this.ctx, tunePart, gate, mid), b = buildChain(this.ctx, fxPart, mid, obj.wet);
-    mid.connect(obj.dryDelay);
-    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, fx };
+    // 1.8.2 (crackle root cause): each chain has its OWN latency-matched dry delay (mid -> dd -> obj.dryDelay, now a
+    // plain sum point). Before, a rebuild during playback set the shared dryDelay.delayTime to the new latency in one step —
+    // a jump in a delay line playing audio is a discontinuity (a click whenever Blend < 100 %). Now the old chain's dry
+    // part fades out with its gate and the new one fades in with its own delay, like the wet side.
+    const dd = this.ctx.createDelay(1); dd.delayTime.value = b.latency;
+    mid.connect(dd).connect(obj.dryDelay);
+    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, dd, fx };
     return obj.chain;
   }
 
@@ -144,16 +149,16 @@ export class MixGraph {
   _rebuild(obj, fx) {
     const old = obj.chain, ctx = this.ctx;
     if (!this.smooth || !old?.gate) {
-      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
-      this._newChain(obj, fx); obj.dryDelay.delayTime.value = obj.chain.fxLatency ?? obj.chain.latency; obj.sig = fxSignature(fx); return;
+      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); old?.dd?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
+      this._newChain(obj, fx); obj.sig = fxSignature(fx); return;
     }
     const t = Math.max(when(ctx), this.rebuildAt || 0), nu = this._newChain(obj, fx); // 1.8.0: a pre-render → live swap switches after its sources have faded
     nu.gate.gain.setValueAtTime(0, t); nu.gate.gain.linearRampToValueAtTime(1, t + XFADE);
     old.gate.gain.cancelScheduledValues(t); old.gate.gain.setValueAtTime(old.gate.gain.value, t); old.gate.gain.linearRampToValueAtTime(0, t + XFADE);
-    obj.dryDelay.delayTime.value = nu.fxLatency ?? nu.latency; obj.sig = fxSignature(fx);
+    obj.sig = fxSignature(fx); // the dry delay belongs to each chain (no delay-time jump)
     const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0);
     (obj.retired ??= []).push(old);
-    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
+    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); old.dd?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
   }
 
   _updateParams(obj, fx) {

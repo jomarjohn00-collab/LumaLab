@@ -151,7 +151,7 @@ test('FX Blend is applied after Tune (Tune items run before the Blend split)', (
   const { tunePart, fxPart } = splitTune(trackChain(t));
   assert.ok(tunePart.length >= 1 && tunePart.every(f => f.tune) && fxPart.length === 2 && fxPart.every(f => !f.tune));
   assert.deepEqual(splitTune([]), { tunePart: [], fxPart: [] });
-  const g = read('src/js/audio/graph.js'); assert.ok(g.includes('mid.connect(obj.dryDelay)') && !g.includes('obj.input.connect(obj.dryDelay)'), 'dry side taken after Tune');
+  const g = read('src/js/audio/graph.js'); assert.ok(g.includes('mid.connect(dd).connect(obj.dryDelay)') && !g.includes('obj.input.connect(obj.dryDelay)'), 'dry side taken after Tune (1.8.2: through the chain\'s own delay)');
 });
 
 test('Tune defaults to Classic: new tracks, missing / unknown modes, the AutoPitch dot', () => {
