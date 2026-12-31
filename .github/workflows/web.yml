@@ -29,7 +29,7 @@ jobs:
       - run: npm ci
       - name: DSP + model unit tests
         run: npm test
-      - name: Supabase SQL (1.3 schema + 1.5 migration, re-run safety, RLS behaviour) on a throwaway Postgres
+      - name: Supabase SQL (1.3 schema + every migration incl. 1.8.2 moderation, re-run safety, RLS behaviour) on a throwaway Postgres
         run: bash tests/sql/run.sh
       - name: Build production web app
         env:   # public values only (repository *variables*); empty = Local mode
@@ -96,6 +96,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v180_audio.py
       - name: v1.8.1 checks (offline click suite — Tune / FX / Master on+off, 0 clicks; Loop Library preview + add + undo; Vocal Styles knob + bubble; key picker + AutoDetect; AutoPitch Settings; mixer; centre playhead 0 px drift)
         run: SHOTS=shots python tests/e2e/v181.py
+      - name: v1.8.2 checks (360 + 412 px phones — Vocal Styles tabs, mixer width, Shift row, track menu, FX AI sheet; take saved at once; live scheduling lead; click suite; ban screen + appeal; sync status)
+        run: SHOTS=shots python tests/e2e/v182.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

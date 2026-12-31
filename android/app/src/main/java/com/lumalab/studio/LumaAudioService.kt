@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -37,6 +38,23 @@ class LumaAudioService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // 1.8.2: a partial wake lock while recording / playing, so the CPU never drops into deep idle with the screen off
+    // (the WebView's audio thread then misses deadlines → dropouts). Released in onDestroy; capped at 3 h as a safety net.
+    private var wake: PowerManager.WakeLock? = null
+    private fun holdWake() {
+        if (wake?.isHeld == true) return
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LumaLab:audio").apply { setReferenceCounted(false); acquire(3 * 60 * 60 * 1000L) }
+        } catch (_: Exception) { }
+    }
+
+    override fun onDestroy() {
+        try { if (wake?.isHeld == true) wake?.release() } catch (_: Exception) { }
+        wake = null
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val recording = intent?.getBooleanExtra(EXTRA_RECORDING, false) ?: false
@@ -70,6 +88,7 @@ class LumaAudioService : Service() {
         } catch (_: Exception) {
             stopSelf()
         }
+        holdWake()
         return START_NOT_STICKY
     }
 

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.Base64
+import android.webkit.WebView
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -239,6 +240,11 @@ class LumaAudioPlugin : Plugin() {
             val pm = act.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val sustained = pm?.isSustainedPerformanceModeSupported == true
             if (sustained) { try { w.setSustainedPerformanceMode(on) } catch (_: Exception) { } }
+            // 1.8.2 (crackle root cause on Android): MainActivity keeps the WebView renderer — where Web Audio runs — at
+            // IMPORTANT priority only while it is visible (waivedWhenNotVisible = true). With the screen off or another
+            // app in front, Android dropped it to background priority in the middle of playback / a take, and the audio
+            // callback missed its deadlines (underruns = crackle). While audio is active the priority is not waived.
+            try { bridge?.webView?.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !on) } catch (_: Exception) { }
             val res = JSObject(); res.put("active", on); res.put("sustained", sustained); call.resolve(res)
         }
     }

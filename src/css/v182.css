@@ -1,0 +1,91 @@
+/* LumaLab 1.8.2 — phone layout fixes (360–412 px) and cleaner, reference-style spacing.
+   Every rule here fixes a layout the owner reported:
+   (a) Vocal Styles: the category tabs were drawn over the "No pitch correction" box
+   (b) mixer: a long track name made the mixer wider than the phone, so it scrolled sideways and was cut on the left
+   (c) clip Shift sheet: "Earlier" was squeezed into a 60 px column and clipped
+   (d) track ⋯ menu: taller than the screen and under the status bar (see menu() in ui/dom.js)
+   (e) FX AI sheet: a long "Analyze …" button made the sheet scroll sideways, cutting the text at the left edge */
+
+/* ---- no sideways scrolling in sheets: rows that should scroll sideways (chips, styles, keys) have their own scroller ---- */
+.sheet-body { overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.sheet-body > *, .sheet-body .btn { max-width: 100%; }
+
+/* ---- (a) Vocal Styles: the knob block grows to fit its content (it used to be squeezed to its min-height and spill
+   under the tabs); the knob scales with the screen height; the sheet scrolls when a short phone can't fit it all ---- */
+.sheet.vs7-sheet .sheet-body { overflow-y: auto; }
+.vs7 .vs7-knobwrap, .vs7 .vs8-amt { flex: 1 0 auto; min-height: 0; justify-content: flex-start; padding: 8px 0 6px; }
+.vs7 .vs7-knob { width: clamp(150px, min(52vw, 30dvh), 228px); }
+.vs7 .vs8-nocorr { position: static; width: 100%; max-width: 360px; margin: 10px auto 0; box-sizing: border-box; }
+.vs7 .vs7-tabs { position: relative; z-index: 1; flex: none; margin-top: 6px; gap: 6px; padding: 6px 0; }
+.vs7 .vs7-tabs button { height: 36px; padding: 0 14px; border-radius: 18px; font-size: calc(14px * var(--fs, 1)); }
+.vs7 .vs7-styles { flex: none; gap: 10px; justify-content: flex-start; scroll-snap-type: x proximity; }
+.vs7 .vs7-st { scroll-snap-align: start; }
+.vs7 .vs7-desc { flex: none; }
+
+/* ---- (b) mixer: one column that is never wider than the screen; long names shorten with … ---- */
+.st-main:has(> .mx8) { overflow-x: hidden; }
+.mixer.mx8 { grid-template-columns: minmax(0, 1fr); width: 100%; max-width: 100%; box-sizing: border-box; min-width: 0; }
+.mixer.mx8 > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.mx8 .mx-row .mx-top { min-width: 0; }
+.mx8 .mx-row:not(.master) .fx-chip { flex: none; max-width: 30%; }
+.mx8 .mx-ctl8 { min-width: 0; gap: 10px; }
+.mx8 .mx-ctl8 .vol8 { min-width: 0; }
+.mx8 .master8 { min-width: 0; gap: 10px; }
+.mx8 .master8 input[type=range] { min-width: 0; }
+.mx8 .master8 .mx-db { min-width: 48px; }
+.studio.ll .mx8 .add-track { width: auto; height: 44px; display: inline-flex; gap: 8px; padding: 0 16px; border-radius: 22px; margin-left: 2px; }
+@media (max-width: 380px) {
+  .mx8 .mx-row:not(.master) .mx-top { gap: 6px; }
+  .mx8 .mx-row:not(.master) .fx-chip { padding: 0 9px; }
+  .mx8 .ms8 button { min-width: 40px; }
+}
+
+/* ---- (c) clip Shift: Earlier / Later share the row equally; "Audio inside" keeps its label column ---- */
+.clipmenu .cm-two.big { grid-template-columns: 1fr 1fr; }
+.clipmenu .cm-two.big .btn { min-width: 0; min-height: 48px; padding: 0 12px; }
+.clipmenu .cm-two .chip, .clipmenu .cm-two .btn { min-width: 0; justify-content: center; }
+.clipmenu .cm-two { grid-template-columns: minmax(56px, auto) 1fr 1fr; }
+.clipmenu .cm-two.big .btn svg { flex: none; }
+
+/* ---- (d) every pop-up menu stays inside the screen and below the status bar, and scrolls when it is taller ---- */
+.popmenu { max-width: calc(100vw - 16px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.popmenu button { min-height: 44px; }
+
+/* ---- (e) FX AI: long track names wrap / shorten instead of pushing the sheet wider than the phone ---- */
+.fxai-quick .btn { white-space: normal; text-align: center; line-height: 1.25; min-height: 48px; min-width: 0; overflow-wrap: anywhere; }
+.fxai-quick { flex-wrap: wrap; }
+.fxai-chips, .fxai-sugg { max-width: 100%; }
+
+/* ---- cloud sync status on the studio cloud button (1.8.2: takes save on the device at once, then sync) ---- */
+.st-cloud { position: relative; }
+html[data-sync]:not([data-sync="local"]) .st-cloud::after { content: ''; position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--s-bg, #0C0E14); }
+html[data-sync="synced"] .st-cloud::after { background: #22c55e; }
+html[data-sync="pending"] .st-cloud::after, html[data-sync="offline"] .st-cloud::after { background: #F5A524; }
+html[data-sync="syncing"] .st-cloud::after { background: #7C6CFF; animation: ll-pulse 1s ease-in-out infinite; }
+html[data-sync="error"] .st-cloud::after, html[data-sync="conflict"] .st-cloud::after { background: #FF5A4E; }
+@keyframes ll-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { html[data-sync="syncing"] .st-cloud::after { animation: none; } }
+.sync-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.sync-row .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #8C93A5; }
+.sync-row .dot.synced { background: #22c55e; } .sync-row .dot.pending, .sync-row .dot.offline { background: #F5A524; }
+.sync-row .dot.syncing { background: #7C6CFF; } .sync-row .dot.error, .sync-row .dot.conflict { background: #FF5A4E; }
+
+/* ---- ban screen (1.8.2 moderation) ---- */
+.ban-screen { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: calc(24px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom)); background: #0C0E14; color: #F2F4F8; overflow-y: auto; }
+.ban-card { width: 100%; max-width: 440px; display: grid; gap: 14px; padding: 22px 18px; border-radius: 20px; background: #161A23; border: 1px solid rgba(255,255,255,.08); box-sizing: border-box; }
+.ban-card h1 { margin: 0; font-size: calc(22px * var(--fs, 1)); }
+.ban-card .ban-ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: rgba(255,90,78,.15); color: #FF5A4E; }
+.ban-card .ban-ic svg { width: 26px; height: 26px; }
+.ban-card .why { padding: 10px 12px; border-radius: 12px; background: #202532; color: #8C93A5; font-size: calc(13px * var(--fs, 1)); }
+.ban-card textarea, .ban-card input { width: 100%; box-sizing: border-box; min-height: 44px; }
+.ban-card textarea { min-height: 120px; resize: vertical; }
+.ban-card .row-end { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.ban-card .row-end .btn { min-height: 44px; flex: 1 1 140px; }
+.ban-card .st { padding: 10px 12px; border-radius: 12px; font-size: calc(13px * var(--fs, 1)); }
+.ban-card .st.pending { background: rgba(245,165,36,.14); color: #F5A524; }
+.ban-card .st.declined { background: rgba(255,90,78,.14); color: #FF8A80; }
+.note .row-gap .btn.sm { min-height: 40px; }
+.adm-list { display: grid; gap: 8px; }
+.adm-row { display: grid; gap: 6px; padding: 12px; border-radius: 14px; background: var(--s-panel, #161A23); }
+.adm-row .row-gap { display: flex; gap: 8px; flex-wrap: wrap; }
+.adm-row .btn { min-height: 44px; }

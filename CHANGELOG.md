@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.8.2 — 2026-12-31
+
+LumaLab Studio 1.8.2 — the remaining **crackle** found and fixed at the source, **takes that save instantly** and sync in the background when you are signed in, **moderation** (auto-bans, ban evasion, appeals the owner accepts or declines from Notifications) and **phone layout fixes** for 360–412 px screens.
+
+### Fixed — crackle (root causes found in the engine)
+- **Events scheduled in the past (the main one).** The main thread's `currentTime` is only updated once per audio callback, so it can lag the audio thread by a whole output buffer. 1.8.1 made the large 'playback' buffer the default (20–120 ms in Android WebView), but clip starts, click-free stops (8 ms fades), track fades, re-syncs, loop seams and the Bluetooth duck were still scheduled 3–30 ms ahead — already past when they reached the audio thread. A fade that starts in the past is an instant cut (a crack), and a source started late without its offset moved plays out of step (the "speed up" / flam). Everything live is now scheduled `lead = baseLatency + 4 ms` (6–120 ms) ahead (`audio/effects.js lead()`, `engine.lead()`); parameter ramps use the same lead.
+- **Delay-time jump on live FX changes.** The FX Blend's dry side shared one latency-matched delay whose `delayTime` was set in one step whenever a chain was rebuilt during playback (effect added / removed / bypassed, style changed) — a jump in a delay line playing audio is a discontinuity. Each chain now carries its own dry delay that crossfades with its gate like the wet side.
+- **Recorder gain / monitor ramps** started at `currentTime` (in the past) — turning monitoring on / off or moving input gain could jump; they now start ahead of the buffer.
+- **Monitoring through AutoPitch on the smallest buffer.** Auto used the 'interactive' buffer whenever live monitoring was on, even through AutoPitch / a vocal style (PSOLA, compressors, reverb on the audio thread), which underran on mid-range phones — and the context kept that buffer for playback. Auto now uses 'balanced' for heavy monitor chains, and an **underrun watch** (Chrome `playbackStats` / `playoutStats`) marks a phone with repeated dropouts so Auto picks the steadier buffer when playback stops.
+- **Android, screen off / app in background.** The WebView renderer (where Web Audio runs) was kept at IMPORTANT priority only while visible; with the screen off Android lowered it mid-take. While audio is active the priority is no longer waived, and the foreground service holds a partial wake lock (released when audio stops, 3 h safety cap).
+- Re-checked and kept: one windowed-sinc resample per buffer to the context rate (no speed / pitch change from 16 / 44.1 kHz mics), 6 ms clip-edge fades, smoothed parameter changes, crossfaded chain rebuilds, the −0.3 dBFS master safety limiter, worklet DSP with no per-block allocations (AutoPitch / FX never run on the main thread), no ScriptProcessor.
+
+### Changed — takes save instantly, background cloud sync
+- When you stop recording the clip appears at once (played from memory); the take — already backed up chunk by chunk while recording — is written to the device right after the screen updates, and the crash backup is removed only when that write has finished.
+- **Signed in:** the project then uploads in the background. The queue is kept on the device (survives closing the app), retries with back-off (2 s … 10 min), waits while offline and resumes when the connection returns, and catches up right after you sign in (every cloud project edited since its last sync). A cloud copy changed on another device is never overwritten automatically — it waits for your choice in Project actions → Save. Status: a dot on the studio's cloud button (green synced, amber waiting / offline, violet syncing, red failed / conflict) and a line in Project actions.
+
+### Added — moderation (needs the 1.8.2 database update)
+- `supabase/migrations/20261231180000_v182_moderation.sql` (also in `schema.sql`): tables `bans`, `device_links`, `ban_appeals`, `abuse_events`, `moderation_settings`; notification kinds `ban_appeal`, `auto_ban`, `ban_flag`, `ban_lifted`, `ban_appeal_declined`. RLS on everything: users read their own ban / appeal, administrators read all, nobody writes except through security-definer functions.
+- **Automatic bans:** spam bursts (more comments, chat messages, follows, follow requests, likes, reports or releases in a short window than allowed), **3 different people reporting an account within 7 days** (configurable), and **ban evasion** — an account that signs in on an install a banned account used is banned too. A matching device type alone never bans; it only tells the admins. The owner and administrators are never auto-banned. Banned accounts cannot comment, chat, follow, like, report, publish or request follows (enforced in the database).
+- **Ban screen + appeal form:** a banned account sees why, sends an appeal (10–1000 characters, optional contact), sees when it is waiting or declined, and can sign out (recording on the device keeps working).
+- **Owner / admins:** each appeal arrives in Notifications with **Accept (unban)** and **Decline**; the user is told the result. Notifications → **Moderation** lists waiting appeals and every banned account with **Unban**. Admins are the existing owner account (jomarjohn00@gmail.com) and `app_admins` rows with role 'admin'.
+
+### Fixed — phone layouts (360–412 px)
+- Vocal Styles: the category tabs (Essentials / Hip Hop / Hyperpop / Sci-Fi) were drawn over the "No pitch correction" box — the knob block now grows to fit, the knob scales with the screen height and the sheet scrolls on short phones.
+- Mixer: a long track name made the mixer wider than the phone, so it scrolled sideways and the track card, AutoMix, Mastering and volume rows were cut on the left — one column that is never wider than the screen, names shorten with …, sideways scroll reset.
+- Clip Shift: Earlier / Later share the row equally (Earlier was squeezed into a 60 px column).
+- Track ⋯ menu: opens inside the visible screen below the status bar / notch and above the gesture bar, capped to that height and scrolling (it used to run off the top).
+- FX AI: the long "Analyze …" button made the sheet scroll sideways and cut text on the left; it wraps now, and no sheet scrolls sideways any more.
+
+### Tests
+- `tests/v182.test.mjs`: scheduling lead, per-chain dry delay, recorder ramps, adaptive buffer + underrun thresholds, Android renderer priority / wake lock, take-save order, sync queue (back-off, offline, conflict, status), moderation rules, migration shape, menu placement, layout rules, version.
+- `tests/sql/v182_moderation.test.sql` (throwaway Postgres, migration applied 3×): RLS, manual ban / unban, banned writes refused, ban evasion (and fingerprint-only = flag, not ban), appeals → owner's notifications → Accept / Decline, report and spam auto-bans, owner never auto-banned.
+- `tests/e2e/v182.py` (360 × 780 and 412 × 915 phones): no overlap / overflow in Vocal Styles, mixer, Shift, track menu and FX AI; take visible and stored right after stop; live lead ≥ the output buffer; offline click suite still 0 clicks; ban screen + appeal validation; sync status.
+
 ## 1.8.1 — 2026-12-31
 
 LumaLab Studio 1.8.1 — a **Loop Library** in your song's key and tempo, a redesigned **Vocal Styles** knob with a value bubble and key picker, **AutoPitch Settings** (Harmony Mix, Algorithm), a redesigned **mixer**, more crackle fixes and a **faster** app (about half the startup JavaScript, far smoother pinch-zoom).

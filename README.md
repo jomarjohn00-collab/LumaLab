@@ -4,10 +4,17 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.8.1** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.8.2** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.8.2
+
+- **Crackle fixes (root causes):** starts, stops, fades and volume ramps are now scheduled ahead of the real audio buffer (the bigger 1.8.1 buffer made the old 3–6 ms lead land in the past → instant cuts = cracks), effect chains bring their own dry delay (no delay-time jump when an effect changes while playing), a steadier buffer while monitoring through AutoPitch or after dropouts, and on Android the audio keeps top priority with the screen off.
+- **Takes save instantly:** the clip appears the moment you stop and is written to the device right after; when you are signed in it then syncs to the cloud in the background (retries, works offline, catches up right after sign-in) with a status dot on the studio's cloud button.
+- **Moderation:** automatic bans for spam bursts, several reports and new accounts made on a banned device; banned accounts see a ban screen with an appeal form, and the owner gets each appeal in Notifications with **Accept (unban)** / **Decline** — plus a Moderation sheet to unban anyone. Needs the 1.8.2 database update (see INSTALLATION.md).
+- **Phone layout fixes (360–412 px):** Vocal Styles tabs no longer cover the "No pitch correction" box, the mixer never runs off the left edge, the Shift sheet's Earlier / Later buttons share the row, the track ⋯ menu stays on screen and scrolls, and the FX AI sheet no longer cuts text.
 
 ## What's new in 1.8.1
 
@@ -48,6 +55,7 @@ A rebuilt studio: near-black screens with flat lavender accents, a segmented Tra
 - **New FX browser and pro editors**: categories, search and favourites; knobs, presets and live preview; pro Reverb, Delay, Compressor, 10-band EQ and Exciter; AutoTune with Flex Tune, vibrato, formant preservation and custom scales; 32 genre vocal chains.
 - **Smart Auto-Mix** (Save & Auto-Mix) measures your tracks and balances the vocal against the beat; plus the **AI Vocal Enhancer** and mastering controls with LUFS / true-peak meters.
 - **AutoTune timing fix**: the vocal no longer slips against the beat when you switch AutoPitch or harmony styles while the song plays.
+- Database (1.8.2): run `supabase/migrations/20261231180000_v182_moderation.sql` in the Supabase SQL editor for bans, appeals and auto-bans (owner steps in [INSTALLATION.md](INSTALLATION.md#database-update-for-182-moderation--owner-once)); `supabase/schema.sql` already includes it.
 - Database: run `supabase/migrations/20261228120000_v171_custom_fx.sql` (or `supabase db push`) for My FX sync and synced appearance; `supabase/schema.sql` already includes it.
 
 ## What's new in 1.7.0

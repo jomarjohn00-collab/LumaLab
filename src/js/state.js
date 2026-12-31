@@ -2,7 +2,7 @@
 import { History, createProject, uid } from './model/project.js';
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
-import { bt, resolveLatencyHint } from './audio/bluetooth.js';
+import { bt, resolveLatencyHint, isGlitchy } from './audio/bluetooth.js';
 import { separateTune } from './model/tune.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
@@ -152,9 +152,16 @@ export async function newProject(name) {
   return p;
 }
 
+/** 1.8.2: live monitoring runs through AutoPitch / a vocal style or several effects (heavy work in the audio thread) */
+export function heavyMonitor(s = app.settings, p = app.project) {
+  if ((s.monitorMode || 'fx') !== 'fx' || !p) return false;
+  const t = p.tracks?.find(x => x.id === app.selectedTrack) || p.tracks?.find(x => x.type === 'audio');
+  return !!t && (!!t.tune?.enabled || (t.fx || []).filter(f => f.enabled).length >= 3);
+}
+
 export function engineOpts() {
   const s = app.settings;
-  return { latencyHint: resolveLatencyHint(s, { btOutput: bt.output && bt.source === 'native', native: !!globalThis.Capacitor?.isNativePlatform?.() }), sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
+  return { latencyHint: resolveLatencyHint(s, { btOutput: bt.output && bt.source === 'native', native: !!globalThis.Capacitor?.isNativePlatform?.(), heavyMonitor: heavyMonitor(s), glitchy: isGlitchy() }), sampleRate: s.sampleRate === 'auto' ? undefined : s.sampleRate === 'mic' ? (s.micRate || undefined) : Number(s.sampleRate) || undefined, outputDeviceId: s.outputDeviceId };
 }
 
 export { uid };

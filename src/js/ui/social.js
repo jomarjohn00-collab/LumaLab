@@ -10,6 +10,7 @@ import { splitBody } from '../model/badge-apply.js';
 import { badgeName } from '../model/profile-rules.js';
 import { ROLE_LABEL, ROLE_HELP, INVITE_ROLES, INVITE_MESSAGE_MAX, usernameError, normalizeUsername, pushRecent, relTime, profilePath, can, canEditTrack } from '../model/social-rules.js';
 import { setTrackAuthor } from '../model/project.js';
+import { moderationNote, MODERATION_TYPES } from '../model/moderation-rules.js';
 
 window.__lumalabSocial = true;
 const go = (v, route) => app.emit('navigate', route ? { view: v, route } : v);
@@ -183,12 +184,14 @@ const NOTE = {
   badge_offer: (a, n) => { const [k, name] = splitBody(n.body); return `<b>${a}</b> offered you the <b>${esc(name || badgeName(k))}</b> badge`; },
   badge_reply: (a, n) => { const [st, k] = splitBody(n.body); return `<b>${a}</b> ${st === 'accepted' ? 'accepted' : 'declined'} the <b>${esc(badgeName(k))}</b> badge`; },
   badge_application: (a, n) => { const [st, k] = splitBody(n.body); return `Your <b>${esc(badgeName(k))}</b> badge request was <b>${st === 'approved' ? 'approved' : 'declined'}</b>`; },
+  ...Object.fromEntries(MODERATION_TYPES.map(t => [t, (a, n) => moderationNote(t, a, n.body, esc)])), // 1.8.2 bans / appeals
   verification: (a, n) => { const [st, cat] = String(n.body || '').split(':'); return `Your ${esc((cat || '').replace('_', ' '))} verification was <b>${st === 'approved' ? 'approved' : 'not approved'}</b>`; },
 };
 
 export async function mountInbox(el) {
-  el.innerHTML = `<div class="inbox"><div class="sec-head"><h1>Notifications</h1><div class="row-gap"><span class="small muted" data-mode></span><button class="btn ghost sm" data-allread>Mark all read</button></div></div><div class="plist" data-body><p class="muted">Loading…</p></div></div>`;
+  el.innerHTML = `<div class="inbox"><div class="sec-head"><h1>Notifications</h1><div class="row-gap"><span class="small muted" data-mode></span><button class="btn ghost sm" data-modsheet hidden>Moderation</button><button class="btn ghost sm" data-allread>Mark all read</button></div></div><div class="plist" data-body><p class="muted">Loading…</p></div></div>`;
   const body = $('[data-body]', el), u = await gate(body, 'Notifications'); if (!u) { $('[data-allread]', el).hidden = true; return; }
+  import('../moderation.js').then(async M => { if (await M.isAdmin()) { const mb = $('[data-modsheet]', el); if (mb) { mb.hidden = false; mb.onclick = () => import('./banscreen.js').then(m => m.openModeration()); } } }).catch(() => { }); // 1.8.2 admins: appeals + bans
   let invites = {};
   const load = async () => {
     try {
@@ -202,6 +205,7 @@ export async function mountInbox(el) {
         return `<div class="note card ${n.read_at ? '' : 'unread'}" data-note="${n.id}" data-type="${n.type}" data-project="${esc(n.project_id || '')}" data-actor="${esc(a?.username || '')}">
           ${avatar(a)}<div class="note-txt"><p>${(NOTE[n.type] || (() => esc(n.type)))(who, n)}</p>
           ${n.type === 'badge_offer' ? (offerKeys.has(splitBody(n.body)[0]) ? `<p class="small muted">It shows on your profile only if you accept.</p><div class="row-gap"><button class="btn primary sm" data-bacc="${esc(splitBody(n.body)[0])}">Accept</button><button class="btn ghost sm" data-bdec="${esc(splitBody(n.body)[0])}">Decline</button></div>` : '<p class="small muted">Answered</p>') : ''}
+          ${n.type === 'ban_appeal' && n.appeal_id ? `<div class="row-gap"><button class="btn primary sm" data-apacc="${n.appeal_id}">Accept (unban)</button><button class="btn ghost sm" data-apdec="${n.appeal_id}">Decline</button></div>` : ''}
           ${pending ? `<p class="small muted">As ${esc(ROLE_LABEL[pending.role] || pending.role)} — ${esc(ROLE_HELP[pending.role] || '')}${pending.message ? `<br>“${esc(pending.message)}”` : ''}</p><div class="row-gap"><button class="btn primary sm" data-acc="${n.share_id}">Accept</button><button class="btn ghost sm" data-dec="${n.share_id}">Decline</button></div>` : n.type === 'invite' ? '<p class="small muted">Answered or cancelled</p>' : ''}
           <small class="muted">${relTime(n.created_at)}</small></div>
           <button class="icon-btn sm" data-del="${n.id}" aria-label="Delete notification">${icon('x')}</button></div>`;
@@ -218,6 +222,8 @@ export async function mountInbox(el) {
     try {
       if (b?.dataset.bacc || b?.dataset.bdec) { b.disabled = true; const k = b.dataset.bacc || b.dataset.bdec; await badgeHub.respond(k, !!b.dataset.bacc); toast(b.dataset.bacc ? `${badgeName(k)} badge added to your profile` : 'Badge declined'); return load(); }
       if (b?.dataset.acc || b?.dataset.dec) { b.disabled = true; const res = await collab.respond(b.dataset.acc || b.dataset.dec, !!b.dataset.acc); if (res === 'already_answered') toast('You already answered this invitation'); else if (b.dataset.acc) acceptedToast(invites[b.dataset.acc]?.project_id); else toast('Invitation declined'); return load(); }
+      if (b?.dataset.apacc || b?.dataset.apdec) { b.disabled = true; const M = await import('../moderation.js'); const r = await M.reviewAppeal(b.dataset.apacc || b.dataset.apdec, !!b.dataset.apacc); toast(r === 'accepted' ? 'Appeal accepted — the account is unbanned' : r === 'declined' ? 'Appeal declined — the ban stays' : 'This appeal was already answered'); return load(); }
+      if (b?.dataset.modsheet !== undefined) return import('./banscreen.js').then(m => m.openModeration());
       if (b?.dataset.del) { await notifications.remove(b.dataset.del); b.closest('.note').remove(); return updateBadge(); }
     } catch (err) { if (b) b.disabled = false; return toast(friendly(err.message)); }
     const n = e.target.closest('[data-note]'); if (!n) return;

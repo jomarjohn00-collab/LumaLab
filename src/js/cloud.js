@@ -199,6 +199,7 @@ export const projects = {
     const rev = (Array.isArray(saved) ? saved[0]?.updated_at : saved?.updated_at) || clientRev;
     const role = owner === u.id ? 'owner' : p.cloud?.role || 'editor';
     p.cloud = { owner, syncedAt: Date.now(), rev, role };
+    try { globalThis.dispatchEvent?.(new CustomEvent('lumalab:cloudsaved', { detail: snap.id })); } catch { /* */ } // 1.8.2: ends a sync conflict
     onProgress?.(1, 'Uploaded');
     return owner;
   },

@@ -181,14 +181,32 @@ export function pickFiles({ accept = '', multiple = false } = {}) {
 
 /** popup menu anchored to an element: items [{label, icon, danger, action}]. Closes on Escape and on any tap outside it
  * (the tap still reaches what was tapped — 1.7.6) */
+/** 1.8.2: the usable screen box: the visual viewport minus the safe-area insets (status bar, notch, gesture bar) */
+export function viewportBox() {
+  const vv = globalThis.visualViewport, H = vv?.height || innerHeight, W = vv?.width || innerWidth, oy = vv?.offsetTop || 0, ox = vv?.offsetLeft || 0;
+  let st = 0, sb = 0;
+  try { const p = document.createElement('div'); p.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'; document.body.appendChild(p); const cs = getComputedStyle(p); st = parseFloat(cs.paddingTop) || 0; sb = parseFloat(cs.paddingBottom) || 0; p.remove(); } catch { /* */ }
+  return { top: oy + st, bottom: oy + H - sb, left: ox, right: ox + W };
+}
+/** 1.8.2: where a menu of size mw × mh opens for an anchor rect r inside box: [top, left, maxHeight] — below the anchor,
+ * else above it, else pinned to the top of the box; never outside the box (8 px margins) */
+export function menuPlace(r, mw, mh, box, gap = 6, pad = 8) {
+  const minT = box.top + pad, maxB = box.bottom - pad, maxH = Math.max(120, maxB - minT), h = Math.min(mh, maxH);
+  let top = r.bottom + gap;
+  if (top + h > maxB) top = r.top - gap - h >= minT ? r.top - gap - h : Math.max(minT, maxB - h);
+  const left = Math.max(box.left + pad, Math.min(box.right - mw - pad, r.right - mw));
+  return [Math.round(top), Math.round(left), Math.round(maxH)];
+}
 export function closeMenus() { const m = document.querySelector('.popmenu'); if (!m) return false; m._close?.(); m.remove(); return true; }
 export function menu(anchor, items) {
   closeMenus();
   const m = h(`<div class="popmenu glass" role="menu">${items.map((it, i) => `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon) : ''}<span>${esc(it.label)}</span></button>`).join('')}</div>`);
   document.body.appendChild(m);
-  const r = anchor.getBoundingClientRect(), mw = 220, mh = m.offsetHeight;
-  let top = r.bottom + 6; if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
-  m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+  // 1.8.2: the menu always opens inside the visible screen — below the status bar / notch and above the gesture bar
+  // (Android draws the app edge-to-edge), capped to that height and scrolling inside when it is taller (a track menu
+  // with 17 items used to run off the top of the screen)
+  const r = anchor.getBoundingClientRect(), [top, left, maxH] = menuPlace(r, m.offsetWidth || 220, m.scrollHeight, viewportBox());
+  m.style.maxHeight = maxH + 'px'; m.style.top = top + 'px'; m.style.left = left + 'px';
   const unbind = () => { document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', key, true); };
   const off = e => { if (!m.contains(e.target)) { m.remove(); unbind(); } };
   const key = e => { if (e.key === 'Escape') { e.stopPropagation(); m.remove(); unbind(); anchor.focus?.(); } };

@@ -13,6 +13,7 @@ import { projectDuration } from '../model/project.js';
 import { MASTERING_PRESETS, QUICK_MASTERS, INTENSITY_STEPS, intensityLabel } from '../model/mastering-def.js';
 import { PROJECT_GENRES, MAX_GENRES, DESC_MAX, NAME_MAX, needsDetails, isDefaultName, cleanGenres, detailsError, applyDetails } from '../model/project-details.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
+import { syncStatus, syncLabel } from '../sync.js';
 
 const go = v => app.emit('navigate', v);
 const TILE_ICON = {
@@ -52,7 +53,7 @@ function saved() { const id = app.project?.id; snack('Project saved', 'View', ()
 export function openProjectActions() {
   if (!app.project) return toast('Open a project first');
   const s = sheet(`<div class="pact">
-      <button class="pact-row" data-a="save">${icon('cloud')}<span><b>Save</b><small>${app.dirty ? 'Unsaved changes' : 'Everything is saved'}</small></span></button>
+      <button class="pact-row" data-a="save">${icon('cloud')}<span><b>Save</b><small>${app.dirty ? 'Unsaved changes' : 'Everything is saved'}</small><small class="sync-row" data-syncrow><i class="dot ${syncStatus()}"></i>${esc(syncLabel())}</small></span></button>
       <button class="pact-row" data-a="automix">${icon('sparkle')}<span><b>Save &amp; Auto-Mix</b><small>Balance the mix, keep the version before</small></span></button>
       <button class="pact-row" data-a="publish">${icon('globe')}<span><b>Publish</b><small>Release as a single, EP or album</small></span></button>
       <button class="pact-row" data-a="export">${icon('download')}<span><b>Export</b><small>WAV, MP3, FLAC or stems</small></span></button>

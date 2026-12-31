@@ -41,6 +41,8 @@ export const store = {
   },
   getProject: id => tx('projects', 'readonly', s => req2p(s.get(id))),
   async saveProject(p) { p.updated = Date.now(); await tx('projects', 'readwrite', s => s.put(structuredClone(p))); await this.clearRecovery(p.id); return p; },
+  /** 1.8.2: record a finished cloud sync on the stored project without touching its edit time or recovery snapshot */
+  async setCloudMeta(id, cloud) { await tx('projects', 'readwrite', async s => { const p = await req2p(s.get(id)); if (p) { p.cloud = cloud; s.put(p); } }); },
   async deleteProject(id) { await tx('projects', 'readwrite', s => s.delete(id)); await this.deleteVersions(id); },
 
   /* ---- version history: snapshots of the project JSON (audio is shared, so versions are small) ---- */
