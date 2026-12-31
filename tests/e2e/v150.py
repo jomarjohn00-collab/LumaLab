@@ -109,12 +109,14 @@ async def main():
         # ---- library: tabs, search, archive
         await page.goto(f'http://127.0.0.1:{PORT}/#projects'); await page.wait_for_selector('.lib-tabs')
         tabs = await page.eval_on_selector_all('.lib-tabs [data-tab]', 'b => b.map(x => x.dataset.tab)')
-        ok(tabs == ['mine', 'singles', 'albums', 'eps', 'drafts', 'shared', 'liked', 'invites', 'recent', 'archived'], f'library tabs {tabs}')  # 1.6.9 adds the release sections
+        ok(tabs == ['mine', 'singles', 'albums', 'eps', 'shared'], f'library tabs {tabs}')  # 1.7.9: Projects · Singles · Albums · EPs · Collaborations
+        grid = await page.eval_on_selector_all('.lib-grid [data-tab]', 'b => b.map(x => x.dataset.tab)')
+        ok(set(['mine', 'shared', 'liked', 'recent', 'invites', 'drafts', 'archived']) == set(grid), f'library shortcut grid {grid}')
         await page.click('.prow [data-menu]'); await page.click('.popmenu button:has-text("Archive")'); await page.wait_for_timeout(300)
         ok(await page.locator('.prow').count() == 0, 'archived project leaves My Projects')
-        await page.click('[data-tab=archived]'); await page.wait_for_selector('.prow'); ok(True, 'and shows under Archived')
-        await page.click('[data-tab=recent]'); await page.wait_for_timeout(200); ok(await page.locator('.prow').count() == 0, 'recent hides archived projects')
-        await page.click('[data-tab=shared]'); await page.wait_for_selector('[data-list] .card'); ok('Local mode' in await page.inner_text('[data-list]'), 'Shared tab explains Local mode')
+        await page.click('.lib-grid [data-tab=archived]'); await page.wait_for_selector('.prow'); ok(True, 'and shows under Archived')
+        await page.click('.lib-grid [data-tab=recent]'); await page.wait_for_timeout(200); ok(await page.locator('.prow').count() == 0, 'recent hides archived projects')
+        await page.click('.lib-tabs [data-tab=shared]'); await page.wait_for_selector('[data-list] .card'); ok('Local mode' in await page.inner_text('[data-list]'), 'Shared tab explains Local mode')
         # ---- social screens are honest without an account service
         for h in ('#people', '#inbox', '#/u/someone', '#/join/abcdefghijklmnop'):
             await page.goto(f'http://127.0.0.1:{PORT}/{h}'); await page.wait_for_selector('#view .card')

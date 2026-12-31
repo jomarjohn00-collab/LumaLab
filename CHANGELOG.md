@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.7.9 — 2026-12-31
+
+LumaLab Studio 1.7.9 — **Hip Hop vocals rebuilt**, **auto-tune only in Classic**, reference-style **clip waveforms**, a **Clip AI** tool menu and a **LumaLab AI** chat that act on your project, a rebuilt **Library**, and a **one-screen badge application**.
+
+### Changed — auto-tune only in Classic
+- Pitch correction (auto-tune) now runs **only in Classic**. Every other Tune mode (Natural, Duet, Choir, Third), every Vocal Style (Hip Hop, Hyperpop, Sci-Fi) and every voice preset plays with **no pitch correction** — just its own chain. Duet / Choir / Third keep their harmony voices; a style that moves the octave or formant (Ultrashift, Gorgon …) uses a plain Pitch Shift, never a correction.
+- The **Intensity / Pitch Correction Intensity / Strength** knob is shown only when Classic is selected (Vocal Styles, Voice presets and LumaTune); other styles show a short "No pitch correction" note instead.
+
+### Changed — Hip Hop vocal styles
+- **Modern Rap · Stone · Yummy · Play Card · Ocean** rebuilt, plus **Stacked** (doubled hook) and **Ad-Libs** (ad-lib layer). Every one is a full, clean rap chain: parametric EQ (low-cut ~100 Hz, mud cut ~300 Hz, 3–5 kHz presence, air), de-esser, firm compression, saturation / tape / phone colour, a short slap, plate, room, ping-pong or hall, and a true-peak limiter at −1 dBFS last — no clipping, no bit-crusher crackle. Each style is its own sound; Intensity-scaled wet amounts are unchanged.
+
+### Changed — clip waveforms
+- Clips draw a smooth, mirrored, centred waveform from the real peak data, filled with the clip colour on a darker clip body, a brighter inner body and a hairline centre. Crisp up to 3× device pixel ratio, every bitmap cached per clip / zoom / size / colour (scrolling reuses it), and the take is drawn in the track colour while it records.
+
+### Added — Clip AI menu
+- The AI button on the clip pill opens a compact menu that pops out of the clip: **Voice Cleaner** (measured auto-clean or a strong clean), **Voice Changer** (Deep, Bright, Chipmunk, Monster, Robot, Alien, Radio, Telephone), **Harmonizer** (third, fifth, octave down, stacks, choir in the song key), **Splitter**, **Audio-to-MIDI** (the sung notes become a piano-roll clip on a new Keys track), **Beat Match** (a beat — and optionally chords + bass — in the song key and tempo, as long as the clip), **Edit pitch**, **Auto vocal chain** and **Ask AI**. Audio tools render a new take of exactly the clip (offline, latency-compensated, peaks kept under 0 dBFS); every change is one undo step.
+
+### Added — LumaLab AI chat
+- The AI assistant is now a chat: idea tiles (**Make a beat · Chord idea · Write lyrics · Hip Hop vocal · Clean my vocal · Master my song**), prompt chips, a message thread and a composer. Tiles and reply buttons really act on the project (new Drums / Chords / Bass tracks, a Vocal Style on the vocal track, auto-clean, Mastering, lyrics into the Lyrics tab, Undo). Typed requests like "make a trap beat" run the action; questions use the same chain as before: your key → server function → free AI (opt-in) → offline help. Lyrics fall back to an on-device starter when no online AI answers.
+
+### Changed — Library
+- A big "Library" title with search, import and your profile; underline tabs **Projects · Singles · Albums · EPs · Collaborations**; a shortcut grid (My Projects, Collaborations, Liked Music, Recent, Invitations, Drafts, Archived); an **All ▾ · Updated** filter bar with sort and a **+ New** pill; project rows with a cover, a lock for private projects, "You · 23h ago", a Studio button and ⋮. Tapping a row opens the Project page.
+
+### Changed — badge application
+- One short screen: pick the badge (four round buttons), one "why" box with a character hint, a specialty dropdown, a portfolio link (optional except for Verified / Platform Authority, which the database requires), a big **Send application** button and a clear **Application sent** screen. Founder Approve / Decline and Give are unchanged.
+
+### Tests
+- `tests/v179.test.mjs` (Hip Hop chains, auto-tune only in Classic, waveform envelope, song ideas / Audio-to-MIDI / intents, Library layout, badge rules, version) and `tests/e2e/v179.py` (390 px phone: every Hip Hop style rendered offline through its chain — finite, under 0 dBFS; Classic-only knob; waveform cache; Clip AI tools; AI chat actions; Library; badge form). v150 / v166 / v173 / v176 / v177 / v178 checks updated for the new Library, Clip AI menu, badge form and Classic-only correction.
+
 ## 1.7.8 — 2026-12-31
 
 LumaLab Studio 1.7.8 — **Edit pitch** (LumaLab Pitch): see every sung note as a blob on a piano roll and retune it note by note, a rebuilt **clip edit sheet** where every row works, Tune that starts in **Classic**, a centre line that **never moves**, an **effect rack** with live meters, and the new studio palette.

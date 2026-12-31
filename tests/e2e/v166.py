@@ -152,10 +152,10 @@ async def main():
         await page.evaluate("window.__lumalab.engine.seek(0)"); await page.click('[data-act=play]'); await page.wait_for_timeout(1200); await page.click('[data-act=play]')
         await page.click('#clipbar [data-clip=loop]'); assert await page.evaluate(f"{C}.loopLen") is None
         # Clip AI -> Auto vocal chain from measurements
-        await page.click('#clipbar [data-clip=ai]'); await page.wait_for_selector('.clip-ai')
+        await page.click('#clipbar [data-clip=ai]'); await page.click('.ai-pop [data-ai=chain]'); await page.wait_for_selector('.clip-ai', timeout=15000)  # 1.7.9: Clip AI menu → Auto vocal chain
         txt = await page.inner_text('.clip-ai'); print('  clip AI:', txt[:200].replace('\n', ' | ')); assert 'noise floor' in txt and 'dBFS' in txt
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-ai.png'))
-        await page.click('.clip-ai [data-vocal]'); await page.wait_for_timeout(300)
+        await page.click('.ai-pop [data-vocal]'); await page.wait_for_timeout(300)
         fx = await page.evaluate(f"{A}.project.tracks[0].fx.map(f => f.type)"); print('  auto vocal', fx); assert fx[0] == 'highpass' and fx[-1] == 'limiter' and 'compressor' in fx
 
         # ---- mastering on together with the track FX, live

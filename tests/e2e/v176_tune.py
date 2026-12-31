@@ -52,7 +52,7 @@ async def main():
         await page.evaluate("window.__lumalab.engine.sync()")
         ids = await page.evaluate("window.__lumalab.engine.graph.strip(window.__lumalab.app.project.tracks[0].id).chain.instances.map(i=>i.id)")
         tid = await page.evaluate("window.__lumalab.app.project.tracks[0].id")
-        assert ids[:2] == [f'tune_{tid}_ap', f'tune_{tid}_hm'] and len(ids) == 5, ids
+        assert ids[:1] == [f'tune_{tid}_hm'] and f'tune_{tid}_ap' not in ids and len(ids) == 4, ids  # 1.7.9: auto-tune only in Classic (Duet = its harmony voice)
         await page.screenshot(path=os.path.join(SHOTS, 'v176_tune.png'))
         await page.click('.tune-sheet .sheet-close'); await page.wait_for_timeout(300); await page.evaluate("document.querySelector('.vs7-sheet [data-vsx]')?.click()"); await page.wait_for_timeout(250)
         badge = await page.evaluate("document.querySelector('[data-act=autopitch]').classList.contains('on')"); assert badge

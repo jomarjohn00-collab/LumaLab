@@ -58,33 +58,45 @@ const VIEWS = {
     };
   },
 
+  /** 1.7.9: one short screen — pick the badge, one "why" box, specialty dropdown, optional link, one big button */
   async apply(body, { badge, reload }) {
-    const pick = applyBadge(badge);
-    if (!pick) {
-      body.innerHTML = `<p class="small muted">Pick a badge to apply for. The LumaLab team reviews every request and you get a notification with the answer.</p>
-        <div class="bh-grid">${APPLY_BADGES.map(b => `<button class="card glass bh-pick" data-pick="${b.key}">${badgeSvg(b.key, 'lg')}<b>${esc(b.name)}</b><small class="muted">${b.simple ? 'Quick — one sentence' : b.needsLinks ? 'Specialty + portfolio' : 'Short form'}</small></button>`).join('')}</div>`;
-      body.onclick = e => { const b = e.target.closest('[data-pick]'); if (b) VIEWS.apply(body, { badge: b.dataset.pick, reload }); };
-      return;
-    }
-    body.innerHTML = `<form class="dlg bh-form" novalidate>
-      <div class="bo-head">${badgeSvg(pick.key, 'lg')}<div><b>Apply for ${esc(pick.name)}</b><p class="small muted">${esc(pick.hint)}</p></div></div>
-      <label class="ctl"><span>${esc(pick.ask)}</span><textarea class="field" name="reason" rows="${pick.simple ? 2 : 4}" maxlength="${pick.simple ? 300 : 1000}" required></textarea></label>
-      ${pick.simple ? '' : `<div class="ctl"><span>Your specialty${pick.needsLinks ? '' : ' <small class="muted">(optional)</small>'}</span><div class="chips bh-spec" role="radiogroup">${SPECIALTIES.map(([k, l]) => `<button type="button" class="chip" data-spec="${k}" role="radio" aria-checked="false">${esc(l)}</button>`).join('')}</div>
-        <input class="field" name="spectext" maxlength="120" placeholder="e.g. Trap producer, R&B singer, mixing engineer"></div>
-      <label class="ctl"><span>Portfolio link(s)${pick.needsLinks ? '' : ' <small class="muted">(optional)</small>'}</span><textarea class="field" name="links" rows="2" placeholder="https://soundcloud.com/you&#10;https://youtube.com/@you"></textarea></label>`}
-      <div class="row-end"><button type="button" class="btn ghost" data-back>Back</button><button class="btn primary" data-send>${icon('send')} Send application</button></div></form>`;
-    const f = $('form', body); let spec = '';
-    body.onclick = e => {
-      if (e.target.closest('[data-back]')) return VIEWS.apply(body, { badge: '', reload });
-      const sp = e.target.closest('[data-spec]'); if (sp) { spec = sp.dataset.spec; $$('[data-spec]', f).forEach(x => { x.classList.toggle('on', x === sp); x.setAttribute('aria-checked', String(x === sp)); }); }
+    let pick = applyBadge(badge) || APPLY_BADGES.find(b => b.simple) || APPLY_BADGES[0];
+    body.innerHTML = `<form class="bh-form bh-easy" novalidate>
+      <p class="small muted">Takes 30 seconds. The LumaLab team reviews every request and you get a notification with the answer.</p>
+      <div class="bh-choose" role="radiogroup" aria-label="Badge">${APPLY_BADGES.map(b => `<button type="button" class="bh-opt ${b.key === pick.key ? 'on' : ''}" data-pick="${b.key}" role="radio" aria-checked="${b.key === pick.key}">${badgeSvg(b.key, 'lg')}<small>${esc(b.name)}</small></button>`).join('')}</div>
+      <label class="ctl"><span data-ask>${esc(pick.ask)}</span><textarea class="field" name="reason" rows="3" maxlength="1000" required data-reason placeholder="${esc(pick.hint)}"></textarea><small class="muted bh-count" data-count></small></label>
+      <label class="ctl"><span>Your specialty <small class="muted" data-specopt>${pick.needsLinks ? '' : '(optional)'}</small></span>
+        <select class="field" name="specialty"><option value="">Choose…</option>${SPECIALTIES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+      <label class="ctl"><span>Portfolio link <small class="muted" data-linkopt>${pick.needsLinks ? '(needed for this badge)' : '(optional)'}</small></span><input class="field" name="links" type="url" inputmode="url" autocomplete="url" placeholder="soundcloud.com/you"></label>
+      <button class="btn primary bh-submit" data-send>${icon('send')} Send application</button>
+      <p class="warn small" data-err hidden></p></form>`;
+    const f = $('form', body), err = $('[data-err]', f);
+    const count = () => { const n = f.reason.value.trim().length, max = pick.simple ? 300 : 1000, min = pick.simple ? 3 : 10; $('[data-count]', f).textContent = n < min ? `at least ${min} characters` : `${n}/${max}`; };
+    const setPick = k => {
+      pick = applyBadge(k) || pick;
+      $$('[data-pick]', f).forEach(x => { const on = x.dataset.pick === pick.key; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+      $('[data-ask]', f).textContent = pick.ask; f.reason.placeholder = pick.hint;
+      $('[data-specopt]', f).textContent = pick.needsLinks ? '' : '(optional)'; $('[data-linkopt]', f).textContent = pick.needsLinks ? '(needed for this badge)' : '(optional)';
+      count(); err.hidden = true;
     };
+    count(); f.reason.oninput = count;
+    body.onclick = e => { const b = e.target.closest('[data-pick]'); if (b) setPick(b.dataset.pick); };
     f.onsubmit = async e => {
       e.preventDefault();
-      const a = { badge: pick.key, reason: f.reason.value.trim(), specialty: spec || null, specialty_text: f.spectext?.value.trim() || null, portfolio_links: parseLinks(f.links?.value) };
-      const bad = applicationError(a); if (bad) return toast(bad);
-      const btn = $('[data-send]', f); btn.disabled = true;
-      try { await badgeHub.apply(a); toast('Application sent — you’ll get a notification with the answer', 3000); VIEWS.mine(body, { reload }); }
-      catch (err) { btn.disabled = false; if (missingSchema(err)) body.innerHTML = errHtml(err); else toast(/duplicate|already done|unique/i.test(`${err.message} ${err.raw || ''}`) ? `You already have a ${pick.name} request waiting for review` : friendly(err.message)); }
+      const a = { badge: pick.key, reason: f.reason.value.trim(), specialty: f.specialty.value || null, specialty_text: null, portfolio_links: parseLinks(f.links.value) };
+      const bad = applicationError(a); if (bad) { err.textContent = bad; err.hidden = false; return; }
+      const btn = $('[data-send]', f); btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        await badgeHub.apply(a);
+        body.innerHTML = `<div class="bh-done" role="status"><span class="bh-check">${icon('check')}</span><h3>Application sent</h3>
+          <p class="muted">Your ${esc(pick.name)} request is waiting for review. You'll get a notification with the answer.</p>
+          <button class="btn primary bh-submit" data-mine>See my applications</button><button class="btn ghost" data-again>Apply for another badge</button></div>`;
+        body.onclick = ev => { if (ev.target.closest('[data-mine]')) return VIEWS.mine(body, { reload }); if (ev.target.closest('[data-again]')) return VIEWS.apply(body, { badge: '', reload }); };
+      } catch (er) {
+        btn.disabled = false; btn.innerHTML = `${icon('send')} Send application`;
+        if (missingSchema(er)) body.innerHTML = errHtml(er);
+        else { err.textContent = /duplicate|already done|unique/i.test(`${er.message} ${er.raw || ''}`) ? `You already have a ${pick.name} request waiting for review` : friendly(er.message); err.hidden = false; }
+      }
     };
   },
 

@@ -101,7 +101,8 @@ export function presetTune(preset, intensity = 0.8, { key = 0, scale = 'major' }
 /** the full chain (AutoPitch first) for a track, at an intensity, in the project's key/scale */
 export function voicePresetChain(preset, intensity = 0.8, project = {}) {
   const tune = presetTune(preset, intensity, { key: project.key ?? 0, scale: project.scale ?? 'major' });
-  const chain = [newFx('autotune', tune)];
+  // 1.7.9: only Classic corrects pitch; every other preset is its chain (a shift / formant move becomes a plain Pitch Shift)
+  const chain = preset.name === 'Classic' ? [newFx('autotune', tune)] : (tune.shift || tune.formant) ? [newFx('pitch', { semitones: Math.max(-12, Math.min(12, Math.round(tune.shift || 0))), formant: Math.max(-6, Math.min(6, tune.formant || 0)) })] : [];
   for (const [type, params] of preset.chain) {
     const f = newFx(type, params);
     if (type === 'harmony') { f.params.key = tune.key; f.params.scale = tune.scale; }

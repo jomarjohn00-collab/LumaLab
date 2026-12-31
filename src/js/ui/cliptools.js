@@ -36,11 +36,15 @@ export function successBar(text = 'Success') {
 }
 /** run an audio op in the DSP worker on the clip's region and point the clip at the result (undoable) */
 export async function processClip(c, op, params, label, suffix) {
+  return processClipWith(c, label, suffix, (chans, sr) => clipOp(op, chans, sr, params));
+}
+/** 1.7.9: same as processClip, with any renderer (chans, sr) => Promise<chans> (Clip AI's offline effect renders) */
+export async function processClipWith(c, label, suffix, render) {
   if (busy) return toast('Still processing the last clip…');
   busy = true; clipBusy(c.id, true);
   try {
     const { sr, chans } = await regionOf(c);
-    const out = await clipOp(op, chans, sr, params);
+    const out = await render(chans, sr);
     const id = uid('aud'), seconds = out[0].length / sr;
     await store.putAudio(audioRecord(id, `${c.name || 'Clip'} (${label.toLowerCase()})`, sr, out));
     const b = new AudioBuffer({ numberOfChannels: out.length, length: out[0].length, sampleRate: sr }); out.forEach((x, i) => b.copyToChannel(x, i));

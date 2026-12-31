@@ -95,6 +95,7 @@ async def main():
         await page.click('[data-tmode="choir"]'); await page.wait_for_timeout(150)
         choir = await page.evaluate(f"[{T}.tune.mode, {T}.fx.length]")
         ok(classic[0] == 'classic' and choir[0] == 'choir' and classic[1] == choir[1], f'modes change Tune only {classic} vs {choir}')
+        await page.click('[data-tmode="classic"]'); await page.wait_for_timeout(150)  # 1.7.9: the strength knob is pitch correction — Classic only
         await page.evaluate("(()=>{const r=document.querySelector('[data-tstr]'); r.value=88; r.dispatchEvent(new Event('input',{bubbles:true}));})()")
         # monitoring through Tune (+ the track FX)
         await page.click('[data-tmon]'); await page.wait_for_function(f"{J}.app.settings.monitoring === true", timeout=8000); await page.wait_for_timeout(600)
@@ -159,16 +160,16 @@ async def main():
         await page.evaluate("(()=>{ const c = window.LUMALAB_TEST_CLOUD; c._calls.length = 0; })()")
         await page.evaluate("import('./js/ui/badges.js').then(m => m.openBadges({ tab: 'apply', badge: 'verified' }))"); await page.wait_for_selector('.bh-form [name=reason]')
         await page.fill('.bh-form [name=reason]', 'I release a song every month and produce for my friends.')
-        await page.click('.bh-form [data-spec=singer]'); await page.fill('.bh-form [name=spectext]', 'R&B singer-songwriter')
-        await page.fill('.bh-form [name=links]', 'soundcloud.com/jair\nhttps://youtube.com/@jair')
+        await page.select_option('.bh-form [name=specialty]', 'singer')  # 1.7.9: one-screen form with a specialty dropdown
+        await page.fill('.bh-form [name=links]', 'soundcloud.com/jair https://youtube.com/@jair')
         await snap(page, 'v173-badge-application.png')
-        await page.click('.bh-form [data-send]'); await page.wait_for_timeout(600)
+        await page.click('.bh-form [data-send]'); await page.wait_for_selector('.bh-done', timeout=5000); ok('Application sent' in await page.inner_text('.bh-done'), '1.7.9: clear success state after sending')
         ins = await page.evaluate("window.LUMALAB_TEST_CLOUD._calls.filter(c => c[0] === 'insert' && c[1] === 'badge_applications').map(c => c[2])")
         ok(ins and ins[0]['badge'] == 'verified' and ins[0]['specialty'] == 'singer' and ins[0]['portfolio_links'] == ['https://soundcloud.com/jair', 'https://youtube.com/@jair'], f'application stored {ins[:1]}')
         await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
         # beta tester: simple form
         await page.evaluate("import('./js/ui/badges.js').then(m => m.openBadges({ tab: 'apply', badge: 'beta_tester' }))"); await page.wait_for_selector('.bh-form [name=reason]')
-        ok(await page.locator('.bh-form [name=links]').count() == 0, 'Beta Tester application is one short question')
+        ok(await page.locator('.bh-form [data-pick=beta_tester][aria-checked=true]').count() == 1 and 'optional' in await page.inner_text('.bh-form'), '1.7.9: Beta Tester preselected, the rest optional')
         await page.locator('.sheet-close').last.click(); await page.wait_for_timeout(300)
         # founder: requests list (one-tap approve) and give by username
         await page.evaluate("import('./js/ui/badges.js').then(m => m.openBadges({ tab: 'requests' }))"); await page.wait_for_selector('.bdg-req')

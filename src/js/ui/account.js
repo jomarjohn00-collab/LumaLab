@@ -3,7 +3,7 @@ import { $, $$, esc, icon, toast, sheet, confirmDlg, fmtDate } from './dom.js';
 import { app, openProject, saveProject } from '../state.js';
 import { store } from '../store/db.js';
 import { EFFECTS } from '../model/effects-def.js';
-import { cloudConfigured, auth, profiles, projects as cloudProjects, shares, aiStatus, askAI, aiSettings } from '../cloud.js';
+import { cloudConfigured, auth, profiles, projects as cloudProjects, shares, aiStatus } from '../cloud.js';
 import { usernameError, normalizeUsername, ROLE_LABEL } from '../model/social-rules.js';
 
 const go = v => app.emit('navigate', v);
@@ -209,7 +209,6 @@ async function renderSignedIn(el, body, user) {
 export async function shareSheet(p) { return (await import('./social.js')).inviteSheet(p); }
 
 /* ---------------- AI assistant ---------------- */
-const TASKS = [['help', 'How do I…'], ['preset', 'Vocal preset'], ['mix', 'Mixing tips'], ['eq', 'EQ advice'], ['record', 'Recording help'], ['master', 'Mastering'], ['explain', 'Explain an effect'], ['organize', 'Organize project']];
 const aiCard = () => `<section class="card glass ai"><h2>${icon('sparkle')} AI music assistant</h2><p class="small" data-aistatus>Checking configuration…</p><button class="btn sm" data-openai>Open assistant</button></section>`;
 function bindAi(root) {
   const st = $('[data-aistatus]', root); if (!st) return;
@@ -223,41 +222,8 @@ export function projectContext(p = app.project) {
     tracks: p.tracks.map(t => ({ name: t.name, type: t.type, volume: +t.volume.toFixed(2), pan: +t.pan.toFixed(2), mute: t.mute, solo: t.solo, preset: t.fxPreset || t.style?.name || '', effects: t.fx.filter(f => f.enabled).map(f => EFFECTS[f.type]?.name || f.type), clips: p.clips.filter(c => c.trackId === t.id).length })),
     master: { effects: p.master.fx.filter(f => f.enabled).map(f => EFFECTS[f.type]?.name || f.type), mastering: p.mastering.enabled ? `${p.mastering.preset} ${p.mastering.intensity}% → ${p.mastering.targetLufs} LUFS` : 'off' } };
 }
-const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^#+\s*(.+)$/gm, '<b>$1</b>').replace(/^\s*[-*]\s+/gm, '• ').replace(/\n/g, '<br>');
 
-export async function openAssistant(task = 'help') {
-  const cfg = aiSettings.get();
-  const s = sheet(`<div class="dlg assistant"><p class="small" data-st>Checking…</p>
-    <div class="chips">${TASKS.map(([k, l]) => `<button class="chip ${k === task ? 'on' : ''}" data-task="${k}">${l}</button>`).join('')}</div>
-    <textarea class="field" rows="3" maxlength="800" data-q placeholder="Ask anything — e.g. “how do I hear myself while recording?”, “my voice sounds muddy”, “what does a de-esser do?”"></textarea>
-    <div class="row-end"><button class="btn primary" data-ask>${icon('sparkle')} Ask</button></div>
-    <div class="ai-out" data-out></div>
-    <details class="ai-set"><summary class="small">AI settings</summary>
-      <label class="ctl"><span>Answer with</span><select class="field" data-prov>
-        <option value="auto" ${cfg.provider !== 'offline' ? 'selected' : ''}>Best available (your key → server → free AI → offline help)</option>
-        <option value="offline" ${cfg.provider === 'offline' ? 'selected' : ''}>Offline help only (no internet)</option></select></label>
-      <label class="switch"><input type="checkbox" role="switch" data-free ${cfg.free === true ? 'checked' : ''}><span></span>Use the free public AI when there's no key (opt-in: your question is sent to the public pollinations.ai service)</label>
-      <label class="ctl"><span>Your API key <small class="muted">(optional — OpenRouter or any OpenAI-compatible service; stored only on this device)</small></span><input class="field" type="password" data-key autocomplete="off" placeholder="sk-or-…" value="${esc(cfg.key || '')}"></label>
-      <label class="ctl"><span>Endpoint <small class="muted">(empty = OpenRouter)</small></span><input class="field" data-url placeholder="https://openrouter.ai/api/v1/chat/completions" value="${esc(cfg.url || '')}"></label>
-      <label class="ctl"><span>Model <small class="muted">(empty = automatic)</small></span><input class="field" data-model placeholder="openrouter/auto" value="${esc(cfg.model || '')}"></label>
-      <div class="row-end"><button class="btn sm ghost" data-clearkey>Remove key</button><button class="btn sm primary" data-saveai>Save</button></div>
-    </details>
-    <p class="small muted">Your question and a summary of the open project (track names, effects, tempo, key — no audio) are sent to the AI service shown above; offline help never leaves the device.</p></div>`, { title: 'AI music assistant', full: true });
-  const showStatus = async () => { const r = await aiStatus(); const el = $('[data-st]', s.body); if (!el) return; el.textContent = r.text; el.className = 'small ' + (r.online ? 'ok' : 'muted'); };
-  showStatus();
-  s.body.addEventListener('click', async e => {
-    const t = e.target.closest('[data-task]'); if (t) { task = t.dataset.task; $$('[data-task]', s.body).forEach(b => b.classList.toggle('on', b === t)); return; }
-    if (e.target.closest('[data-saveai]')) { aiSettings.set({ provider: $('[data-prov]', s.body).value, free: $('[data-free]', s.body).checked, key: $('[data-key]', s.body).value.trim(), url: $('[data-url]', s.body).value.trim(), model: $('[data-model]', s.body).value.trim() }); toast('AI settings saved'); return showStatus(); }
-    if (e.target.closest('[data-clearkey]')) { aiSettings.clearKey(); $('[data-key]', s.body).value = ''; toast('Key removed from this device'); return showStatus(); }
-    if (!e.target.closest('[data-ask]')) return;
-    const out = $('[data-out]', s.body), btn = $('[data-ask]', s.body); btn.disabled = true; out.innerHTML = '<p class="muted">Thinking…</p>';
-    try {
-      const j = await askAI(task, $('[data-q]', s.body).value.trim(), projectContext());
-      const via = { key: 'your key', edge: 'server', free: 'free AI', offline: 'offline help' }[j.via] || '';
-      out.innerHTML = `<div class="card glass">${j.note ? `<p class="small muted">${esc(j.note)}</p>` : ''}${md(j.reply || '(no answer)')}${via ? `<p class="small muted">— ${via}${j.model ? ' · ' + esc(j.model) : ''}</p>` : ''}</div>`;
-    }
-    catch (err) { out.innerHTML = `<p class="warn">${esc(err.message)}</p>`; } finally { btn.disabled = false; }
-  });
-}
+/** 1.7.9: the assistant is the LumaLab AI chat (ui/aichat.js): idea tiles that act on the project, prompt chips and a thread */
+export async function openAssistant(task = 'help', opts = {}) { return (await import('./aichat.js')).openAIChat({ task, ...opts }); }
 
 const googleG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.3 12 2.3 6.7 2.3 2.4 6.6 2.4 12s4.3 9.7 9.6 9.7c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/></svg>';

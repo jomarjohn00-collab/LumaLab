@@ -44,7 +44,7 @@ export function openTune(trackId) {
       <p class="small muted" data-tmsg>${mon ? 'Live monitoring is on — wear headphones.' : 'Records dry. Tune plays live, on playback and in exports, and you can change it any time.'}</p>
       <div class="tune-modes" role="radiogroup" aria-label="Tune mode">${TUNE_MODES.map(m => `<button class="vs-btn ${m.id === x.mode ? 'on' : ''}" data-tmode="${m.id}" role="radio" aria-checked="${m.id === x.mode}" title="${esc(m.desc)}"><span class="vs-ic">${icon(MODE_ICON[m.id])}</span><small>${esc(m.name)}</small></button>`).join('')}</div>
       <p class="small muted tune-desc">${esc(TUNE_MODES.find(m => m.id === x.mode).desc)}</p>
-      <div class="tune-mid">${knob(pct, on)}
+      <div class="tune-mid">${x.mode === 'classic' ? knob(pct, on) : `<p class="tune-nocorr small muted">${icon('info')} No pitch correction in ${esc((TUNE_MODES.find(m => m.id === x.mode) || {}).name || x.mode)} — only <b>Classic</b> auto-tunes. Its harmony voices still play.</p>`}
         <div class="tune-ks">
           <label class="ctl"><span>Key</span><span class="dd"><select data-tkey aria-label="Key">${NOTE_NAMES.map((n, i) => `<option value="${i}" ${i === x.key ? 'selected' : ''}>${n}</option>`).join('')}</select>${icon('chevDown')}</span></label>
           <label class="ctl"><span>Scale</span><span class="dd"><select data-tscale aria-label="Scale">${TUNE_SCALES.map(([k, l]) => `<option value="${k}" ${k === x.scale && x.mask == null ? 'selected' : ''}>${esc(l)}</option>`).join('')}${x.mask != null ? '<option value="" selected>Custom notes</option>' : ''}</select>${icon('chevDown')}</span></label>

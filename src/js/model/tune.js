@@ -9,10 +9,10 @@ import { SCALES, maskPcs, pcsMask, tunerScale } from '../dsp/scales.js';
 
 export const TUNE_MODES = [
   { id: 'classic', name: 'Classic', desc: 'Tight, quick retune — the signature tuned pop vocal.' },
-  { id: 'natural', name: 'Natural', desc: 'Transparent correction that keeps vibrato and slides.' },
-  { id: 'duet', name: 'Duet', desc: 'Tuned lead plus a second voice an octave below.' },
-  { id: 'choir', name: 'Choir', desc: 'Thirds, fifths and octaves stacked around your voice.' },
-  { id: 'third', name: 'Third', desc: 'One in-key harmony a third above the lead.' },
+  { id: 'natural', name: 'Natural', desc: 'Your own voice, untouched — no pitch correction (only Classic auto-tunes).' },
+  { id: 'duet', name: 'Duet', desc: 'Your lead plus a second voice an octave below (no pitch correction).' },
+  { id: 'choir', name: 'Choir', desc: 'Thirds, fifths and octaves stacked around your voice (no pitch correction).' },
+  { id: 'third', name: 'Third', desc: 'One in-key harmony a third above the lead (no pitch correction).' },
 ];
 export const TUNE_MODE_IDS = TUNE_MODES.map(m => m.id);
 /** the scales offered in the Tune panel */
@@ -42,22 +42,42 @@ export const STYLE_CATEGORIES = [
   { id: 'scifi', name: 'Sci-Fi', ring: 'wave', color: '#19c6d1' },
 ];
 const S = (id, cat, name, icon, desc, tune, color = []) => ({ id, cat, name, icon, desc, tune, color });
+// 1.7.9 Hip Hop chain parts: parametric EQ (low-cut, mud, presence, air), de-esser and the −1 dBFS safety limiter
+const HH_EQ = q => ['parametric', { lowCut: 100, f1: 300, g1: -3, q1: 1.1, f2: 800, g2: 0, q2: 1, f3: 4000, g3: 3, q3: 0.9, f4: 11000, g4: 2.5, q4: 0.7, highCut: 20000, ...q }];
+const HH_DE = (threshold, amount) => ['deesser', { frequency: 6500, threshold, amount }];
+const HH_LIM = ['limiter', { gain: 0, ceiling: -1, release: 60 }];
+/** 1.7.9: the Hip Hop styles, in the order of the panel */
+export const HIPHOP_STYLE_IDS = ['modernRap', 'stone', 'yummy', 'playCard', 'ocean', 'stacked', 'adlib'];
 export const VOCAL_STYLES = [
   S('classic', 'essentials', 'Classic', 'vsClassic', 'Tight, quick retune — the signature tuned pop vocal.', null),
-  S('duet', 'essentials', 'Duet', 'vsDuet', 'Tuned lead plus a second voice an octave below.', null),
+  S('duet', 'essentials', 'Duet', 'vsDuet', 'Your lead plus a second voice an octave below.', null),
   S('choir', 'essentials', 'Big Harmony', 'vsHarmony', 'Thirds, fifths and octaves stacked around your voice.', null),
-  S('natural', 'essentials', 'Natural', 'vsNatural', 'Transparent correction that keeps vibrato and slides.', null),
+  S('natural', 'essentials', 'Natural', 'vsNatural', 'Your own voice, untouched — no pitch correction.', null),
   S('third', 'essentials', 'Third', 'vsThird', 'One in-key harmony a third above the lead.', null),
-  S('modernRap', 'hiphop', 'Modern Rap', 'vsRap', 'Instant hard tune, punchy compression and a tight slap.', { speed: 3, soft: 30, flex: 0.05, softFlex: 0.3 },
-    [['compressor', { threshold: -26, ratio: 5, attack: 4, makeup: 6 }], ['saturation', { drive: 0.3, mix: 0.35 }], ['slapback', { time: 0.09, mix: 0.2 }]]),
-  S('stone', 'hiphop', 'Stone', 'vsStone', 'Heavy and dark: lower formant, an octave-down shadow and tape weight.', { speed: 8, soft: 45, flex: 0.1, softFlex: 0.4, formant: -2, harmony: { octaveDown: 0.4, width: 0.4 } },
-    [['eq3', { low: 4, lowFreq: 150, mid: -2, midFreq: 900, high: -4, highFreq: 7000 }], ['tape', { drive: 0.45, mix: 0.6 }]]),
-  S('yummy', 'hiphop', 'Yummy', 'vsYummy', 'Sweet melodic rap: soft glide, chorus sheen and a ping-pong throw.', { speed: 22, soft: 80, flex: 0.3, softFlex: 0.6, humanize: 0.3 },
-    [['chorus', { mix: 0.32, depth: 0.45 }], ['exciter', { amount: 0.5, drive: 0.5 }], ['pingpong', { time: 0.25, feedback: 0.3, mix: 0.16 }]]),
-  S('playCard', 'hiphop', 'Play Card', 'vsCard', 'Lo-fi phone-speaker hook with a crunchy edge and a quarter echo.', { speed: 0, soft: 25, flex: 0, softFlex: 0.2 },
-    [['telephone', { drive: 0.35, mix: 0.6 }], ['bitcrusher', { bits: 12, downsample: 2, mix: 0.25 }], ['delay', { time: 0.375, feedback: 0.35, mix: 0.18 }]]),
-  S('ocean', 'hiphop', 'Ocean', 'vsOcean', 'Floating, wide and wet: slow tune, flanged swell and a long hall.', { speed: 40, soft: 110, flex: 0.4, softFlex: 0.7, humanize: 0.5 },
-    [['flanger', { mix: 0.3, rate: 0.15 }], ['widener', { width: 1.6, haas: 8 }], ['hallReverb', { mix: 0.32, decay: 3.6 }]]),
+  // 1.7.9 Hip Hop rebuilt: every style is a full, clean rap vocal chain — low-cut ~100 Hz, mud cut ~300 Hz, a 3–5 kHz
+  // presence lift and air (parametric EQ), de-esser, firm compression, saturation, a short slap / plate (or its own
+  // space) and a true-peak limiter at −1 dBFS last, so no style can clip or crackle. Each one has its own character.
+  S('modernRap', 'hiphop', 'Modern Rap', 'vsRap', 'Upfront and punchy: presence, firm compression, grit and a tight slap.', { speed: 2, soft: 25, flex: 0.03, softFlex: 0.25 },
+    [HH_EQ({ lowCut: 100, g1: -3, f3: 4000, g3: 4, g4: 3 }), HH_DE(-30, 8), ['compressor', { threshold: -24, ratio: 5, attack: 3, release: 80, knee: 6, makeup: 5 }],
+      ['saturation', { autoGain: 1, drive: 0.3, mix: 0.35 }], ['slapback', { time: 0.095, tone: 5000, mix: 0.16 }], ['plateReverb', { mix: 0.08, decay: 0.9, preDelay: 0.01 }], HH_LIM]),
+  S('stone', 'hiphop', 'Stone', 'vsStone', 'Heavy and dark: lower formant, an octave-down shadow, tape weight and a tight room.', { speed: 8, soft: 45, flex: 0.1, softFlex: 0.4, formant: -2, harmony: { octaveDown: 0.32, width: 0.4 } },
+    [HH_EQ({ lowCut: 90, f1: 170, g1: 2.5, q1: 0.8, f2: 360, g2: -3.5, f3: 3200, g3: 2.5, g4: -1 }), HH_DE(-30, 7), ['compressor', { threshold: -24, ratio: 6, attack: 8, release: 120, knee: 6, makeup: 5 }],
+      ['tape', { autoGain: 1, drive: 0.45, bump: 1.5, tone: 12000, mix: 0.55 }], ['studioReverb', { mix: 0.1, decay: 0.7 }], HH_LIM]),
+  S('yummy', 'hiphop', 'Yummy', 'vsYummy', 'Sweet melodic rap: airy top, chorus sheen and a ping-pong throw.', { speed: 22, soft: 80, flex: 0.3, softFlex: 0.6, humanize: 0.3 },
+    [HH_EQ({ lowCut: 110, g1: -2.5, f1: 320, f3: 3800, g3: 3, f4: 12000, g4: 4 }), HH_DE(-32, 10), ['compressor', { threshold: -22, ratio: 4, attack: 5, release: 110, knee: 8, makeup: 4 }],
+      ['exciter', { amount: 0.35, freq: 6000, drive: 0.4 }], ['chorus', { mix: 0.22, depth: 0.4 }], ['pingpong', { time: 0.25, feedback: 0.28, mix: 0.13 }], ['plateReverb', { mix: 0.14, decay: 1.6 }], HH_LIM]),
+  S('playCard', 'hiphop', 'Play Card', 'vsCard', 'Phone-speaker hook: narrow mids, crunch and a quarter echo.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2 },
+    [HH_EQ({ lowCut: 140, g1: -2, f3: 2500, g3: 3, g4: -2 }), ['compressor', { threshold: -26, ratio: 6, attack: 2, release: 70, knee: 4, makeup: 5 }],
+      ['telephone', { autoGain: 1, drive: 0.3, mix: 0.5 }], ['saturation', { autoGain: 1, drive: 0.35, mix: 0.4 }], ['delay', { time: 0.375, feedback: 0.3, mix: 0.15 }], HH_LIM]),
+  S('ocean', 'hiphop', 'Ocean', 'vsOcean', 'Floating, wide and wet: doubled edges, a flanged swell and a long hall.', { speed: 40, soft: 110, flex: 0.4, softFlex: 0.7, humanize: 0.5 },
+    [HH_EQ({ lowCut: 100, g1: -2, f3: 4500, g3: 2, f4: 12000, g4: 3.5 }), HH_DE(-30, 8), ['compressor', { threshold: -22, ratio: 3, attack: 10, release: 160, knee: 10, makeup: 3 }],
+      ['saturation', { autoGain: 1, drive: 0.15, mix: 0.25 }], ['doubler', { amount: 0.35, spread: 1, detune: 0.35, delay: 20 }], ['flanger', { mix: 0.18, rate: 0.15 }], ['hallReverb', { mix: 0.26, decay: 3.2 }], HH_LIM]),
+  S('stacked', 'hiphop', 'Stacked', 'vsStack', 'Doubled hook: a tight left / right double under the lead, glued and bright.', { speed: 6, soft: 50, flex: 0.08, softFlex: 0.35 },
+    [HH_EQ({ lowCut: 100, g1: -3, f3: 3600, g3: 3.5, g4: 2.5 }), HH_DE(-30, 8), ['compressor', { threshold: -24, ratio: 4.5, attack: 4, release: 90, knee: 6, makeup: 5 }],
+      ['doubler', { amount: 0.75, spread: 0.9, detune: 0.5, delay: 24 }], ['saturation', { autoGain: 1, drive: 0.2, mix: 0.3 }], ['plateReverb', { mix: 0.12, decay: 1.2 }], HH_LIM]),
+  S('adlib', 'hiphop', 'Ad-Libs', 'vsAdlib', 'Ad-lib layer: thin and hyped, hard-squashed, wide, with a slap and a bouncing throw.', { speed: 3, soft: 30, flex: 0.05, softFlex: 0.3, formant: 0.5 },
+    [HH_EQ({ lowCut: 180, g1: -3, f3: 3500, g3: 5, g4: 2, highCut: 14000 }), HH_DE(-28, 8), ['compressor', { threshold: -28, ratio: 8, attack: 1.5, release: 60, knee: 4, makeup: 6 }],
+      ['saturation', { autoGain: 1, drive: 0.4, mix: 0.45 }], ['widener', { width: 1.4, haas: 8 }], ['slapback', { time: 0.12, tone: 4500, mix: 0.22 }], ['pingpong', { time: 0.3, feedback: 0.3, mix: 0.16 }], HH_LIM]),
   S('simulacrum', 'hyperpop', 'Simulacrum', 'vsSim', 'A copy of you a fifth up: bright formant, glassy chorus.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2, shift: 7, formant: 3 },
     [['chorus', { mix: 0.38, depth: 0.5 }], ['reverb', { mix: 0.25, decay: 2.4 }]]),
   S('ultrashift', 'hyperpop', 'Ultrashift', 'vsShift', 'Full octave up, chipmunk formant and a hot, wide top.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2, shift: 12, formant: 4 },
@@ -142,10 +162,15 @@ export function tuneParams(tune) {
  * The processing Tune puts in front of the FX chain: [] when off, else the pitch corrector and (Duet / Choir / Third)
  * its harmony voices. Ids are stable per track so knob moves update the running nodes in place (no rebuild).
  */
+/** 1.7.9: pitch correction (auto-tune) runs ONLY in Classic — every other mode and Vocal Style is its sound without it */
+export const tuneCorrects = tune => { const t = normTune(tune); return !t.style && t.mode === 'classic'; };
 export function tuneChain(track) {
   const tune = track?.tune; if (!tune?.enabled) return [];
   const t = normTune(tune), p = tuneParams(t), m = charOf(t), st = t.style && findTuneStyle(t.style);
-  const out = [{ id: `tune_${track.id}_ap`, type: 'autotune', enabled: true, tune: true, params: p }];
+  const out = [];
+  if (!t.style && t.mode === 'classic') out.push({ id: `tune_${track.id}_ap`, type: 'autotune', enabled: true, tune: true, params: p });
+  else if (m.shift || m.formant || t.detune) // a style's octave / fifth / formant move is a plain pitch shift — never a correction
+    out.push({ id: `tune_${track.id}_ps`, type: 'pitch', enabled: true, tune: true, params: { semitones: Math.max(-12, Math.min(12, Math.round(m.shift || 0))), fine: t.detune || 0, formant: Math.max(-6, Math.min(6, m.formant || 0)), mix: 1 } });
   if (m.harmony) {
     const h = { lead: 1, blend: 1, inKey: 1, key: t.key, scale: t.mask != null || m.scale === 'chromatic' ? 'chromatic' : t.scale, width: 0.6 };
     for (const n of HARM_KEYS) h[n] = 0;

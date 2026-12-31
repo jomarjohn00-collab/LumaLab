@@ -22,7 +22,6 @@ export function applicationError(a) {
     if (!SPECIALTIES.some(([k]) => k === a.specialty)) return 'Pick your specialty';
     if (!(a.portfolio_links || []).length) return 'Add at least one portfolio link';
   }
-  if (a.specialty === 'other' && !String(a.specialty_text || '').trim()) return 'Tell us your specialty';
   return '';
 }
 /** a notification body "key:Name" / "accepted:key" / "approved:key" split into parts */

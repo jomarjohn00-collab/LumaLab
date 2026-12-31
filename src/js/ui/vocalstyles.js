@@ -21,6 +21,8 @@ export const STYLE_ICONS = {
   vsYummy: G('<path d="M7 20l3-9 7 2-3 9"/><path d="M10 11c-1-4 1-7 4-7 2.5 0 4 2 3 9"/>'),
   vsCard: G('<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9 8h6M9 12h6M12 15.5l1.5 1.5-1.5 1.5-1.5-1.5z"/>'),
   vsOcean: G('<path d="M3 9c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 14c2-2 4-2 6 0s4 2 6 0 4-2 6 0M3 19c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/>'),
+  vsStack: G('<rect x="4" y="6" width="16" height="4" rx="2"/><rect x="4" y="14" width="16" height="4" rx="2"/><path d="M8 8h.01M8 16h.01"/>'),
+  vsAdlib: G('<path d="M4 14v-4l9-5v14l-9-5z"/><path d="M17 9c1.5 1.5 1.5 4.5 0 6M19.5 6.5c3 3 3 8 0 11"/>'),
   vsSim: G('<circle cx="12" cy="12" r="8"/><path d="M8 12a4 4 0 0 1 8 0M10 12a2 2 0 0 0 4 0"/><path d="M12 4v3"/>'),
   vsShift: G('<path d="M12 20V6M7 11l5-5 5 5"/><path d="M5 20h14"/><circle cx="12" cy="4" r="1"/>'),
   vsHyper: G('<path d="M4 6l8 6-8 6M20 6l-8 6 8 6"/>'),
@@ -82,7 +84,7 @@ export function openVocalStyles(trackId = app.selectedTrack) {
   const render = () => {
     const t = T(); if (!t) return s.close();
     const x = tune(), on = x.enabled, sid = tuneStyleId(x), c = STYLE_CATEGORIES.find(q => q.id === cat) || STYLE_CATEGORIES[0];
-    const k = on ? x.strength : 0, styles = VOCAL_STYLES.filter(v => v.cat === c.id), sel = findTuneStyle(sid);
+    const k = on ? x.strength : 0, styles = VOCAL_STYLES.filter(v => v.cat === c.id), sel = findTuneStyle(sid), corrKnob = !on || sid === 'classic'; // 1.7.9: the Intensity knob is pitch correction — Classic only
     box.innerHTML = `<header class="vs7-head">
         <button class="vs7-trk" data-vstrk aria-label="Track: ${esc(t.name)}">${icon('mic')}<span>${esc(t.name)}</span></button>
         <button class="vs7-scale ${scaleOpen ? 'on' : ''}" data-vsscale aria-expanded="${scaleOpen}" aria-label="Key and scale">${esc(scaleLabel(x))}${icon('chevDown')}</button>
@@ -93,9 +95,10 @@ export function openVocalStyles(trackId = app.selectedTrack) {
         <div class="vs7-keys" role="radiogroup" aria-label="Key">${NOTE_NAMES.map((n, i) => `<button class="${i === x.key ? 'on' : ''}" data-vskey="${i}" role="radio" aria-checked="${i === x.key}">${n}</button>`).join('')}</div>
         <div class="vs7-scales" role="radiogroup" aria-label="Scale">${TUNE_SCALES.map(([v, l]) => `<button class="${v === x.scale && x.mask == null ? 'on' : ''}" data-vsscl="${v}" role="radio" aria-checked="${v === x.scale}">${esc(l)}</button>`).join('')}</div>
         <button class="chip" data-vslearn>${icon('sparkle')} Learn key from this track</button><small class="muted" data-vsmsg></small></div>` : ''}
-      <div class="vs7-knobwrap"><div class="vs7-knob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsknob tabindex="0" role="slider" aria-label="Intensity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k * 100)}" aria-valuetext="${intensityWord(k)}">${ringSvg(c.ring, k)}
+      ${corrKnob ? `<div class="vs7-knobwrap"><div class="vs7-knob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsknob tabindex="0" role="slider" aria-label="Intensity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k * 100)}" aria-valuetext="${intensityWord(k)}">${ringSvg(c.ring, k)}
         <input type="range" class="sr-range" min="0" max="100" step="1" value="${Math.round(k * 100)}" data-vsk aria-label="Intensity"></div>
         <b class="vs7-word" data-vsword>${on ? intensityWord(k) : 'Off'}</b><small class="vs7-intensity-label">Intensity</small></div>
+` : `<div class="vs7-nocorr" data-vsnocorr><b>No pitch correction</b><small>Only <b>Classic</b> auto-tunes your voice — ${esc(sel?.name || 'this style')} is its own EQ, compression, saturation, de-ess and space.</small></div>`}
       <nav class="vs7-tabs" role="tablist">${STYLE_CATEGORIES.map(q => `<button class="${q.id === c.id ? 'on' : ''}" data-vscat="${q.id}" role="tab" aria-selected="${q.id === c.id}">${esc(q.name)}</button>`).join('')}</nav>
       <div class="vs7-styles" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => `<button class="vs7-st ${on && v.id === sid ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${on && v.id === sid}" title="${esc(v.desc)}"><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`).join('')}</div>
       <p class="small muted vs7-desc">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;

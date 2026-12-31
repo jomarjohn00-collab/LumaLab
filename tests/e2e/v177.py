@@ -58,6 +58,8 @@ async def main():
             sid = await page.eval_on_selector('[data-vsstyle]', 'e => e.dataset.vsstyle')
             await page.click(f'[data-vsstyle="{sid}"]'); await page.wait_for_timeout(80)
             ok(await page.evaluate(f"{T}.tune.enabled") and await page.evaluate(f"JSON.stringify({T}.fx)") == fx0, f'{cat}: style {sid} turns AutoPitch on, FX untouched')
+        ok(await page.locator('[data-vsnocorr]').count() == 1 and await page.locator('[data-vsk]').count() == 0, '1.7.9: no Intensity (pitch correction) knob on a non-Classic style')
+        await page.click('[data-vscat="essentials"]'); await page.click('[data-vsstyle="classic"]'); await page.wait_for_timeout(80)
         await page.evaluate("(()=>{const r=document.querySelector('[data-vsk]'); r.value=80; r.dispatchEvent(new Event('input',{bubbles:true})); r.dispatchEvent(new Event('change',{bubbles:true}));})()")
         ok(abs(await page.evaluate(f"{T}.tune.strength") - 0.8) < 1e-6, 'intensity knob 80 %')
         ok(await page.evaluate("document.querySelector('[data-act=autopitch]').classList.contains('on')"), 'pill shows On')

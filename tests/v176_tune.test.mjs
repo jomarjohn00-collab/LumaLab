@@ -50,8 +50,8 @@ test('Tune is never in the FX chain or the FX count; signal is dry -> Tune -> FX
   const t = vocal(); setTuneMode(t, 'duet');
   assert.equal(t.fx.length, 3); assert.ok(!t.fx.some(f => f.tune));
   const ch = trackChain(t);
-  assert.deepEqual(ch.slice(0, 2).map(f => f.type), ['autotune', 'harmony'], 'Tune first');
-  assert.deepEqual(ch.slice(2).map(f => f.id), t.fx.map(f => f.id), 'then the FX rack, unchanged');
+  assert.deepEqual(ch.slice(0, 1).map(f => f.type), ['harmony'], 'Tune first (1.7.9: Duet = its harmony voice, no auto-tune)');
+  assert.deepEqual(ch.slice(1).map(f => f.id), t.fx.map(f => f.id), 'then the FX rack, unchanged');
   t.tune.enabled = false; assert.deepEqual(trackChain(t).map(f => f.id), t.fx.map(f => f.id), 'Tune off = FX only');
   assert.ok(EFFECTS.autotune.hidden, 'not offered as an effect');
   const pr = read('src/js/ui/presets.js'); assert.ok(pr.includes('const n = chainOf(t).length;'), 'chain badge counts effects only');
@@ -60,11 +60,12 @@ test('Tune is never in the FX chain or the FX count; signal is dry -> Tune -> FX
 
 test('Duet, Choir and Third voices are made inside Tune (harmony voice), not with chorus or reverb', () => {
   const types = m => { const t = vocal(); setTuneMode(t, m); return tuneChain(t).map(f => f.type); };
-  assert.deepEqual(types('classic'), ['autotune']); assert.deepEqual(types('natural'), ['autotune']);
-  for (const m of ['duet', 'choir', 'third']) assert.deepEqual(types(m), ['autotune', 'harmony'], m);
-  const t = vocal(); setTuneMode(t, 'third'); const h = tuneChain(t)[1].params;
+  // 1.7.9: auto-tune only in Classic
+  assert.deepEqual(types('classic'), ['autotune']); assert.deepEqual(types('natural'), []);
+  for (const m of ['duet', 'choir', 'third']) assert.deepEqual(types(m), ['harmony'], m);
+  const t = vocal(); setTuneMode(t, 'third'); const h = tuneChain(t)[0].params;
   assert.ok(h.thirdUp > 0 && h.octaveDown === 0 && h.fifthUp === 0); assert.equal(h.inKey, 1);
-  setTuneMode(t, 'choir'); const c = tuneChain(t)[1].params; assert.ok(c.thirdUp > 0 && c.fifthUp > 0 && c.octaveUp > 0);
+  setTuneMode(t, 'choir'); const c = tuneChain(t)[0].params; assert.ok(c.thirdUp > 0 && c.fifthUp > 0 && c.octaveUp > 0);
   // stable ids: moving a knob updates the running nodes in place (no rebuild)
   const a = tuneChain(t).map(f => f.id); t.tune.strength = 0.2; assert.deepEqual(tuneChain(t).map(f => f.id), a);
 });

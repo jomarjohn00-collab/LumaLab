@@ -18,7 +18,7 @@ import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { openDrumEditor, openPianoRoll } from './editors.js';
 import { openExportSheet, exportTrack } from './exporter.js';
 import { autoMeasureMastering, renderFreeze } from '../audio/render.js';
-import { openClipMore, openClipAI } from './cliptools.js';
+import { openClipMore } from './cliptools.js';
 import { renderLyrics, renderProjectPanel, drawLyricsRuler, lyricsAutoScroll } from './lyrics.js';
 import { nativeInputs, micPermission, requestMic, openAppSettings, isNative } from '../audio/native.js';
 import { bt, compensationMs, BT_DEFAULT_LATENCY_MS, refreshBluetooth } from '../audio/bluetooth.js';
@@ -108,7 +108,7 @@ export function mountStudio(container) {
         <button data-clip="del" title="Delete clip" aria-label="Delete">${icon('trash')}</button>
         <button data-clip="dup" title="Duplicate clip" aria-label="Duplicate">${icon('copy')}</button>
         <button data-clip="loop" title="Loop / repeat the clip (drag its right handle to repeat more)" aria-label="Loop clip">${icon('loop')}</button>
-        <button data-clip="ai" title="Clip AI: measured auto-clean and auto vocal chain" aria-label="Clip AI">${icon('ai')}</button>
+        <button data-clip="ai" title="Clip AI: Voice Cleaner, Voice Changer, Harmonizer, Splitter, Audio-to-MIDI, Beat Match" aria-label="Clip AI">${icon('ai')}</button>
         <button data-clip="edit" title="Edit pattern" aria-label="Edit pattern">${icon('edit')}</button>
       </div>
       <button class="cb-more" data-clip="more" title="More clip tools" aria-label="More clip tools">${icon('dots')}</button>
@@ -748,7 +748,7 @@ function clipAction(a, btn) {
   else if (a === 'edit') editClip(c);
   else if (a === 'gain') clipGainSheet(c);
   else if (a === 'loop') { commit(c.loopLen ? 'Clip loop off' : 'Loop clip', pp => toggleClipLoop(pp, c.id)); toast(c.loopLen ? 'Looped — drag the right handle to repeat more' : 'Loop off', 1800); }
-  else if (a === 'ai') openClipAI(c);
+  else if (a === 'ai') import('./clipai.js').then(m => m.openClipAIMenu(btn || $('#clipbar [data-clip=ai]', root), c, { refresh: () => { refreshStudio(); } })); // 1.7.9: the Clip AI tool menu
   else if (a === 'more') openClipMore(btn || $('#clipbar [data-clip=more]', root), c, { refresh: () => { drawClips(); placeClipbar(); } });
 }
 
@@ -1338,7 +1338,7 @@ function updateRecPanel() {
       // 1.6.9: the growing take's waveform is redrawn ~8×/s, not every frame (each redraw resized the canvas and walked the
       // whole take on the main thread while the capture worklet was posting audio to it)
       const cv = $('canvas', live.el), pk = live.peaks, now = performance.now();
-      if (pk.min.length && now - (live.drawnAt || 0) > 120) { live.drawnAt = now; drawPeaks(cv, { rate: pk.rate, min: pk.min, max: pk.max }, 0, live.pos - live.from, 'rgba(0,0,0,.6)'); }
+      if (pk.min.length && now - (live.drawnAt || 0) > 90) { live.drawnAt = now; drawPeaks(cv, { rate: pk.rate, min: pk.min, max: pk.max }, 0, live.pos - live.from, clipInk(live.el), 1, 0, 0, { live: true }); } // 1.7.9: the growing take in the track colour
     }
   }
   // live waveform (oscilloscope) + meter
@@ -1571,6 +1571,7 @@ function trackTools(anchor) {
     { label: 'Harmonizer', icon: 'stems', action: need(() => import('./fxeditor.js').then(m => m.openEffectEditor({ fx: newFx('harmony', { thirdUp: 0.5, fifthUp: 0.3, key: t.tune?.key ?? app.project.key }), targetId: t.id, mode: 'add' }))) },
     { label: 'Splitter', icon: 'split', action: need(() => (has ? splitTrack(t) : toast('Record or import audio on this track first'))) },
     { label: 'FX AI', icon: 'wand', action: () => import('./fxai.js').then(m => m.openFxAI(t.id)) },
+    { label: 'LumaLab AI', icon: 'sparkle', action: () => import('./aichat.js').then(m => m.openAIChat()) }, // 1.7.9
     { label: 'Edit pitch', icon: 'piano', action: need(() => { // 1.7.8: the selected clip, else the clip under the playhead, else the track's first audio clip
       const cs = app.project.clips.filter(c => c.trackId === t.id && c.kind === 'audio'), at = engine.position;
       const c = cs.find(x => x.id === app.selectedClip) || cs.find(x => at >= x.start && at < x.start + x.duration) || cs.sort((a, b) => a.start - b.start)[0];
