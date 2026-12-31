@@ -194,7 +194,7 @@ export class Engine extends EventTarget {
     this.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.t0, this.from, { rate: this.rate, earliest, trackFilter: f }));
     const L = this.loop;
     if (this.nextLoop && L) this.nextLoop.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.nextLoop.when, L.start, { rate: this.rate, earliest: Math.max(earliest, this.nextLoop.when - 2), trackFilter: f }));
-    this.restarts = (this.restarts || 0) + 1;
+    this.restarts = (this.restarts || 0) + 1; this.resyncs = (this.resyncs || 0) + 1; // counted as a re-schedule too
   }
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
   _resync() {

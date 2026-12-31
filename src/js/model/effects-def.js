@@ -94,7 +94,7 @@ export const EFFECTS = {
   },
   lowpass: {
     name: 'Low-Pass Filter', category: 'tone', tag: 'Filter', desc: 'Rolls off highs for a darker or lo-fi tone.',
-    params: { frequency: P('Cutoff', 200, 20000, 8000, 10, 'Hz', { log: true }), q: P('Resonance', 0.3, 10, 0.71, 0.01) },
+    params: { frequency: P('Cutoff', 200, 20000, 5000, 10, 'Hz', { log: true }), q: P('Resonance', 0.3, 10, 0.71, 0.01) },
   },
   eq3: {
     name: '3-Band EQ', category: 'tone', tag: 'Equalizer', desc: 'Low shelf, sweepable mid bell and high shelf.',
@@ -170,7 +170,7 @@ export const EFFECTS = {
   },
   saturation: {
     name: 'Saturation', category: 'drive', tag: 'Drive', desc: 'Gentle tape/tube-style harmonic warmth.',
-    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.3, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.6, 0.01, '%', { pct: true }), output: P('Output', -12, 12, 0, 0.5, 'dB') },
+    params: { autoGain: CHOICE('Auto gain', [[1, 'On'], [0, 'Off']], 1), drive: P('Drive', 0, 1, 0.7, 0.01, '%', { pct: true }), mix: P('Mix', 0, 1, 0.85, 0.01, '%', { pct: true }), output: P('Output', -12, 12, 0, 0.5, 'dB') },
   },
 };
 
