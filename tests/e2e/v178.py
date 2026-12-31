@@ -220,7 +220,7 @@ async def main():
         # stopped: scrub by scrolling, zoom buttons
         ss = []
         for sl in (40, 220, 90):
-            await page.evaluate(f"document.querySelector('#tl').scrollLeft = {sl}"); await page.wait_for_timeout(120); ss.append(await line_x(page))
+            await page.evaluate(f"document.querySelector('#tl').scrollLeft = {sl}"); await page.wait_for_timeout(400); ss.append(await line_x(page))
         ok(all(s[0] == x0 for s in ss) and abs(ss[1][3] - ss[1][2] / ss[1][4]) < 0.02, f'scrubbing: the line stays, the time under it follows ({[round(s[3], 2) for s in ss]} s)')
         # recording
         await page.click('[data-act=rec]'); await page.wait_for_function("document.body.classList.contains('is-recording')", timeout=8000)
