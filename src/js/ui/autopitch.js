@@ -22,6 +22,13 @@ export const voiceSheetGroups = () => [
 ];
 const PRESET_ICON = { classic: 'tune', natural: 'feather', duet: 'users', harmony: 'stems', third: 'note', rap: 'mic', hard: 'hexagon', trap: 'wave', adlib: 'sparkle', punch: 'gauge', glitch: 'zoomIn', sugar: 'star', angel: 'heart', robot: 'ai', alien: 'globe', holo: 'eye' };
 
+/** 1.8.3: every genre AutoPitch preset gets a real icon (it showed only its first letter before) */
+const GENRE_ICON = [[/trap|drill|rap|hip.?hop|grime|bars/, 'mic'], [/choir|harmon|duet|stack|double|gospel/, 'users'], [/robot|sci|alien|future|cyber|vocoder|glitch/, 'ai'],
+  [/r&b|rnb|soul|love|silk|smooth|neo/, 'heart'], [/pop|sugar|bright|hyper|k-?pop|star/, 'star'], [/rock|punk|metal|grit|hard|grunge|emo/, 'hexagon'],
+  [/edm|electro|house|club|dance|techno|dubstep|trance/, 'waveBars'], [/lo-?fi|tape|vintage|retro|old/, 'feather'], [/reggae|latin|afro|world|dancehall|amapiano|opm/, 'globe'],
+  [/country|folk|acoustic|indie|ballad|singer/, 'note'], [/jazz|blues|lounge/, 'pianoKeys'], [/angel|dream|ether|ambient|space|halo/, 'sparkle'], [/auto.?tune|tune|classic|t-?pain/, 'tune']];
+export const genrePresetIcon = (name = '', desc = '') => { const t = `${name} ${desc}`.toLowerCase(); return (GENRE_ICON.find(([re]) => re.test(String(name).toLowerCase())) || GENRE_ICON.find(([re]) => re.test(t)) || [null, 'tune'])[1]; };
+
 /** apply a voice preset to a track (keeps the track's key/scale); returns the new chain */
 export function applyVoicePreset(t, preset, intensity, p = app.project) {
   const prev = apFx(t), key = prev ? Number(prev.params.key) : p.key, scale = prev ? prev.params.scale : tunerScale(p.scale);
@@ -113,7 +120,7 @@ export function openAutoPitch(trackId) {
         <button class="btn block" data-apdetect>${icon('sparkle')} AutoDetect Key</button><p class="small muted" data-apdmsg></p></div>` : ''}
       ${!cur || cur === 'Classic' ? knob(knobPct(t), on) : `<p class="ap-nocorr small muted">${icon('info')} No pitch correction on ${esc(cur)} — only <b>Classic</b> auto-tunes your voice. This preset is its EQ, compression, saturation, de-ess and space.</p>`}
       <div class="chips vs-groups ap-groups" role="tablist">${groups.map(x => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-apgroup="${x.id}" role="tab" aria-selected="${x.id === g.id}">${esc(x.name)}</button>`).join('')}</div>
-      <div class="vs-styles ap-styles" role="listbox" aria-label="Voice presets">${g.styles.map(x => `<button class="vs-btn ${x.name === cur ? 'on' : ''}" ${g.voice ? `data-apvoice="${esc(x.name)}"` : `data-apstyle="${esc(x.name)}"`} title="${esc(x.desc)}" role="option" aria-selected="${x.name === cur}"><span class="vs-ic">${g.voice ? icon(PRESET_ICON[x.icon] || 'tune') : esc(x.name.slice(0, 1))}</span><small>${esc(x.name)}</small></button>`).join('')}</div>
+      <div class="vs-styles ap-styles" role="listbox" aria-label="Voice presets">${g.styles.map(x => `<button class="vs-btn ${x.name === cur ? 'on' : ''}" ${g.voice ? `data-apvoice="${esc(x.name)}"` : `data-apstyle="${esc(x.name)}"`} title="${esc(x.desc)}" role="option" aria-selected="${x.name === cur}"><span class="vs-ic">${icon(g.voice ? PRESET_ICON[x.icon] || 'tune' : genrePresetIcon(x.name, x.desc))}</span><small>${esc(x.name)}</small></button>`).join('')}</div>
       <p class="small muted ap-desc" data-apdesc>${sel ? esc(sel.desc) : 'Pick a preset — each one is its own pitch-correction style and vocal chain.'}</p>
       <button class="chip ap-adv ${advOpen ? 'on' : ''}" data-apadv aria-expanded="${advOpen}">${icon('sliders')} Fine-tune ${advOpen ? '▴' : '▾'}</button>
       ${advOpen ? `<div class="ap-ctls ${f ? '' : 'disabled'}">

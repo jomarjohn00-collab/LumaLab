@@ -6,7 +6,8 @@
 import { $, esc, icon, sheet, toast, menu } from './dom.js';
 import { app, commit, changed, track, snapshotForUndo } from '../state.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
-import { STYLE_CATEGORIES, VOCAL_STYLES, findTuneStyle, tuneStyleId, intensityWord, normTune, setTuneStyle, TUNE_SCALES } from '../model/tune.js';
+import { STYLE_CATEGORIES, VOCAL_STYLES, findTuneStyle, tuneStyleId, intensityWord, normTune, setTuneStyle, TUNE_SCALES, tuneCorrects } from '../model/tune.js';
+import { styleArt } from '../model/style-art.js';
 
 /* ------------------------------ own style glyphs (24×24, stroke) ------------------------------ */
 const G = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -71,6 +72,12 @@ const noteLabel = i => (FLAT[i] ? `${NOTE_NAMES[i].replace('#', '♯')}/${FLAT[i
 const SCALE_ORDER = [['chromatic', 'Chromatic'], ['major', 'Major'], ['minor', 'Minor'], ['majorPentatonic', 'Major Pentatonic'], ['minorPentatonic', 'Minor Pentatonic']].filter(([v]) => TUNE_SCALES.some(s => s[0] === v));
 const scaleLabel = x => (x.scale === 'chromatic' && x.mask == null ? 'Chromatic' : `${NOTE_NAMES[x.key]} ${(TUNE_SCALES.find(s => s[0] === x.scale)?.[1] || x.scale)}`);
 
+/** 1.8.3 preset art card: generated gradient + pattern (model/style-art.js) with the style's icon and name */
+function card(v, c, sel) {
+  const art = styleArt(v, c);
+  return `<button class="vs7-st vs9-card ${sel ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${sel}" title="${esc(v.desc)}" style="--a:${art.a};--b:${art.b};--ang:${art.angle}deg"><span class="vs9-art" aria-hidden="true">${art.svg}</span><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`;
+}
+
 let current = null;
 export function closeVocalStyles() { current?.close(); }
 /** open the Vocal Styles panel for a track (an audio track; the selected one by default) */
@@ -112,8 +119,11 @@ export function openVocalStyles(trackId = app.selectedTrack) {
 `}
       <div class="vs8-tip" data-vstip hidden role="status"><span data-vstipl></span><b data-vstipv></b></div>
       <nav class="vs7-tabs" role="tablist">${STYLE_CATEGORIES.map(q => `<button class="${q.id === c.id ? 'on' : ''}" data-vscat="${q.id}" role="tab" aria-selected="${q.id === c.id}">${esc(q.name)}</button>`).join('')}</nav>
-      <div class="vs7-styles" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => `<button class="vs7-st ${on && v.id === sid ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${on && v.id === sid}" title="${esc(v.desc)}"><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`).join('')}</div>
-      <p class="small muted vs7-desc">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;
+      <div class="vs7-styles vs9-cards" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => card(v, c, on && v.id === sid)).join('')}</div>
+      ${on && sel && !tuneCorrects(x) ? `<div class="vs9-blend" data-vsblendbox><label for="vs9blend">Blend</label>
+        <input id="vs9blend" type="range" class="vs9-blend-range" min="0" max="100" step="1" value="${Math.round(x.blend * 100)}" data-vsblend aria-label="${esc(sel.name)} blend (dry / wet)" aria-valuetext="${Math.round(x.blend * 100)} percent wet" style="--p:${Math.round(x.blend * 100)}%">
+        <output data-vsblendval for="vs9blend">${Math.round(x.blend * 100)}%</output><small class="muted">Dry ↔ Wet</small></div>` : ''}
+      <p class="small muted vs7-desc" data-vsdesc role="status" aria-live="polite">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;
   };
   const paintKnob = k => {
     const kn = $('[data-vsknob]', box); if (!kn) return; const c = STYLE_CATEGORIES.find(q => q.id === cat);
@@ -147,7 +157,7 @@ export function openVocalStyles(trackId = app.selectedTrack) {
       const st = findTuneStyle(d.vsstyle); if (!st) return;
       if (locked()) return toast('This track is read-only');
       commit(`Vocal style ${st.name}`, () => { setTuneStyle(t, st.id, app.project); if (st.tune?.scale === 'chromatic') t.tune.scale = 'chromatic'; }, { render: false });
-      render(); toast(`${st.name}`, 900); return;
+      render(); return; // 1.8.3: no toast — it covered the style description; the description (role=status) announces the style
     }
   });
   // knob: drag up / right = more; arrows; the hidden range input is the accessible / test path
@@ -183,9 +193,17 @@ export function openVocalStyles(trackId = app.selectedTrack) {
     const kn = $('[data-vsaknob]', box); if (kn) { const c = STYLE_CATEGORIES.find(q => q.id === cat) || STYLE_CATEGORIES[0], svg = $('svg', kn); if (svg) svg.outerHTML = ringSvg(c.ring, v / 100); kn.setAttribute('aria-valuenow', v); kn.setAttribute('aria-valuetext', `${v} percent`); const w = $('[data-vsaword]', box); if (w) w.textContent = intensityWord(v / 100); }
     if (final) gesture = null;
   };
-  box.addEventListener('input', e => { if (e.target.dataset.vsk !== undefined) setK(+e.target.value / 100); if (e.target.dataset.vsamt !== undefined) setAmt(e.target.value); });
-  box.addEventListener('change', e => { if (e.target.dataset.vsk !== undefined) { gesture = null; render(); } if (e.target.dataset.vsamt !== undefined) { setAmt(e.target.value, true); render(); } });
-  const onChange = () => { if (!drag && gesture !== 'a' && s.el.isConnected && !box.contains(document.activeElement)) render(); };
+  // 1.8.3 Blend (dry ↔ wet of the selected preset): track.tune.blend, one undo step per drag, never touches correction
+  const setBlend = (pct, final = false) => {
+    const t = T(); if (!t || locked()) return; const v = Math.max(0, Math.min(100, Math.round(+pct || 0)));
+    if (gesture !== 'b') { snapshotForUndo('Style blend'); gesture = 'b'; }
+    t.tune = normTune({ ...t.tune, blend: v / 100 }, app.project); changed({ render: false });
+    const o = $('[data-vsblendval]', box); if (o) o.textContent = `${v}%`; const r = $('[data-vsblend]', box); if (r) { r.style.setProperty('--p', v + '%'); r.setAttribute('aria-valuetext', `${v} percent wet`); }
+    if (final) gesture = null;
+  };
+  box.addEventListener('input', e => { if (e.target.dataset.vsk !== undefined) setK(+e.target.value / 100); if (e.target.dataset.vsamt !== undefined) setAmt(e.target.value); if (e.target.dataset.vsblend !== undefined) setBlend(e.target.value); });
+  box.addEventListener('change', e => { if (e.target.dataset.vsk !== undefined) { gesture = null; render(); } if (e.target.dataset.vsamt !== undefined) { setAmt(e.target.value, true); render(); } if (e.target.dataset.vsblend !== undefined) setBlend(e.target.value, true); });
+  const onChange = () => { if (!drag && gesture !== 'a' && gesture !== 'b' && s.el.isConnected && !box.contains(document.activeElement)) render(); };
   app.addEventListener('change', onChange);
 
   // sit between the studio header and the tool row (the tool row and transport stay usable, like the reference)

@@ -26,7 +26,7 @@ import { clampZoom, pinchDistance, pinchMidX, isPinching, pinchStep, timeAtX, an
 import { logoMark } from './brand.js';
 import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrument } from './dock.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
-import { trackChain } from '../model/tune.js';
+import { trackChain, tuneCorrects, findTuneStyle, tuneStyleId } from '../model/tune.js';
 import { fadeCurve } from '../audio/graph.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
@@ -37,8 +37,9 @@ let root = null, mode = 'tracks', raf = 0, live = null, followScroll = true, aut
 let headMode = 'wide', pinching = false, activeDrag = null;
 // 1.7.2: the dock under the timeline (null | 'beat' | 'inst' | 'mix') and the track whose mini strip is open
 let dock = null, stripOpen = null;
-/** phones show the compact header (type icon + number) unless the user picked another mode in Project settings */
-const headPref = () => app.settings.trackHeader || (innerWidth < 700 ? 'compact' : 'wide');
+// 1.8.3 multitrack view: phones keep the full lane header too (colour, name, M / S, volume beside every lane);
+// 'compact' (icon + number) is still there as a choice in Project settings
+const headPref = () => app.settings.trackHeader || 'wide';
 const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
 // 1.8.1: #st-main's width is cached (kept current by the studio ResizeObserver) so per-frame code never forces a layout
@@ -143,7 +144,7 @@ export function mountStudio(container) {
   root.onclick = onClick;
   // 1.7.7: long-press a track header (≈0.5 s, finger held still) = the track menu, like the reference
   root.onpointerdown = e => {
-    const head = e.target.closest('.tl-row[data-track] .tl-head'); if (!head || e.button > 0) return;
+    const head = e.target.closest('.tl-row[data-track] .tl-head'); if (!head || e.button > 0 || e.target.closest('input')) return; // 1.8.3: not on the lane volume slider
     const row = head.closest('[data-track]'), x0 = e.clientX, y0 = e.clientY;
     const cancel = () => { clearTimeout(timer); head.removeEventListener('pointerup', cancel); head.removeEventListener('pointercancel', cancel); head.removeEventListener('pointermove', move); };
     const move = ev => { if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) cancel(); };
@@ -155,8 +156,9 @@ export function mountStudio(container) {
     const t = track(r.closest('[data-track]')?.dataset.track); if (!t) return;
     if (!app.canEditTrack(t) || app.readOnly) return;
     if (r._g !== t.id) { snapshotForUndo('Volume'); r._g = t.id; }
-    t.volume = +r.value; r.style.setProperty('--v', (t.volume / 1.5) * 100 + '%'); changed({ render: false });
+    t.volume = +r.value; r.style.setProperty('--v', (t.volume / 1.5) * 100 + '%'); r.title = `Volume ${Math.round(t.volume * 100)}%`; changed({ render: false });
   };
+  root.onchange = e => { if (e.target.dataset?.tvol !== undefined) e.target._g = null; }; // 1.8.3: each drag of a lane / strip volume is its own undo step
   bindInspector();
   bindDrop();
   toggleSession(sessionPref ?? wideStudio(), { remember: false });
@@ -181,12 +183,20 @@ export function mountStudio(container) {
 
 export function unmountStudio() { cancelAnimationFrame(raf); raf = 0; }
 
+/** 1.8.3 AutoPitch pill state: 'off' | 'on' (Classic — the only style that corrects pitch) | 'style' (any other style) */
+export function apPillState(tune) { if (!tune?.enabled) return 'off'; return tuneCorrects(tune) ? 'on' : 'style'; }
+export const AP_PILL_LABEL = { off: 'Off', on: 'On', style: 'Style' };
+const apStyleName = tune => findTuneStyle(tuneStyleId(tune))?.name || 'Style';
 /** 1.7.7 AutoPitch pill: On / Off follows the selected track's Tune (also refreshed on every audio change) */
 function apPill(st = track(app.selectedTrack)) {
   const pill = root && $('[data-ap-pill]', root); if (!pill) return;
   const on = !!st?.tune?.enabled, off = !!st && st.type !== 'audio';
   pill.classList.toggle('on', on); $('[data-act=autopitch]', pill).classList.toggle('on', on);
   const dot = $('[data-act=aptoggle]', pill); dot.setAttribute('aria-checked', on); dot.classList.toggle('on', on);
+  // 1.8.3: a non-Classic style reads "Style" (it plays, but never pitch-corrects — only Classic does); Classic reads "On"
+  const state = apPillState(st?.tune), badge = $('.tune-badge', dot);
+  pill.dataset.apState = state; if (badge) badge.textContent = AP_PILL_LABEL[state];
+  dot.setAttribute('aria-label', state === 'style' ? `AutoPitch: vocal style on (${apStyleName(st.tune)}, no pitch correction) — tap to switch off` : state === 'on' ? 'AutoPitch on (Classic pitch correction) — tap to switch off' : 'AutoPitch off — tap to switch on');
   $$('button', pill).forEach(b => (b.disabled = off));
 }
 app.addEventListener('audiochange', () => { if (root?.isConnected) apPill(); });
@@ -267,7 +277,7 @@ function renderMain() {
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   tlInnerW = HW + PW + W; tlPos = -1;
-  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
+  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner mt ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px;--bpx:${secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * pps()}px" data-dens="${rulerDensity(p, dur, pps())}">${rulerHtml(p, dur)}${loopHtml(p, pps())}</div></div>
     ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
@@ -313,7 +323,8 @@ function rowHtml(t, W, idx = 0) {
         <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
-      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo">S</button></div>` : `${t.autoLane ? `<span class="auto-ctl mini"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Vol'}</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : ''}${t.frozen ? '<i class="trk-flag frz" title="Frozen">❄</i>' : t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : ''}`}
+      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute ${esc(t.name)}" aria-pressed="${!!t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo ${esc(t.name)}" aria-pressed="${!!t.solo}">S</button></div>
+      <input type="range" class="ll-range mt-vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-tvol aria-label="${esc(t.name)} volume" title="Volume ${Math.round(t.volume * 100)}%" style="--v:${(t.volume / 1.5) * 100}%">` : `${t.autoLane ? `<span class="auto-ctl mini"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Vol'}</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : ''}${t.frozen ? '<i class="trk-flag frz" title="Frozen">❄</i>' : t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : ''}`}
       ${stripOpen === t.id ? stripHtml(t) : ''}
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
@@ -1634,7 +1645,7 @@ async function toggleAutoPitch({ toggle = false } = {}) {
     if (app.readOnly || !app.canEditTrack(t)) return toast('This track is read-only');
     const { normTune } = await import('../model/tune.js'), on = !t.tune?.enabled;
     commit(on ? 'AutoPitch on' : 'AutoPitch off', () => { t.tune = normTune({ ...t.tune, enabled: on }, app.project); });
-    return toast(on ? 'AutoPitch on' : 'AutoPitch off', 900);
+    return toast(!on ? 'AutoPitch off' : apPillState(t.tune) === 'style' ? `Style on: ${apStyleName(t.tune)} (no pitch correction)` : 'AutoPitch on', 900); // 1.8.3
   }
   const m = await import('./vocalstyles.js');
   m.openVocalStyles(t.id); // 1.7.7: Vocal Styles (track.tune only — never the track's effects); its settings button opens LumaTune

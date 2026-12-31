@@ -3,12 +3,16 @@
 // buttons in replies are real actions on the open project (they add tracks, apply a Vocal Style, clean a clip, open
 // Mastering, put lyrics in the Lyrics tab) and each one is a single undo step. Questions go through the same fallback
 // chain as before: your key → the server function → the free AI (opt-in) → offline help (cloud.js askAI).
+// 1.8.3: typed requests that change the project ("set the BPM to 92", "apply Ocean to vocals", "mute the drums",
+// "add a bass track", "rename track 1 to Hook", "vocals volume 80%", "master it with Warm") are applied first, each one
+// undo step (model/ai-actions.js); then the song-starter intents; then the AI answer chain, in the same order as before.
 import { $, $$, esc, icon, sheet, toast } from './dom.js';
 import { app, commit, track, undo } from '../state.js';
 import { askAI, aiStatus, aiSettings } from '../cloud.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
 import { IDEA_GENRES, ideaGenre, lyricIdea, intentOf } from '../model/songstarter.js';
 import { VOCAL_STYLES, setTuneStyle, HIPHOP_STYLE_IDS, findTuneStyle } from '../model/tune.js';
+import { parseAction, checkAction, applyAction, actionLabel } from '../model/ai-actions.js';
 
 export const AI_TILES = [
   ['beat', 'drums', 'Make a beat', 'Drums in your tempo'],
@@ -18,7 +22,7 @@ export const AI_TILES = [
   ['clean', 'denoise', 'Clean my vocal', 'Remove noise from a take'],
   ['master', 'master', 'Master my song', 'Loud, clear and balanced'],
 ];
-export const AI_PROMPTS = ['How do I hear myself while recording?', 'My voice sounds muddy', 'What does a de-esser do?', 'How loud should my song be?'];
+export const AI_PROMPTS = ['How do I hear myself while recording?', 'My voice sounds muddy', 'Set the BPM to 90', 'Master it with Warm', 'What does a de-esser do?', 'How loud should my song be?'];
 const projectCtx = async () => { try { return (await import('./account.js')).projectContext(); } catch { return null; } };
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^#+\s*(.+)$/gm, '<b>$1</b>').replace(/^\s*[-*]\s+/gm, '• ').replace(/\n/g, '<br>');
 const songKey = () => (app.project ? `${NOTE_NAMES[app.project.key || 0]} ${app.project.scale === 'minor' ? 'minor' : 'major'}` : '');
@@ -104,9 +108,22 @@ export function openAIChat({ task = 'help', clipId = null } = {}) {
     if (kind === 'undo') { undo(); return say('ai', '<p>Undone.</p>'); }
   }
 
+  /** 1.8.3: a project action the assistant applies itself (tempo, key, vocal style, tracks, mute / solo, volume,
+   *  mastering) — one commit = one undo step */
+  function projectAction(a) {
+    if (!needProject()) return;
+    const o = { selected: app.selectedTrack, select: id => { app.selectedTrack = id; } }, chk = checkAction(app.project, a, o);
+    if (!chk.ok) return say('ai', `<p>${esc(chk.reply)}</p>`);
+    let reply = null;
+    commit(actionLabel(a), p => { reply = applyAction(p, a, o); });
+    if (reply == null) return say('ai', '<p>This project is read-only for you — duplicate it from the Library to edit a copy.</p>');
+    return say('ai', `<p>${esc(reply)}</p><div class="aic-chips"><button class="chip" data-do="undo">Undo</button>${a.act === 'style' ? '<button class="chip" data-do="openstyles">Open Vocal Styles</button>' : ''}</div>`);
+  }
+
   async function ask(text) {
-    const it = intentOf(text);
     say('me', `<p>${esc(text)}</p>`);
+    const pa = parseAction(text); if (pa) return projectAction(pa); // 1.8.3: project actions first
+    const it = intentOf(text);
     if (it) return act(it.act, { genre: it.genre, topic: it.topic });
     const wait = say('ai', '<p class="muted">Thinking…</p>');
     try {

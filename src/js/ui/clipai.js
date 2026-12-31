@@ -139,11 +139,20 @@ export function openClipAIMenu(anchor, c, { refresh } = {}) {
   }).join('')}</div>`;
   const panel = (title, html) => `<header class="aip-head"><button class="icon-btn aip-back" data-back aria-label="Back">${icon('back')}</button><b>${esc(title)}</b></header><div class="aip-panel">${html}</div>`;
   m.innerHTML = list(); document.body.appendChild(m);
+  // 1.8.3: a tool panel on a phone uses the full width (8 px margins) and never sits under the clip toolbar; the menu
+  // list keeps its compact 300 px. Height is capped to the room left so the panel scrolls inside the screen.
   const place = () => {
     const r = anchor?.getBoundingClientRect?.() || { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2 };
-    const w = Math.min(300, innerWidth - 16), h = m.offsetHeight;
-    let top = r.bottom + 8; if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 8);
-    m.style.width = w + 'px'; m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+    const isPanel = !!m.querySelector('.aip-panel'); m.classList.toggle('aip-open', isPanel);
+    const w = isPanel && innerWidth < 600 ? innerWidth - 16 : Math.min(isPanel ? 360 : 300, innerWidth - 16);
+    m.style.width = w + 'px'; m.style.maxHeight = '';
+    const bar = document.querySelector('.clipbar:not([hidden])')?.getBoundingClientRect?.();
+    const below = Math.max(r.bottom, bar && bar.height ? bar.bottom : 0) + 8, above = Math.min(r.top, bar && bar.height ? bar.top : innerHeight) - 8;
+    const h = m.offsetHeight, roomBelow = innerHeight - 8 - below, roomAbove = above - 8;
+    let top;
+    if (h <= roomBelow || roomBelow >= roomAbove) { top = below; if (h > roomBelow) m.style.maxHeight = Math.max(160, roomBelow) + 'px'; }
+    else { const hh = Math.min(h, roomAbove); if (h > roomAbove) m.style.maxHeight = Math.max(160, roomAbove) + 'px'; top = Math.max(8, above - hh); }
+    m.style.top = top + 'px'; m.style.left = Math.max(8, Math.min(innerWidth - w - 8, isPanel && innerWidth < 600 ? 8 : r.right - w)) + 'px';
   };
   place(); requestAnimationFrame(() => m.classList.add('open'));
   const close = () => { m.remove(); document.removeEventListener('pointerdown', off, true); document.removeEventListener('keydown', esc_, true); };

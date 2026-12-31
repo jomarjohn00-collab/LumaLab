@@ -6,7 +6,7 @@
 // The status shows as a dot on the studio's cloud button (html[data-sync]) and as text in Project actions.
 import { app } from './state.js';
 import { store } from './store/db.js';
-import { loadQueue, saveQueue, enqueue, due, markDone, markFailed, markConflict, clearConflict, nextWake, syncState, SYNC_LABEL, needsUpload } from './model/sync-queue.js';
+import { loadQueue, saveQueue, enqueue, due, markDone, markFailed, markConflict, clearConflict, nextWake, syncState, SYNC_LABEL, needsUpload, autoSyncMode } from './model/sync-queue.js';
 
 let queue = loadQueue(), syncing = null, signedIn = false, timer = 0, started = false, configured = null, conflictTold = new Set();
 const listeners = new Set();
@@ -39,6 +39,16 @@ export async function queueSync(id, { soon = false } = {}) {
   if (app.settings?.cloudAutoSync === false) { const p = await store.getProject(id).catch(() => null); if (!p?.cloud) return; }
   queue = enqueue(queue, id, Date.now(), soon ? 1500 : 8000); persist();
   schedule(nextWake(queue));
+}
+
+/** 1.8.3: a project was just created — upload it right away when signed in (called by state.newProject) */
+export async function syncNewProject(id) {
+  if (!id) return false;
+  const { cloudConfigured, auth } = await cloud(); configured = cloudConfigured; if (!cloudConfigured) return false;
+  signedIn = !!(await auth.user().catch(() => null));
+  const p = await store.getProject(id).catch(() => null);
+  if (autoSyncMode(p, { signedIn, autoSync: app.settings?.cloudAutoSync }) !== 'soon') return false;
+  await queueSync(id, { soon: true }); return true;
 }
 
 /** the user resolved a conflict (saved over the cloud copy or downloaded it): back to normal syncing */
@@ -85,8 +95,9 @@ export async function startSync() {
     addEventListener?.('lumalab:cloudsaved', e => { if (queue.some(x => x.id === e.detail && x.conflict)) resolvedConflict(e.detail); });
     document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'visible') run().catch(() => { }); });
     app.addEventListener?.('signedout', () => { signedIn = false; emit(); });
-    // every autosave of a project that lives in the cloud is queued (a new project joins the cloud with its first take)
-    app.addEventListener?.('saved', () => { const p = app.project; if (p && signedIn && p.cloud && p.cloud.role !== 'viewer') queueSync(p.id).catch(() => { }); });
+    // every autosave is queued: a cloud project after edits settle; 1.8.3: a NEW project joins the cloud at once (its
+    // first save), not only after the first take
+    app.addEventListener?.('saved', () => { const p = app.project, m = autoSyncMode(p, { signedIn, autoSync: app.settings?.cloudAutoSync }); if (m) queueSync(p.id, { soon: m === 'soon' }).catch(() => { }); });
   }
   if (signedIn) {
     try { for (const p of await store.listProjects()) if (needsUpload(p)) queue = enqueue(queue, p.id, Date.now(), 0); } catch (e) { console.warn('sync scan', e); }

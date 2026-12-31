@@ -130,11 +130,11 @@ test('phone layout: menus open inside the screen below the status bar; v182.css 
   for (const f of ['src/css/v182.css', 'src/js/ui/banscreen.js', 'src/js/sync.js', 'src/js/moderation.js']) assert.ok(!/bandlab/i.test(read(f)), `${f}: LumaLab only`);
 });
 
-test('version 1.8.2 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.8.2');
-  assert.equal(JSON.parse(read('package-lock.json')).version, '1.8.2');
-  assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.2'/);
-  assert.match(read('android/app/build.gradle'), /versionCode 10802/); assert.match(read('android/app/build.gradle'), /versionName "1\.8\.2"/);
+test('version 1.8.x everywhere, in sync (1.8.3: not pinned)', () => {
+  const ver = JSON.parse(read('package.json')).version; assert.match(ver, /^1\.8\.\d+$/);
+  assert.equal(JSON.parse(read('package-lock.json')).version, ver);
+  assert.ok(read('src/js/theme.js').includes(`VERSION = '${ver}'`));
+  assert.match(read('android/app/build.gradle'), /versionCode 108\d\d/); assert.ok(read('android/app/build.gradle').includes(`versionName "${ver}"`));
   assert.match(read('CHANGELOG.md'), /^## 1\.8\.2 — 2026-12-31/m);
-  assert.match(read('README.md'), /Version \*\*1\.8\.2\*\*/);
+  assert.match(read('README.md'), new RegExp(`Version \\*\\*${ver.replace(/\./g, '\\.')}\\*\\*`));
 });

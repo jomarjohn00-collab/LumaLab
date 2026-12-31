@@ -4,10 +4,18 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.8.2** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.8.3** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.8.3
+
+- **Multitrack view:** every lane has its header beside it — colour, name, M / S and a volume slider — with the clips' waveforms in the track colour, on phones too.
+- **Vocal Styles cards + Blend:** each preset is an art card with its icon; a **Blend** slider (dry ↔ wet, 0–100 %) for the selected preset. Only Classic auto-tunes; the AutoPitch pill reads **Style** for the others.
+- **Device bans survive clearing app data** (Android: hashed device id); a banned phone can't sign in while signed out. Needs the 1.8.3 database update (see INSTALLATION.md).
+- **New projects sync right away** when you are signed in, and **LumaLab AI changes the project itself** (tempo, key, vocal style, tracks, mute / solo, volume, mastering — each one undo step).
+- **Clip AI panels fit the phone** (Voice Cleaner and the other tools wrap their text and buttons, no clipping).
 
 ## What's new in 1.8.2
 
@@ -55,6 +63,7 @@ A rebuilt studio: near-black screens with flat lavender accents, a segmented Tra
 - **New FX browser and pro editors**: categories, search and favourites; knobs, presets and live preview; pro Reverb, Delay, Compressor, 10-band EQ and Exciter; AutoTune with Flex Tune, vibrato, formant preservation and custom scales; 32 genre vocal chains.
 - **Smart Auto-Mix** (Save & Auto-Mix) measures your tracks and balances the vocal against the beat; plus the **AI Vocal Enhancer** and mastering controls with LUFS / true-peak meters.
 - **AutoTune timing fix**: the vocal no longer slips against the beat when you switch AutoPitch or harmony styles while the song plays.
+- Database (1.8.3): run `supabase/migrations/20261231200000_v183_device_ban.sql` after the 1.8.2 file for device bans that survive clearing app data ([INSTALLATION.md](INSTALLATION.md#database-update-for-183-device-bans--owner-once)).
 - Database (1.8.2): run `supabase/migrations/20261231180000_v182_moderation.sql` in the Supabase SQL editor for bans, appeals and auto-bans (owner steps in [INSTALLATION.md](INSTALLATION.md#database-update-for-182-moderation--owner-once)); `supabase/schema.sql` already includes it.
 - Database: run `supabase/migrations/20261228120000_v171_custom_fx.sql` (or `supabase db push`) for My FX sync and synced appearance; `supabase/schema.sql` already includes it.
 

@@ -149,6 +149,7 @@ export async function newProject(name) {
   await store.saveProject(p);
   await openProject(p);
   store.persist();
+  if (globalThis.window?.LUMALAB_CONFIG?.SUPABASE_URL || globalThis.window?.LUMALAB_TEST_CLOUD) import('./sync.js').then(m => m.syncNewProject(p.id)).catch(e => console.warn('sync', e)); // 1.8.3: a new project is in the cloud at once when signed in
   return p;
 }
 
