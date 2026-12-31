@@ -164,6 +164,7 @@ export function normTune(t, project) {
   x.range = TUNE_RANGES[x.range] ? x.range : 'auto';
   x.harmonyMix = Math.round(clamp(Number.isFinite(+x.harmonyMix) && x.harmonyMix !== null ? +x.harmonyMix : 1, 0, 1) * 100) / 100; // 1.8.1 AutoPitch Settings
   x.algorithm = TUNE_ALGORITHMS.some(a => a.id === x.algorithm) ? x.algorithm : 'original';
+  x.blend = Math.round(clamp(Number.isFinite(+x.blend) && x.blend !== null ? +x.blend : 1, 0, 1) * 100) / 100; // 1.8.3 style Blend (dry ↔ wet)
   return x;
 }
 
@@ -225,6 +226,14 @@ export function tuneChain(track) {
   if (!corrects) (st?.color || []).forEach(([type, q], i) => out.push({ id: `tune_${track.id}_c${i}`, type, enabled: true, tune: true, params: scaleStyleParams(type, q, k) }));
   return out;
 }
+
+/**
+ * 1.8.3 Vocal Styles Blend (0–100 %, default 100 %): a real dry ↔ wet mix of the selected preset — the track's own
+ * voice (latency-matched) against the voice through the style. It is separate from the style Intensity (which moves
+ * every parameter of the style) and never adds pitch correction. Classic (the only style that corrects pitch) always
+ * plays at 100 %: mixing an untuned copy under a tuned one would just smear it. The graph applies it (audio/graph.js).
+ */
+export const tuneBlend = tune => { if (!tune?.enabled) return 1; const t = normTune(tune); return tuneCorrects(t) ? 1 : t.blend; };
 
 /** everything a track's strip runs, in order: Tune first, then the FX rack */
 export const trackChain = track => [...tuneChain(track), ...(track?.fx || [])];

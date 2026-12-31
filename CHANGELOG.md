@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.8.3 — 2026-12-31
+
+LumaLab Studio 1.8.3 — a **multitrack view** with a header beside every lane, **Vocal Styles preset cards** with a **Blend** slider, **device bans that survive clearing app data**, new projects that **sync to the cloud right away**, a **LumaLab AI** that changes your project itself, and **Clip AI panels** that fit the phone.
+
+### Added — multitrack view
+- Every track lane now has its header beside it on phones too: a colour stripe in the track's colour, the type icon, the name, **M / S** and a **volume slider** (one undo step per drag), with the clips drawn by the existing waveform renderer on a lane tinted in the track colour. "Always compact" (icon + number) is still a choice in Project → Track headers.
+
+### Added — Vocal Styles preset cards + Blend
+- Every preset is a **card with its own generated art** (a gradient in its category's colours and a pattern in the category's motif — dots, flames, rays or waves — the same on every device) and its icon.
+- **Blend (0–100 %, dry ↔ wet)** for the selected preset: mixes your own voice (latency-matched) with the styled voice. It is separate from Style Intensity (kept as it was), saved per track (`track.tune.blend`) and never adds pitch correction. **Classic stays the only style that auto-tunes** and always plays at 100 %.
+- AutoPitch voice presets: every genre preset shows an icon (they showed only their first letter).
+
+### Added — device bans that survive clearing app data (needs the 1.8.3 database update)
+- The Android app sends a stable device id with the ban check: **SHA-256 of the phone's ANDROID_ID with an app salt**, made on the phone (the raw id never leaves it). It does not change when the app's data is cleared or the app is reinstalled.
+- `supabase/migrations/20261231200000_v183_device_ban.sql` (also in `schema.sql`, re-runnable): `device_links.hw_hash`, `register_device(p_device, p_fingerprint, p_hw)` (the 1.8.2 two-argument form still works), `device_ban_status()` callable signed out, `moderation_settings.device_ban` switch. Any account that signs in on a banned phone is banned for ban evasion (admins / owners excepted); an evasion ban an admin lifted is not re-applied.
+- Signed out on a banned device the app shows **"This device is banned"** and refuses sign-in and sign-up; the screen offers **Sign in to appeal**. The web app keeps the install id in localStorage + a cookie.
+
+### Changed
+- **New projects sync at once:** when you are signed in, a new project is uploaded right after it is created / first saved (not only after its first take). "Back up new projects" off still keeps new projects on the device.
+- **LumaLab AI does it for you:** typed requests such as "set the BPM to 92", "key to F# minor", "apply Ocean to vocals", "add a bass track called Low End", "remove track 2", "rename track 1 to Hook", "mute / solo the drums", "vocals volume 80%", "master it with Warm" or "mastering off" are applied to the project, each as **one undo step** (Undo chip in the reply). Song-starter ideas and the AI answer chain (your key → server → free AI → offline help) follow in the same order as before.
+
+### Fixed
+- Vocal Styles: picking a style no longer shows a toast over the style description (the description announces it).
+- AutoPitch pill: reads **Style** while a non-Classic style is on (no pitch correction), **On** for Classic, **Off** when off.
+- **Clip AI panels on phones** (Voice Cleaner, Voice Changer, Harmonizer, Splitter, Beat Match, Auto vocal chain): the panel used a 300 px box that its non-wrapping buttons pushed wider, so text was cut on both sides. Panels now use the full phone width with padding, sit clear of the clip toolbar, scroll inside the screen, and every line and button wraps.
+
+### Tests
+- `tests/v183.test.mjs`: lanes markup / CSS, style art, Blend model + graph wiring, pill states, device id hashing + salt parity, client wiring, migration shape, sync rule, AI action parsing + applying, Clip AI layout rules, version.
+- `tests/sql/v183_device_ban.test.sql`: hardware hash kept, signed-out device check, cleared-data survival, new account on a banned phone banned, settings switch, admin decisions stick, unbanning frees the phone.
+- `tests/e2e/v183.py` (360 × 780, 390 × 844; Clip AI also 412 × 915): lanes, cards + Blend, pill, preset icons, AI chat actions + undo, device ban screen, and **no element in any Clip AI panel overflows its container or the viewport** (plus Edit pitch / Audio-to-MIDI).
+
 ## 1.8.2 — 2026-12-31
 
 LumaLab Studio 1.8.2 — the remaining **crackle** found and fixed at the source, **takes that save instantly** and sync in the background when you are signed in, **moderation** (auto-bans, ban evasion, appeals the owner accepts or declines from Notifications) and **phone layout fixes** for 360–412 px screens.

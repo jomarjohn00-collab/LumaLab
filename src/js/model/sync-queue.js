@@ -56,3 +56,15 @@ export function needsUpload(p) {
   if (p.cloud.role === 'viewer') return false;
   return (p.updated || 0) > (p.cloud.syncedAt || 0) + 1000;
 }
+
+/**
+ * 1.8.3: should a save of this project be uploaded? Cloud projects: yes unless you are a viewer. A NEW project (no cloud
+ * copy yet) joins the cloud right away — when it is created or first saved — while you are signed in and "Back up new
+ * projects" (settings.cloudAutoSync) is not switched off. Before 1.8.3 it waited for the first take.
+ * Returns false | 'soon' (a new project: upload within ~1.5 s) | 'later' (an edit: after edits settle).
+ */
+export function autoSyncMode(p, { signedIn = false, autoSync = true } = {}) {
+  if (!p?.id || !signedIn) return false;
+  if (p.cloud) return p.cloud.role === 'viewer' ? false : 'later';
+  return autoSync === false ? false : 'soon';
+}

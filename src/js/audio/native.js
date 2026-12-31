@@ -29,6 +29,12 @@ export async function requestMic() {
   try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach(t => t.stop()); return 'granted'; } catch { return 'denied'; }
 }
 
+/** 1.8.3 moderation: the phone's hashed hardware id (SHA-256 of ANDROID_ID + app salt, made natively) — null on the web / old APKs */
+export async function nativeDeviceId() {
+  const p = LumaAudio(); if (!p?.getDeviceId) return null;
+  try { const r = await p.getDeviceId(); return /^[0-9a-f]{64}$/.test(r?.id || '') ? r.id : null; } catch { return null; }
+}
+
 export async function openAppSettings() { const p = LumaAudio(); if (p) { try { await p.openAppSettings(); return true; } catch { /* */ } } return false; }
 
 /** subscribe to native device connect/disconnect; returns unsubscribe */

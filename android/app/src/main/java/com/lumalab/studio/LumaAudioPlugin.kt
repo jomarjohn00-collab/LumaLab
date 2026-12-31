@@ -1,6 +1,7 @@
 package com.lumalab.studio
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Context
@@ -32,6 +33,7 @@ import com.getcapacitor.annotation.PermissionCallback
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * LumaAudio — native audio helpers for the LumaLab web studio.
@@ -48,6 +50,10 @@ import java.io.File
     permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone")]
 )
 class LumaAudioPlugin : Plugin() {
+    companion object {
+        /** 1.8.3: app salt for the hashed device id (keep in sync with DEVICE_SALT in src/js/model/moderation-rules.js) */
+        const val DEVICE_SALT = "lumalab.device.v1"
+    }
     private var audioManager: AudioManager? = null
 
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -336,6 +342,23 @@ class LumaAudioPlugin : Plugin() {
             context.startActivity(i); call.resolve()
         } catch (e: Exception) { call.reject("No browser to open the link", e) }
     }
+
+    /**
+     * 1.8.3 moderation: a stable device id that survives "Clear data" and reinstalling (Settings.Secure.ANDROID_ID is
+     * per app-signing key + user + device; it only changes after a factory reset). The raw id never leaves the phone:
+     * the app gets SHA-256(DEVICE_SALT + ":" + ANDROID_ID) as 64 hex characters, which is useless to any other app.
+     */
+    @SuppressLint("HardwareIds")
+    @PluginMethod
+    fun getDeviceId(call: PluginCall) {
+        val raw = try { Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) } catch (_: Exception) { null }
+        val res = JSObject()
+        if (raw.isNullOrBlank() || raw == "9774d56d682e549c") { res.put("source", "none"); call.resolve(res); return } // old emulator / broken-build constant
+        res.put("id", sha256Hex("$DEVICE_SALT:$raw")); res.put("source", "android_id"); call.resolve(res)
+    }
+
+    private fun sha256Hex(s: String): String =
+        MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     @PluginMethod
     fun openAppSettings(call: PluginCall) {

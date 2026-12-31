@@ -7,7 +7,7 @@ import { buildChain, disposeChain, when, ensureWorklets } from './effects.js';
 import { audibleTrackIds } from '../model/project.js';
 import { customSignature, fxTailSeconds } from '../model/custom-fx.js';
 import { buildMastering } from './mastering.js';
-import { trackChain } from '../model/tune.js';
+import { trackChain, tuneBlend } from '../model/tune.js';
 
 const EFFECT_SYNC = new Set(['glitch', 'stutter', 'tapestop']);
 const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.enabled, f.type === 'pitch' ? f.params.mode : 0, f.type === 'phaser' ? f.params.stages : 0, f.type === 'custom' ? customSignature(f.custom || { slots: [] }) : 0]));
@@ -118,7 +118,7 @@ export class MixGraph {
     // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
     s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx);
+    const fx = this.isFrozen(track) ? [] : trackChain(track); s.tuneBlend = tuneBlend(track.tune); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx);
     this.strips.set(track.id, s);
     return s;
   }
@@ -130,14 +130,23 @@ export class MixGraph {
     // FX part only), so turning Blend down mixes the TUNED dry voice with the effects — never the untuned recording.
     const { tunePart, fxPart } = splitTune(fx);
     const mid = this.ctx.createGain();
-    const a = buildChain(this.ctx, tunePart, gate, mid), b = buildChain(this.ctx, fxPart, mid, obj.wet);
+    // 1.8.3 Vocal Styles Blend: gate -> [Tune] -> tw -> mid, and — only while Blend < 100 % — gate -> latency-matched
+    // tdd -> td -> mid (the dry voice). At 100 % there is no dry tap at all (exactly the 1.8.2 graph); crossing 100 % is a
+    // crossfaded rebuild, moves below it are smoothed gain changes.
+    let a, tw = null, td = null, tdd = null;
+    if (tunePart.some(f => f.enabled)) {
+      tw = this.ctx.createGain(); td = this.ctx.createGain(); const bl = obj.tuneBlend ?? 1; tw.gain.value = bl; td.gain.value = 1 - bl;
+      a = buildChain(this.ctx, tunePart, gate, tw); tw.connect(mid);
+      if (bl < 1) { tdd = this.ctx.createDelay(1); tdd.delayTime.value = a.latency; gate.connect(tdd).connect(td).connect(mid); }
+    } else a = buildChain(this.ctx, tunePart, gate, mid);
+    const b = buildChain(this.ctx, fxPart, mid, obj.wet);
     // 1.8.2 (crackle root cause): each chain has its OWN latency-matched dry delay (mid -> dd -> obj.dryDelay, now a
     // plain sum point). Before, a rebuild during playback set the shared dryDelay.delayTime to the new latency in one step —
     // a jump in a delay line playing audio is a discontinuity (a click whenever Blend < 100 %). Now the old chain's dry
     // part fades out with its gate and the new one fades in with its own delay, like the wet side.
     const dd = this.ctx.createDelay(1); dd.delayTime.value = b.latency;
     mid.connect(dd).connect(obj.dryDelay);
-    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, dd, fx };
+    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, dd, tw, td, tdd, fx };
     return obj.chain;
   }
 
@@ -149,7 +158,7 @@ export class MixGraph {
   _rebuild(obj, fx) {
     const old = obj.chain, ctx = this.ctx;
     if (!this.smooth || !old?.gate) {
-      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); old?.dd?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
+      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); old?.dd?.disconnect(); old?.tw?.disconnect(); old?.tdd?.disconnect(); old?.td?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
       this._newChain(obj, fx); obj.sig = fxSignature(fx); return;
     }
     const t = Math.max(when(ctx), this.rebuildAt || 0), nu = this._newChain(obj, fx); // 1.8.0: a pre-render → live swap switches after its sources have faded
@@ -158,7 +167,7 @@ export class MixGraph {
     obj.sig = fxSignature(fx); // the dry delay belongs to each chain (no delay-time jump)
     const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0);
     (obj.retired ??= []).push(old);
-    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); old.dd?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
+    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); old.dd?.disconnect(); old.tw?.disconnect(); old.tdd?.disconnect(); old.td?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
   }
 
   _updateParams(obj, fx) {
@@ -180,10 +189,12 @@ export class MixGraph {
     for (const t of project.tracks) {
       let s = this.strips.get(t.id);
       const frozen = this.isFrozen(t), fx = frozen ? [] : trackChain(t); // 1.7.6: Tune (track.tune) runs first, then the FX rack; 1.6.6 frozen: the FX are baked into the frozen audio
+      const tb = frozen ? 1 : tuneBlend(t.tune); // 1.8.3 Vocal Styles Blend
       if (!s) s = this._createStrip(t);
-      else if (s.sig !== fxSignature(fx)) this._rebuild(s, fx);
+      else if ((s.tuneBlend = tb), s.sig !== fxSignature(fx) || (tb < 1) !== !!s.chain?.tdd) this._rebuild(s, fx);
       else if (!this._updateParams(s, fx)) this._rebuild(s, fx);
       const bl = frozen ? 1 : t.fxBlend ?? 1; set(s.wet.gain, bl); set(s.dry.gain, 1 - bl);
+      if (s.chain?.tw) { set(s.chain.tw.gain, s.chain.tdd ? tb : 1); set(s.chain.td.gain, s.chain.tdd ? 1 - tb : 0); }
       const au = this.autoRunning ? t.auto : null; // while automation plays, its lanes own volume / pan
       if (!au?.volume?.length) set(s.volume.gain, t.volume);
       if (!au?.pan?.length) set(s.pan.pan, t.pan);

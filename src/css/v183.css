@@ -1,0 +1,78 @@
+/* LumaLab 1.8.3 — multitrack lanes, Vocal Styles preset cards + Blend, AutoPitch "Style" pill, device ban screen,
+   Clip AI panels that fit the phone. Studio palette kept: #0C0E14 #161A23 #202532 #F2F4F8 #8C93A5 #7C6CFF #F5A524.
+   Only the studio's tracks view, Vocal Styles, the AutoPitch pill, the ban screen and the Clip AI pop change here. */
+
+/* ---------- multitrack view: a header beside every lane (colour, name, M / S, volume) ---------- */
+.studio.ll .tl-inner.mt .tl-row[data-track] { border-bottom: 1px solid #202532; }
+.studio.ll .tl-inner.mt .tl-row[data-track] .tl-lane { background-color: color-mix(in srgb, var(--c) 5%, #0C0E14); }
+.studio.ll .tl-inner.mt .tl-row[data-track]:nth-of-type(even) .tl-lane { background-color: color-mix(in srgb, var(--c) 7%, #10121a); }
+.studio.ll .tl-inner.mt .tl-row[data-track] .tl-head { box-shadow: inset 4px 0 0 var(--c); }
+.studio.ll .tl-inner.mt .tl-row[data-track].sel .tl-head { background: color-mix(in srgb, var(--c) 14%, #161A23); box-shadow: inset 4px 0 0 var(--c), inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent); }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .tl-head {
+  display: grid; grid-template-columns: 30px 30px minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "ic nm nm fx" "ms ms vol vol"; align-items: center; column-gap: 4px; row-gap: 0; padding: 4px 8px 4px 10px; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-icon { grid-area: ic; width: 30px; min-width: 30px; height: 30px; min-height: 30px; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-icon svg { width: 18px; height: 18px; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-icon .trk-n { display: none; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-meta { display: contents; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-name { grid-area: nm; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 700; color: #F2F4F8; min-height: 30px; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-meta > .fx-chip,
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-meta > .auto-ctl { grid-area: fx; justify-self: end; max-width: 64px; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .ms { grid-area: ms; display: flex; flex-direction: row; gap: 4px; }
+.studio.ll .tl-inner.mt .ms button { width: 28px; height: 26px; border-radius: 7px; background: #202532; color: #8C93A5; }
+.studio.ll .tl-inner.mt .ms .m.on { background: #7C6CFF; color: #fff; }
+.studio.ll .tl-inner.mt .ms .s.on { background: #F5A524; color: #0C0E14; }
+.studio.ll .tl-inner.mt .mt-vol { display: none; }
+.studio.ll .tl-inner.mt:not(.compact-head) .tl-row[data-track]:not(.collapsed) .mt-vol { display: block; grid-area: vol; width: 100%; min-width: 0; height: 28px; margin: 0; --ll-lav: var(--c); }
+.studio.ll .tl-inner.mt .tl-row.strip-on .tl-head { display: flex !important; } /* the 1.7.2 mini strip keeps its own layout */
+.studio.ll .tl-inner.mt .clip { border-top: 2px solid color-mix(in srgb, var(--c) 90%, #fff); }
+html[data-theme="light"] .studio.ll .tl-inner.mt .tl-row[data-track] .tl-lane { background-color: color-mix(in srgb, var(--c) 6%, #eef0f5); }
+html[data-theme="light"] .studio.ll .tl-inner.mt .tl-row[data-track] .trk-name { color: var(--s-text); }
+html[data-theme="light"] .studio.ll .tl-inner.mt .ms button { background: #dfe2ea; color: #3a3f4d; }
+
+/* ---------- Vocal Styles: preset art cards + Blend ---------- */
+.vs7 .vs7-styles.vs9-cards { gap: 10px; padding: 8px 2px 4px; }
+.vs7 .vs7-st.vs9-card { position: relative; flex: 0 0 96px; max-width: 96px; height: 104px; border-radius: 14px; overflow: hidden; justify-content: flex-end; align-items: flex-start; gap: 0; padding: 8px;
+  background: linear-gradient(var(--ang, 135deg), var(--a, #7C6CFF), var(--b, #161A23)); color: #F2F4F8; border: 1.5px solid rgba(255,255,255,.08); box-shadow: 0 6px 16px rgba(0,0,0,.35); }
+.vs7 .vs9-card .vs9-art { position: absolute; inset: 0; opacity: .55; pointer-events: none; }
+.vs7 .vs9-card .vs9-art svg { width: 100%; height: 100%; display: block; }
+.vs7 .vs9-card .vs7-ic { position: absolute; top: 8px; left: 8px; width: 34px; height: 34px; border-radius: 10px; background: rgba(12,14,20,.45); color: #fff; backdrop-filter: blur(2px); }
+.vs7 .vs9-card .vs7-ic svg { width: 20px; height: 20px; }
+.vs7 .vs9-card small { position: relative; z-index: 1; min-height: 0; text-align: left; font-weight: 700; font-size: 12.5px; line-height: 1.15; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.vs7 .vs9-card.on { border-color: #fff; box-shadow: 0 0 0 2px #7C6CFF, 0 6px 18px rgba(124,108,255,.35); }
+.vs7 .vs9-card.on .vs7-ic { background: #fff; color: #0C0E14; }
+.vs7 .vs9-blend { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) 3.2em; grid-template-areas: "l r v" ". s s"; align-items: center; column-gap: 10px; padding: 6px 4px 0; min-height: 44px; }
+.vs7 .vs9-blend label { grid-area: l; font-weight: 700; color: #F2F4F8; }
+.vs7 .vs9-blend output { grid-area: v; text-align: right; font-variant-numeric: tabular-nums; color: #F2F4F8; }
+.vs7 .vs9-blend small { grid-area: s; font-size: 11px; }
+.vs7 .vs9-blend-range { grid-area: r; width: 100%; min-width: 0; height: 44px; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; touch-action: pan-y; }
+.vs7 .vs9-blend-range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, #7C6CFF 0 var(--p, 100%), #202532 var(--p, 100%) 100%); }
+.vs7 .vs9-blend-range::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.vs7 .vs9-blend-range::-moz-range-track { height: 4px; border-radius: 4px; background: #202532; }
+.vs7 .vs9-blend-range::-moz-range-progress { height: 4px; border-radius: 4px; background: #7C6CFF; }
+/* the description is never covered (no toast on a style pick any more) and stays readable */
+.vs7 .vs7-desc { position: relative; z-index: 1; }
+
+/* ---------- AutoPitch pill: "Style" for a non-Classic style (no pitch correction) ---------- */
+.studio .st-tools .tool.ap-pill[data-ap-state="style"] .ap-dot .tune-badge { background: #7C6CFF; color: #fff; }
+.studio .st-tools .tool.ap-pill[data-ap-state="style"] .ap-dot .tune-badge::before { content: 'Style'; }
+.studio .st-tools .tool.ap-pill[data-ap-state="on"] .ap-dot .tune-badge::before { content: 'On'; }
+.studio .st-tools .tool.ap-pill[data-ap-state="off"] .ap-dot .tune-badge::before { content: 'Off'; }
+
+/* ---------- device ban screen ---------- */
+.ban-device .ban-form .row-end { flex-wrap: wrap; gap: 8px; }
+.ban-device .ban-form .btn { min-height: 44px; }
+
+/* ---------- Clip AI tool panels: full width on phones, padded, everything wraps (no clipping) ---------- */
+.clipmenu.ai-pop { overflow-x: hidden; max-width: calc(100vw - 16px); box-sizing: border-box; }
+.clipmenu.ai-pop.aip-open { padding: 6px 0 4px; }
+.clipmenu.ai-pop .aip-head { min-width: 0; }
+.clipmenu.ai-pop .aip-head b { min-width: 0; overflow-wrap: anywhere; }
+.clipmenu.ai-pop .aip-panel { grid-template-columns: minmax(0, 1fr); padding: 4px 16px 14px; min-width: 0; }
+.clipmenu.ai-pop .aip-panel > *, .clipmenu.ai-pop .aip-panel .clip-ai, .clipmenu.ai-pop .aip-panel .clip-ai > * { min-width: 0; max-width: 100%; }
+.clipmenu.ai-pop .aip-panel p, .clipmenu.ai-pop .aip-panel li, .clipmenu.ai-pop .aip-panel label { overflow-wrap: anywhere; white-space: normal; }
+.clipmenu.ai-pop .aip-panel .btn, .clipmenu.ai-pop .aip-panel .chip { white-space: normal; text-align: center; min-width: 0; max-width: 100%; height: auto; line-height: 1.25; }
+.clipmenu.ai-pop .aip-panel .btn.wide { padding: 10px 14px; }
+.clipmenu.ai-pop .aip-panel .btn svg { flex: none; }
+.clipmenu.ai-pop .aip-panel .switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.clipmenu.ai-pop .aip-chips { min-width: 0; }

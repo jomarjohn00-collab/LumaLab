@@ -95,8 +95,9 @@ async function boot() {
   // 1.8.2: after every sign-in — register this install (ban evasion check) + ban screen, and sync pending recordings
   const afterAuth = () => { import('./moderation.js').then(m => m.enforce()).catch(e => console.warn('moderation', e)); import('./sync.js').then(m => m.startSync()).catch(e => console.warn('sync', e)); };
   if (restored) afterAuth();
+  else if (cloudOn) (window.requestIdleCallback || (f => setTimeout(f, 1500)))(() => import('./moderation.js').then(m => m.enforce()).catch(e => console.warn('moderation', e)), { timeout: 4000 }); // 1.8.3: a banned device stays locked signed out (checked once Home is idle)
   app.addEventListener('signedin', () => { social().then(m => m.startBadge()); import('./ui/artist.js').then(m => m.afterSignIn()).catch(() => { }); afterAuth(); });
-  app.addEventListener('signedout', () => { social().then(m => m.stopBadge()); import('./ui/banscreen.js').then(m => m.hideBanScreen()).catch(() => { }); });
+  app.addEventListener('signedout', () => { social().then(m => m.stopBadge()); import('./ui/banscreen.js').then(m => m.hideBanScreen()).catch(() => { }); import('./moderation.js').then(m => m.enforce()).catch(() => { }); }); // 1.8.3: signed out on a banned device → device ban screen
   app.addEventListener('settings', () => { const l = document.documentElement.lang; applyTheme(); if (document.documentElement.lang !== l) { buildNav(); navigate(app.view, { push: false }); } });
   app.addEventListener('change', () => { if (app.view === 'studio') refreshStudio(); });
   app.addEventListener('savefailed', e => toast(e.detail?.message || "Couldn't save", 6000));

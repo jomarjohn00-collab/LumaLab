@@ -8,6 +8,8 @@ import { usernameError, normalizeUsername, ROLE_LABEL } from '../model/social-ru
 
 const go = v => app.emit('navigate', v);
 let recovery = false, authSub = null, providersP = null;
+/** 1.8.3: refuse sign-in / sign-up on a banned device (throws and opens the ban screen); quiet when moderation can't load */
+const guardDevice = () => import('../moderation.js').then(m => m.guardSignIn(), e => { if (e?.code === 'device_banned') throw e; return true; });
 
 export async function initAuthListener() {
   if (!cloudConfigured || authSub) return;
@@ -96,12 +98,13 @@ async function renderSignedOut(el, body) {
   body.onclick = async e => {
     const m = e.target.closest('[data-mode]'); if (m) { el.dataset.authmode = m.dataset.mode; return renderSignedOut(el, body); }
     const gb = e.target.closest('[data-google]');
-    if (gb) { gb.disabled = true; try { await auth.google(); if (window.Capacitor?.isNativePlatform?.()) toast('Finish signing in with Google in the browser — LumaLab opens again when you are done', 5000); } catch (err) { toast(err.message || 'Google sign-in failed'); } finally { setTimeout(() => { gb.disabled = false; }, 1500); } }
+    if (gb) { gb.disabled = true; try { await guardDevice(); await auth.google(); if (window.Capacitor?.isNativePlatform?.()) toast('Finish signing in with Google in the browser — LumaLab opens again when you are done', 5000); } catch (err) { toast(err.message || 'Google sign-in failed'); } finally { setTimeout(() => { gb.disabled = false; }, 1500); } }
     const rs = e.target.closest('[data-resend]'); if (rs) { try { await auth.resend(rs.dataset.resend); toast('Verification email sent again'); } catch (err) { toast(err.message); } }
   };
   $('[data-f]', body).onsubmit = async e => {
     e.preventDefault(); const fm = e.target, msg = $('[data-msg]', body), btn = $('button.primary', fm); btn.disabled = true;
     try {
+      if (mode === 'in' || mode === 'up') await guardDevice(); // 1.8.3: a banned device can't sign in or sign up (the ban screen opens)
       if (mode === 'in') { await auth.signIn(fm.email.value.trim(), fm.password.value); toast('Signed in'); if (sessionStorage.getItem('lumalab.pendingJoin')) return afterSignInRoute(); return mountAccount(el); }
       if (mode === 'up') {
         const r = await auth.signUp(fm.email.value.trim(), fm.password.value, fm.username.value.trim(), roleMod ? roleMod.pickedRoles(body) : []);

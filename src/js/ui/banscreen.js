@@ -1,6 +1,6 @@
 // 1.8.2 ban screen + appeal form ("fill up"), and the admin's Moderation sheet (appeals, active bans, unban).
 import { $, esc, icon, toast, sheet, confirmDlg, prompt } from './dom.js';
-import { banKindText, appealError, APPEAL_MAX, CONTACT_MAX } from '../model/moderation-rules.js';
+import { banKindText, appealError, APPEAL_MAX, CONTACT_MAX, banTitle } from '../model/moderation-rules.js';
 import * as M from '../moderation.js';
 
 let el = null;
@@ -16,10 +16,11 @@ export function showBanScreen(s) {
 
 function render(s) {
   if (!el) return;
+  if (s?.kind === 'device') return renderDevice(s);
   const a = s?.appeal, pending = a?.status === 'pending', declined = a?.status === 'declined';
   el.innerHTML = `<div class="ban-card">
     <div class="ban-ic">${icon('lock') || icon('x')}</div>
-    <h1 id="ban-h">Your account is banned</h1>
+    <h1 id="ban-h">${esc(banTitle(s))}</h1>
     <p class="muted">${esc(banKindText(s?.kind))}</p>
     ${s?.reason ? `<div class="why"><b>Reason:</b> ${esc(s.reason)}${s.since ? `<br><small>Since ${esc(new Date(s.since).toLocaleString())}</small>` : ''}</div>` : ''}
     ${pending ? `<div class="st pending">Your appeal was sent ${esc(new Date(a.created_at).toLocaleDateString())}. The LumaLab team will accept or decline it — this screen updates when they do.</div>`
@@ -46,6 +47,35 @@ function render(s) {
   };
   $('[data-refresh]', el).onclick = async () => { const st = await M.status().catch(() => s); if (!st?.banned) { hideBanScreen(); toast('Your account is active again'); } else render(st); };
   $('[data-signout]', el).onclick = async () => { try { const { auth } = await import('../cloud.js'); await auth.signOut(); } catch { /* */ } hideBanScreen(); location.hash = '#home'; };
+}
+
+/* 1.8.3 device ban (signed out): LumaLab stays locked on this phone / install. The only way forward is to sign in to
+   appeal — the database bans any account that signs in here (ban evasion) except administrators, so the appeal form
+   follows; an unbanned account or an admin gets straight back in. */
+function renderDevice(s) {
+  el.innerHTML = `<div class="ban-card ban-device">
+    <div class="ban-ic">${icon('lock') || icon('x')}</div>
+    <h1 id="ban-h">${esc(banTitle(s))}</h1>
+    <p class="muted">${esc(banKindText('device'))}</p>
+    ${s?.since ? `<div class="why"><small>Since ${esc(new Date(s.since).toLocaleString())}</small></div>` : ''}
+    <form class="ban-form" data-bansignin novalidate>
+      <label class="small"><b>Sign in to appeal</b> — with the account that was banned</label>
+      <input class="field" name="email" type="email" autocomplete="email" placeholder="E-mail" aria-label="E-mail" required>
+      <input class="field" name="password" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required>
+      <p class="small err" data-err role="alert" hidden></p>
+      <div class="row-end"><button type="button" class="btn ghost" data-bangoogle>Continue with Google</button><button type="submit" class="btn primary">Sign in</button></div>
+    </form>
+    <div class="row-end"><button class="btn ghost" data-refresh>${icon('refresh')} Check again</button></div>
+    ${s?.offline ? '<p class="small muted">You are offline — this is the last answer LumaLab got for this device.</p>' : ''}
+  </div>`;
+  const f = $('[data-bansignin]', el), out = $('[data-err]', el);
+  f.onsubmit = async e => {
+    e.preventDefault(); const b = f.querySelector('button[type=submit]'); b.disabled = true; out.hidden = true;
+    try { const { auth } = await import('../cloud.js'); await auth.signIn(f.email.value.trim(), f.password.value); const { app } = await import('../state.js'); app.emit('signedin'); }
+    catch (x) { out.textContent = x.message || 'Sign-in failed'; out.hidden = false; b.disabled = false; }
+  };
+  $('[data-bangoogle]', el).onclick = async () => { try { const { auth } = await import('../cloud.js'); await auth.google(); } catch (x) { out.textContent = x.message || 'Google sign-in failed'; out.hidden = false; } };
+  $('[data-refresh]', el).onclick = async () => { const st = await M.deviceStatus().catch(() => s); if (!st?.banned) { hideBanScreen(); toast('This device is not banned'); } else render(st); };
 }
 
 /* ---------------- admin: Moderation sheet ---------------- */
