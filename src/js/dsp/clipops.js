@@ -2,6 +2,9 @@
 // Each op takes the clip's region as Float32Array channels and returns NEW channels; the original recording is kept,
 // so every op is undoable (the clip simply points at the processed copy).
 import { FFT, hann } from './fft.js';
+import { detectClicks } from './clickdetect.js';
+import { detectKey, detectTempo } from './analysis.js';
+import { pitchAnalysis, renderPitchEdit } from './pitchedit.js';
 
 const mono = chans => { const n = chans[0].length, m = new Float32Array(n), k = 1 / chans.length; for (const c of chans) for (let i = 0; i < n; i++) m[i] += c[i] * k; return m; };
 
@@ -146,9 +149,81 @@ export function autoCleanPlan(st) {
   return { plan, why };
 }
 
+/* ---------------- 1.7.8 Denoiser: hiss/room (spectral) + hum (notches) + wind/rumble (high-pass) + clicks ---------------- */
+/** RBJ biquad, applied in place (direct form I) */
+function biquad(x, b0, b1, b2, a1, a2) { let x1 = 0, x2 = 0, y1 = 0, y2 = 0; for (let i = 0; i < x.length; i++) { const v = x[i], y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = v; y2 = y1; y1 = y; x[i] = y; } return x; }
+function notchCoefs(f, sr, Q) { const w = 2 * Math.PI * f / sr, al = Math.sin(w) / (2 * Q), a0 = 1 + al, c = Math.cos(w); return [1 / a0, -2 * c / a0, 1 / a0, -2 * c / a0, (1 - al) / a0]; }
+function hpCoefs(f, sr, Q = 0.707) { const w = 2 * Math.PI * f / sr, al = Math.sin(w) / (2 * Q), c = Math.cos(w), a0 = 1 + al; return [(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0]; }
+/** Goertzel power at frequency f over x (decimated reads for speed) */
+function tonePower(x, sr, f, step = 1) { const w = 2 * Math.PI * f * step / sr, k = 2 * Math.cos(w); let s1 = 0, s2 = 0, n = 0; for (let i = 0; i < x.length; i += step) { const s = x[i] + k * s1 - s2; s2 = s1; s1 = s; n++; } return (s1 * s1 + s2 * s2 - k * s1 * s2) / Math.max(1, n * n); }
+
+/**
+ * Mains hum: 50 Hz or 60 Hz (and harmonics) measured against the bands beside them. Returns the hum frequency when its
+ * first harmonics stand at least 10 dB above their neighbourhood, else 0.
+ */
+export function detectHum(chans, sr) {
+  const x = mono(chans).subarray(0, Math.min(chans[0].length, sr * 20)), step = Math.max(1, Math.floor(sr / 4000));
+  let best = 0, bestScore = 0;
+  for (const f0 of [50, 60]) {
+    let score = 0;
+    for (const h of [1, 2, 3]) { const f = f0 * h, p = tonePower(x, sr, f, step), side = (tonePower(x, sr, f - 9, step) + tonePower(x, sr, f + 9, step)) / 2; score += 10 * Math.log10((p + 1e-20) / (side + 1e-20)); }
+    if (score / 3 > bestScore) { bestScore = score / 3; best = f0; }
+  }
+  return bestScore >= 10 ? best : 0;
+}
+/** hum notches at f0 and its harmonics up to 8 x (Q 35: about ±1 Hz wide at 50 Hz, nothing of the voice is touched) */
+export function removeHum(chans, sr, f0) { if (!f0) return chans.map(c => c.slice()); return chans.map(c => { const y = c.slice(); for (let h = 1; h <= 8 && f0 * h < sr / 2 - 100; h++) biquad(y, ...notchCoefs(f0 * h, sr, 35)); return y; }); }
+/** wind / rumble / handling noise: 12 dB/oct high-pass at 80 Hz, twice (24 dB/oct) */
+export function removeRumble(chans, sr, hz = 80) { return chans.map(c => { const y = c.slice(); biquad(y, ...hpCoefs(hz, sr)); biquad(y, ...hpCoefs(hz, sr)); return y; }); }
+/** clicks / pops: every detected click is replaced by a cubic bridge between clean samples on either side (≈1 ms) */
+export function declick(chans, sr) {
+  const r = detectClicks(chans, { floor: 0.05, ratio: 30 }), w = Math.max(4, Math.round(sr * 0.0006));
+  const out = chans.map(c => c.slice()); let fixed = 0;
+  for (const pos of new Set(r.positions)) {
+    for (const y of out) {
+      const a = Math.max(1, pos - w), b = Math.min(y.length - 2, pos + w); if (b - a < 3) continue;
+      const y0 = y[a], y1 = y[b], d0 = y[a] - y[a - 1], d1 = y[b + 1] - y[b], L = b - a;
+      for (let i = 1; i < L; i++) { const t = i / L, h00 = 2 * t ** 3 - 3 * t ** 2 + 1, h10 = t ** 3 - 2 * t ** 2 + t, h01 = -2 * t ** 3 + 3 * t ** 2, h11 = t ** 3 - t ** 2; y[a + i] = h00 * y0 + h10 * L * d0 + h01 * y1 + h11 * L * d1; }
+    }
+    fixed++;
+  }
+  return { chans: out, fixed };
+}
+/** the Denoiser row: each stage only when switched on (and hum only when hum is really there) */
+export function denoisePro(chans, sr, { amount = 0.6, hiss = true, hum = true, rumble = true, clicks = true } = {}) {
+  let y = chans, humHz = 0, fixed = 0;
+  if (rumble) y = removeRumble(y, sr);
+  if (hum) { humHz = detectHum(y, sr); if (humHz) y = removeHum(y, sr, humHz); }
+  if (clicks) { const r = declick(y, sr); y = r.chans; fixed = r.fixed; }
+  if (hiss) y = denoise(y, sr, { amount, reductionDb: -10 - 14 * Math.max(0, Math.min(1, amount)) });
+  if (y === chans) y = chans.map(c => c.slice());
+  return { chans: y, humHz, clicks: fixed };
+}
+
+/* ---------------- 1.7.8 Key and Speed rows ---------------- */
+/** semitones (−6..+5) that move a clip in key `from` (mode) into the song's key `to` (mode); relative keys count as a match */
+export function keyFitSemis(from, fromMode, to, toMode) {
+  const tonic = (k, m) => (m === 'minor' ? (k + 3) % 12 : k); // compare on the relative major
+  let d = ((tonic(to, toMode) - tonic(from, fromMode)) % 12 + 12) % 12; if (d > 5) d -= 12; return d;
+}
+/** length ratio (output / input, 0.5..2) that brings a clip at `clipBpm` to the project tempo (double / half time folded) */
+export function tempoFitRatio(clipBpm, projectBpm) {
+  if (!(clipBpm > 0) || !(projectBpm > 0)) return 1;
+  let r = clipBpm / projectBpm; while (r > 1.5) r /= 2; while (r < 0.75) r *= 2;
+  return Math.max(0.5, Math.min(2, r));
+}
+/** measurements for the Key / Speed rows (object results: the worker's 'clipinfo' command) */
+export function clipInfo(chans, sr) {
+  const k = detectKey(chans, sr), t = detectTempo(chans, sr, { seconds: 60 });
+  return { key: k.key, mode: k.mode, keyName: k.name, keyConfident: !!k.confident, bpm: t.bpm, bpmConfident: !!t.confident };
+}
+export { pitchAnalysis };
+
 /** run one op by name (the DSP worker's entry point) */
 export function runClipOp(op, chans, sr, p = {}) {
   switch (op) {
+    case 'denoisePro': return denoisePro(chans, sr, p).chans;
+    case 'pitchRender': return renderPitchEdit(chans, sr, p.analysis, p.notes, p.edits || {});
     case 'reverse': return reverse(chans);
     case 'stretch': return timeStretch(chans, sr, p.ratio);
     case 'transpose': return transpose(chans, sr, p.semis);

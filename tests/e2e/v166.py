@@ -113,35 +113,36 @@ async def main():
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-pill.png'))
         C = f"{A}.project.clips[0]"
         await page.click('#clipbar [data-clip=more]'); await page.wait_for_selector('.clipmenu')
-        items = await page.evaluate("[...document.querySelectorAll('.clipmenu > button')].map(b => b.textContent.trim())"); print('  menu', items)
-        assert items == ['Gain', 'Normalize', 'Transpose', 'Timestretch', 'Shift', 'Fade', 'Denoise', 'Reverse', 'Split at playhead', 'Rename'], items  # 1.7.6: + Split, Rename
+        items = await page.evaluate("[...document.querySelectorAll('.clipmenu .cm-row b')].map(b => b.textContent.trim())"); print('  menu', items)
+        assert items == ['Denoiser', 'Adjust precisely', 'Shift', 'Speed', 'Key', 'Edit pitch', 'Duplicate', 'Split', 'Rename', 'Reverse'], items  # 1.7.8 clip edit sheet
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-menu.png'))
-        # Fade
-        await page.click('.clipmenu [data-cm=fade]'); await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-fi]'); r.value = 0.5; r.dispatchEvent(new Event('input', {bubbles: true})); const o = document.querySelector('.clipmenu [data-fo]'); o.value = 1; o.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        # Fade (1.7.8: in Adjust precisely)
+        await page.click('.clipmenu [data-cm=adjust]'); await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-fi]'); r.value = 0.5; r.dispatchEvent(new Event('input', {bubbles: true})); const o = document.querySelector('.clipmenu [data-fo]'); o.value = 1; o.dispatchEvent(new Event('input', {bubbles: true})); })()")
         f = await page.evaluate(f"[{C}.fadeIn, {C}.fadeOut]"); print('  fades', f); assert f == [0.5, 1], f
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-fade.png'))
-        await page.click('.clipmenu [data-back]'); await page.click('.clipmenu [data-cm=gain]')
         await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-g]'); r.value = -6; r.dispatchEvent(new Event('input', {bubbles: true})); })()")
         g = await page.evaluate(f"{C}.gain"); assert abs(g - 0.501) < 0.01, g
         await page.click('.clipmenu [data-back]'); await page.click('.clipmenu [data-cm=shift]')
         s0 = await page.evaluate(f"{C}.start"); await page.click('.clipmenu [data-mv="1"]'); s1 = await page.evaluate(f"{C}.start"); assert s1 > s0, (s0, s1)
-        await page.mouse.click(5, 5); await page.wait_for_timeout(200)
-        # Normalize
-        await page.click('#clipbar [data-clip=more]'); await page.click('.clipmenu [data-cm=normalize]'); await page.wait_for_timeout(500)
+        # Normalize (in Adjust precisely)
+        await page.click('.clipmenu [data-back]'); await page.click('.clipmenu [data-cm=adjust]'); await page.click('.clipmenu [data-norm]'); await page.wait_for_timeout(500)
         g2 = await page.evaluate(f"{C}.gain"); print('  normalized gain', g2); assert abs(g2 - 0.501) > 0.01
+        await page.click('.clipmenu [data-x]'); await page.wait_for_timeout(200)
         async def op(name, extra=None):
             before = await page.evaluate(f"[{C}.audioId, {C}.duration]")
             await page.click('#clipbar [data-clip=more]'); await page.click(f'.clipmenu [data-cm={name}]')
             if extra: await extra()
             await page.wait_for_function(f"{C}.audioId !== {json.dumps(before[0])}", timeout=30000)
             after = await page.evaluate(f"[{C}.audioId, {C}.duration]"); print(f'  {name}', before, '->', after); return before, after
-        async def stretch():
-            await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-pct]'); r.value = 150; r.dispatchEvent(new Event('input', {bubbles: true})); })()"); await page.click('.clipmenu [data-apply]')
-        b4, af = await op('stretch', stretch); assert abs(af[1] / b4[1] - 1.5) < 0.01
+        async def stretch():  # 1.7.8 Speed: 0.75x = 1.333x as long
+            await page.click('.clipmenu [data-sp="0.75"]'); await page.click('.clipmenu [data-apply]')
+        b4, af = await op('speed', stretch); assert abs(af[1] / b4[1] - 1 / 0.75) < 0.01
         async def tr():
             await page.click('.clipmenu [data-pre="5"]'); await page.click('.clipmenu [data-apply]')
-        b4, af = await op('transpose', tr); assert abs(af[1] - b4[1]) < 0.01
-        await op('denoise'); await op('reverse')
+        b4, af = await op('key', tr); assert abs(af[1] - b4[1]) < 0.01
+        async def dn():
+            await page.wait_for_selector('.clipmenu [data-apply]'); await page.click('.clipmenu [data-apply]')
+        await op('denoise', dn); await op('reverse')
         n_undo = await page.evaluate(f"(() => {{ const ids = []; for (let i = 0; i < 4; i++) {{ document.querySelector('[data-act=undo]').click(); ids.push({C}.audioId); }} return ids; }})()"); print('  undo audio ids', n_undo)
         assert len(set(n_undo)) == 4
         # Loop

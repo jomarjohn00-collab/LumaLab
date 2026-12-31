@@ -405,11 +405,14 @@ export function mountMastering(el) {
   };
 }
 
+// 1.7.8: a true peak with no measurement shows "—" (not −∞ or −180); the A/B player shows its timecode
+export const fmtTp = v => (Number.isFinite(v) && v > -120 ? v.toFixed(1) : '—');
+const mtc = () => `${fmtTime(engine.position)} / ${fmtTime(mres?.buffer?.duration || projectDuration(app.project))}`;
 const resultHtml = r => `<div class="m-stats">
-    <div><small>Before (A)</small><b>${fmtDb(r.before.lufs)} LUFS</b><span>${fmtDb(r.before.truePeakDb)} dBTP</span></div>
+    <div><small>Before (A)</small><b>${fmtDb(r.before.lufs)} LUFS</b><span>${fmtTp(r.before.truePeakDb)} dBTP</span></div>
     <div class="arrow">→</div>
-    <div class="after"><small>After (B)</small><b>${fmtDb(r.after.lufs)} LUFS</b><span>${fmtDb(r.after.truePeakDb)} dBTP</span></div></div>
-  <div class="ab"><button class="btn primary" data-abplay>${icon(abState.playing ? 'stop' : 'play')}<span>${abState.playing ? 'Stop' : 'Play'}</span></button>
+    <div class="after"><small>After (B)</small><b>${fmtDb(r.after.lufs)} LUFS</b><span>${fmtTp(r.after.truePeakDb)} dBTP</span></div></div>
+  <div class="ab"><button class="btn primary" data-abplay>${icon(abState.playing ? 'stop' : 'play')}<span>${abState.playing ? 'Stop' : 'Play'}</span></button><span class="m-tc mono" data-mtc aria-label="Preview position">${mtc()}</span>
     <div class="seg glass"><button data-ab="A" class="${abState.which === 'A' ? 'on' : ''}">A · Original</button><button data-ab="B" class="${abState.which === 'B' ? 'on' : ''}">B · Mastered</button></div>
     <button class="chip ${abState.match !== false ? 'on' : ''}" data-abmatch aria-pressed="${abState.match !== false}" title="loudness-matched A/B: B is turned down by the mastering loudness gain so you compare the sound, not the volume">Match loudness</button></div>
   <p class="small muted">${esc(r.preset)} · intensity ${r.intensity} · gain ${r.gainDb >= 0 ? '+' : ''}${r.gainDb.toFixed(1)} dB before limiting</p>
@@ -484,6 +487,7 @@ async function abPlay(el) {
     await engine.init(); await engine.resume();
     abApply();
     await engine.play(engine.pos); abState.playing = true;
+    const tick = () => { if (!abState.playing) return; const n = $('[data-mtc]', el); if (n) n.textContent = mtc(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
     const h = () => { if (!engine.playing) { abState.playing = false; engine.removeEventListener('transport', h); const box = $('#m-result', el); if (box && mres) box.innerHTML = resultHtml(mres); } };
     engine.addEventListener('transport', h);
   }

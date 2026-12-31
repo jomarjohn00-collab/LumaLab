@@ -117,9 +117,10 @@ test('fixed centre playhead: swipe during playback seeks under the line, pinch a
   assert.ok(s.includes('anchorOnLine'), 'pinch zoom anchored on the playhead line');
 });
 
-test('clip More menu: Gain, Normalize, Transpose, Timestretch (0.5x/1x/2x), Shift, Fade, Denoise, Reverse, Split, Rename; Success bar', () => {
+test('clip edit sheet (1.7.8): Gain/Normalize/Fade live in Adjust precisely, Transpose in Key, Timestretch in Speed (0.5x/1x/2x); Success bar', () => {
   const c = read('src/js/ui/cliptools.js');
-  for (const k of ['gain', 'normalize', 'transpose', 'stretch', 'shift', 'fade', 'denoise', 'reverse', 'split', 'rename']) assert.ok(c.includes(`['${k}'`), k);
+  for (const k of ['denoise', 'adjust', 'shift', 'speed', 'key', 'pitch', 'duplicate', 'split', 'rename', 'reverse']) assert.ok(c.includes(`['${k}'`), k);
+  for (const x of ['data-g', 'data-norm', 'data-fi', 'data-fo', "'transpose'", "'stretch'"]) assert.ok(c.includes(x), x);
   for (const x of ['0.5x', '1x', '2x']) assert.ok(c.includes(x), x);
   assert.ok(c.includes('successBar(') && c.includes('clip-busy'), 'processing overlay + green Success bar');
 });

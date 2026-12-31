@@ -5,7 +5,7 @@ export const ACCENT_PRESETS = [
   ['LumaLab Lavender', '#a59bff'], ['LumaLab Red', '#f31b2c'], ['Neon Purple', '#873bff'], ['Violet', '#b17aff'], ['Electric Blue', '#3d8bff'], ['Cyan', '#14c8d8'],
   ['Emerald', '#2bd98f'], ['Gold', '#ffc23d'], ['Sunset Orange', '#ff7a1a'], ['Hot Pink', '#ff5cc8'], ['Ice White', '#e8e8f0'],
 ];
-export const DEFAULT_ACCENT = '#a59bff'; // 1.7.2 studio look (was the LumaLab red #f31b2c, still a preset)
+export const DEFAULT_ACCENT = '#7c6cff'; // 1.7.8 studio palette accent (1.7.2–1.7.7: lavender #a59bff; LumaLab red #f31b2c is still a preset)
 export const THEMES = [['amoled', 'LumaLab Black (AMOLED)'], ['midnight', 'Midnight'], ['dark', 'Dark grey'], ['light', 'Light']];
 export const DEFAULT_THEME = 'amoled';
 

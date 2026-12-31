@@ -27,6 +27,7 @@ import { logoMark } from './brand.js';
 import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrument } from './dock.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 import { trackChain } from '../model/tune.js';
+import { fadeCurve } from '../audio/graph.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
@@ -42,6 +43,12 @@ const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
 const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
 const pps = () => app.settings.zoom;
+// 1.7.8: the timeline grows while playback / recording runs past its end, so the song keeps scrolling under the line
+let extraDur = 0, stRO = null;
+const tlDur = p => Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60, extraDur);
+/** 1.7.8: x of the fixed centre line inside #st-main — the line is NOT in the scrolling content, so it can never drift */
+const lineX = () => headW() + padW();
+function pinLine(ph) { const x = `translateX(${lineX()}px)`; if (ph.style.transform !== x) ph.style.transform = x; }
 
 const EDIT_ACTS = new Set(['rec', 'undo', 'redo', 'rename', 'bpm', 'sig', 'key', 'selfx', 'styles', 'fxai', 'autopitch', 'addtrack', 'import', 'mute', 'solo', 'fx', 'arm', 'trackmenu', 'masterfx', 'mastering']);
 const TRACK_EDIT_ACTS = new Set(['mute', 'solo', 'fx', 'arm', 'trackmenu']);
@@ -49,7 +56,7 @@ const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx', 'm
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
-  root = container; headMode = headPref() === 'compact' ? 'compact' : 'wide';
+  root = container; extraDur = 0; headMode = headPref() === 'compact' ? 'compact' : 'wide';
   initDock({ root, refresh: () => refreshStudio(), renderDock: () => renderDock(), setDock: id => setDock(id), repaintClip, openPianoRoll, openKeyboard, openDrumEditor, openFx: id => openPresets(id) });
   if (!app.project) {
     root.innerHTML = `<div class="empty-state glass"><div class="logo-mark big"></div><h2>No project open</h2><p class="muted">Start a new session or open one from Projects.</p><button class="btn primary" data-new>${icon('plus')} New project</button></div>`;
@@ -116,7 +123,7 @@ export function mountStudio(container) {
       </div>
       <span class="spacer"></span>
       <button class="tool fxai-tool" data-act="fxai" title="FX AI: analyze the track and make an effect that fits it" aria-label="FX AI">${icon('wand')}</button>
-      <button class="tool" data-act="tracktools" title="Track tools: Voice Cleaner, Voice Changer, Harmonizer, Splitter" aria-label="Track tools">${icon('sparkle')}</button>
+      <button class="tool" data-act="tracktools" title="Track tools: Voice Cleaner, Voice Changer, Harmonizer, Splitter, FX AI, Edit pitch" aria-label="Track tools">${icon('sparkle')}</button>
       <button class="tool imp" data-act="import" title="Import audio or the audio of a video (MP4, MOV, WebM) onto a new track at the playhead" aria-label="Import audio or video">${icon('importAudio')}</button>
     </div>
     <footer class="transport">
@@ -155,6 +162,18 @@ export function mountStudio(container) {
   renderInspector();
   updateTransport();
   startLoop();
+  // 1.7.8: when the studio changes size (rotate, split screen, desktop window) the centre line moves to the new centre and
+  // the timeline padding follows, so the song time under the line stays the same
+  stRO?.disconnect();
+  const stMain = $('#st-main', root); let lastW = stMain?.clientWidth || 0, roT = 0;
+  if (stMain && typeof ResizeObserver !== 'undefined') {
+    stRO = new ResizeObserver(() => {
+      const w = stMain.clientWidth; if (!w || w === lastW) return; lastW = w;
+      const ph = $('#playhead', root); if (ph) pinLine(ph);
+      clearTimeout(roT); roT = setTimeout(() => { if (mode === 'tracks' && root?.isConnected && $('#tl', root)) { renderMain(); placePlayhead(); } }, 60);
+    });
+    stRO.observe(stMain);
+  }
 }
 
 export function unmountStudio() { cancelAnimationFrame(raf); raf = 0; }
@@ -181,7 +200,7 @@ function renderHeader() {
   const tb = $('[data-act=transport]', root); tb.classList.toggle('on', engine.rate !== 1 || engine.pitch !== 0);
   $('[data-rate]', tb).textContent = `${engine.rate === 1 ? '1' : engine.rate.toFixed(2)}×${engine.pitch ? ` ${engine.pitch > 0 ? '+' : ''}${engine.pitch} st` : ''}`;
   $('[data-act=metro]', root).classList.toggle('on', engine.metronome);
-  $$('[data-mode]', root).forEach(b => b.classList.toggle('on', b.dataset.mode === mode && !(b.dataset.mode === 'tracks' && dock)));
+  $$('[data-mode]', root).forEach(b => { const on = b.dataset.mode === mode && !(b.dataset.mode === 'tracks' && dock); b.classList.toggle('on', on); if (b.getAttribute('role') === 'tab') b.setAttribute('aria-selected', on); });
   $$('[data-dock]', root).forEach(b => { b.classList.toggle('on', b.dataset.dock === dock); b.setAttribute('aria-selected', String(b.dataset.dock === dock)); });
   const st = track(app.selectedTrack);
   apPill(st);
@@ -240,15 +259,14 @@ function renderMain() {
   if (mode === 'lyrics') return renderLyrics(main);
   if (mode === 'project') return renderProjectPanel(main);
   const p = app.project, HW = headW();
-  const dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
+  const dur = tlDur(p);
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
     ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
-    <div class="tl-playhead" id="playhead"></div>
-  </div></div>`;
+  </div></div><div class="tl-playhead tl-line" id="playhead" aria-hidden="true"></div>`;
   const tl = $('#tl', main);
   ignoreScrollUntil = performance.now() + 120;
   if (prevScroll) { tl.scrollLeft = prevScroll[0]; tl.scrollTop = prevScroll[1]; }
@@ -337,14 +355,17 @@ async function paintClip(el, c) {
 }
 const hashStr = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 /** waveform colour: the track colour (lavender / teal) on the dark clip in the 1.8 look */
-const clipInk = el => getComputedStyle(el).getPropertyValue('--c').trim() || '#a59bff';
+const clipInk = el => getComputedStyle(el).getPropertyValue('--c').trim() || '#2dd4bf';
 /** 1.6.6: fade ramps and loop seams drawn over the waveform */
 function drawClipOverlay(cv, c) {
   if (!cv.width || (!c.fadeIn && !c.fadeOut && !c.loopLen)) return;
   const g = cv.getContext('2d'), w = cv.width, hh = cv.height, k = w / c.duration;
   g.save(); g.fillStyle = 'rgba(0,0,0,.35)'; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = Math.max(1, w / 600);
-  if (c.fadeIn) { const x = c.fadeIn * k; g.beginPath(); g.moveTo(0, 0); g.lineTo(x, 0); g.lineTo(0, hh); g.closePath(); g.fill(); g.beginPath(); g.moveTo(0, hh); g.lineTo(x, 0); g.stroke(); }
-  if (c.fadeOut) { const x = w - c.fadeOut * k; g.beginPath(); g.moveTo(w, 0); g.lineTo(x, 0); g.lineTo(w, hh); g.closePath(); g.fill(); g.beginPath(); g.moveTo(x, 0); g.lineTo(w, hh); g.stroke(); }
+  // 1.7.8: the ramp follows the fade shape (Linear · S-curve · Fast · Slow)
+  const ramp = (x0, x1, shape, out) => { const pts = []; for (let i = 0; i <= 24; i++) { const u = i / 24; pts.push([x0 + (x1 - x0) * u, hh * (1 - fadeCurve(out ? 1 - u : u, shape))]); } return pts; };
+  const drawFade = pts => { g.beginPath(); g.moveTo(pts[0][0], 0); for (const [x, y] of pts) g.lineTo(x, y); g.lineTo(pts.at(-1)[0], 0); g.closePath(); g.fill(); g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
+  if (c.fadeIn) drawFade(ramp(0, c.fadeIn * k, c.fadeInShape, false));
+  if (c.fadeOut) drawFade(ramp(w - c.fadeOut * k, w, c.fadeOutShape, true));
   if (c.loopLen) { g.setLineDash([4, 4]); for (let t = c.loopLen - (c.loopPhase || 0); t < c.duration - 1e-3; t += c.loopLen) { if (t <= 0) continue; g.beginPath(); g.moveTo(t * k, 0); g.lineTo(t * k, hh); g.stroke(); } }
   g.restore();
 }
@@ -359,10 +380,10 @@ function placePlayhead() {
     // 1.7.6: the fingers are scrubbing during playback — the centre line never moves; it shows the time under it,
     // and playback seeks there when the swipe settles
     const at = Math.max(0, tl0.scrollLeft / pps());
-    ph.style.transform = `translateX(${headW() + padW() + tl0.scrollLeft}px)`; const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(at);
+    pinLine(ph); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(at);
     return;
   }
-  ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`;
+  pinLine(ph);
   const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
   if (followScroll) {
     // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
@@ -370,6 +391,7 @@ function placePlayhead() {
     const tl = $('#tl', root); if (!tl) return;
     // centre of the whole screen, not of the lanes beside the track headers
     const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
+    if (target > tl.scrollWidth - tl.clientWidth - 2) { extraDur = t + 60; applyZoom(tl, pps(), target); return; } // past the end: grow the timeline
     if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; }
   }
 }
@@ -395,7 +417,7 @@ function bindTimeline(tl) {
     if (autoScrolling || performance.now() < ignoreScrollUntil) { autoScrolling = false; return; }
     if (recorder.state !== 'idle') return;
     const t = Math.max(0, tl.scrollLeft / pps());
-    if (!engine.playing) { followScroll = true; engine.pos = t; const ph = $('#playhead', root); if (ph) ph.style.transform = `translateX(${headW() + padW() + t * pps()}px)`; const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t); engine.dispatchEvent(new Event('transport')); return; }
+    if (!engine.playing) { followScroll = true; engine.pos = t; const ph = $('#playhead', root); if (ph) pinLine(ph); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t); engine.dispatchEvent(new Event('transport')); return; }
     clearTimeout(scrubT); scrubT = setTimeout(() => { followScroll = true; engine.seek(Math.max(0, tl.scrollLeft / pps())); }, 160);
   }, { passive: true });
   // the user scrolling the timeline during playback takes over; pressing play again (or ⏮) re-centres
@@ -460,7 +482,7 @@ function updateHeaderMode(tl) {
 // waveform repaint per frame, so the audio thread is never starved; one full redraw follows when the fingers lift.
 const laneOrigin = tl => tl.getBoundingClientRect().left + headW() + padW();
 function timelineWidth(z) {
-  const p = app.project, dur = Math.max(projectDuration(p) + secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * 4, 60);
+  const p = app.project, dur = tlDur(p);
   return { dur, W: Math.ceil(dur * z + ($('#st-main', root)?.clientWidth || innerWidth) / 2) };
 }
 /** fast zoom: reposition everything for `z` and set the scroll; no rebuild */
@@ -1549,6 +1571,12 @@ function trackTools(anchor) {
     { label: 'Harmonizer', icon: 'stems', action: need(() => import('./fxeditor.js').then(m => m.openEffectEditor({ fx: newFx('harmony', { thirdUp: 0.5, fifthUp: 0.3, key: t.tune?.key ?? app.project.key }), targetId: t.id, mode: 'add' }))) },
     { label: 'Splitter', icon: 'split', action: need(() => (has ? splitTrack(t) : toast('Record or import audio on this track first'))) },
     { label: 'FX AI', icon: 'wand', action: () => import('./fxai.js').then(m => m.openFxAI(t.id)) },
+    { label: 'Edit pitch', icon: 'piano', action: need(() => { // 1.7.8: the selected clip, else the clip under the playhead, else the track's first audio clip
+      const cs = app.project.clips.filter(c => c.trackId === t.id && c.kind === 'audio'), at = engine.position;
+      const c = cs.find(x => x.id === app.selectedClip) || cs.find(x => at >= x.start && at < x.start + x.duration) || cs.sort((a, b) => a.start - b.start)[0];
+      if (!c) return toast('Record or import audio on this track first');
+      return import('./pitcheditor.js').then(m => m.openPitchEditor(c));
+    }) },
   ]);
 }
 /** Splitter on a track: the track is rendered (dry, no FX) and opened in the Splitter */

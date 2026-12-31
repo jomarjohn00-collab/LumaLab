@@ -174,3 +174,10 @@ export function categoryFor(intents) {
   for (const i of intents) if (m[i]) return m[i];
   return '';
 }
+
+/** 1.7.8: the chain after applying an FX AI suggestion — pitch effects already on the track stay first, in their order */
+export const PITCH_FX = new Set(['autotune', 'pitchcorrect', 'tunePro', 'pitch', 'harmony', 'formant']);
+export function mergeKeepingPitch(current, suggested) {
+  const keep = (current || []).filter(f => PITCH_FX.has(f.type)), have = new Set(keep.map(f => f.type));
+  return [...keep, ...(suggested || []).filter(f => !(PITCH_FX.has(f.type) && have.has(f.type)) && f.type !== 'autotune')];
+}

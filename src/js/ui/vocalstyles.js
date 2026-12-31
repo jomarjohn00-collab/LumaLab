@@ -95,7 +95,7 @@ export function openVocalStyles(trackId = app.selectedTrack) {
         <button class="chip" data-vslearn>${icon('sparkle')} Learn key from this track</button><small class="muted" data-vsmsg></small></div>` : ''}
       <div class="vs7-knobwrap"><div class="vs7-knob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsknob tabindex="0" role="slider" aria-label="Intensity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k * 100)}" aria-valuetext="${intensityWord(k)}">${ringSvg(c.ring, k)}
         <input type="range" class="sr-range" min="0" max="100" step="1" value="${Math.round(k * 100)}" data-vsk aria-label="Intensity"></div>
-        <b class="vs7-word" data-vsword>${on ? intensityWord(k) : 'Off'}</b></div>
+        <b class="vs7-word" data-vsword>${on ? intensityWord(k) : 'Off'}</b><small class="vs7-intensity-label">Intensity</small></div>
       <nav class="vs7-tabs" role="tablist">${STYLE_CATEGORIES.map(q => `<button class="${q.id === c.id ? 'on' : ''}" data-vscat="${q.id}" role="tab" aria-selected="${q.id === c.id}">${esc(q.name)}</button>`).join('')}</nav>
       <div class="vs7-styles" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => `<button class="vs7-st ${on && v.id === sid ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${on && v.id === sid}" title="${esc(v.desc)}"><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`).join('')}</div>
       <p class="small muted vs7-desc">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;

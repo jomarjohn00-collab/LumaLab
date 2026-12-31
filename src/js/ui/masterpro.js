@@ -40,7 +40,7 @@ export function startMeters(el, getCeil) {
     const it = integ.n ? 10 * Math.log10(integ.sum / integ.n) : -Infinity;
     const buf = m.meterBuf, out = {};
     for (const [k, an] of [['L', m.anL], ['R', m.anR]]) { an.getFloatTimeDomainData(buf); out[k] = engine.playing ? truePeakBlock(buf) : 0; }
-    const tp = db(Math.max(out.L, out.R)); if (tp > tpHold) tpHold = tp; if (now - hold.t > 1500) { hold = { L: 0, R: 0, t: now }; }
+    const tp = db(Math.max(out.L, out.R)); if (engine.playing && tp > -120 && tp > tpHold) tpHold = tp; /* 1.7.8: no audio = no reading ("—") */ if (now - hold.t > 1500) { hold = { L: 0, R: 0, t: now }; }
     for (const k of ['L', 'R']) { if (out[k] > hold[k]) hold[k] = out[k]; const bar = $(`[data-mb="${k}"]`, el), h = $(`[data-mh="${k}"]`, el); if (bar) bar.style.height = pct(db(out[k])) + '%'; if (h) h.style.bottom = pct(db(hold[k])) + '%'; }
     const lu = $('[data-mb="LU"]', el); if (lu) lu.style.height = pct(mom) + '%';
     const f = v => (Number.isFinite(v) ? v.toFixed(1) : '—');

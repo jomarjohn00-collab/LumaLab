@@ -142,7 +142,7 @@ test('My FX: create with artwork, rename, duplicate, delete + restore, export/im
 
 /* ---------- appearance, browser, mastering ---------- */
 test('Appearance: default is LumaLab black + lavender (1.7.2), red stays a preset, any colour works, readable text on the accent', () => {
-  assert.equal(DEFAULT_ACCENT, '#a59bff'); assert.ok(ACCENT_PRESETS.some(([n, c]) => n === 'LumaLab Red' && c === '#f31b2c')); assert.ok(ACCENT_PRESETS.some(([n, c]) => n === 'Neon Purple' && c === '#873bff'));
+  assert.equal(DEFAULT_ACCENT, '#7c6cff'); assert.ok(ACCENT_PRESETS.some(([n, c]) => n === 'LumaLab Red' && c === '#f31b2c')); assert.ok(ACCENT_PRESETS.some(([n, c]) => n === 'Neon Purple' && c === '#873bff'));
   for (const [, c] of ACCENT_PRESETS) { const v = appearanceVars(c, 'amoled'); assert.ok(contrast(c, v['--on-accent']) >= 3, c); assert.ok(contrast(v['--accent-text'], '#08080c') >= 3); }
   const v = appearanceVars('#123', 'light'); assert.equal(v['--accent'], '#112233'); assert.ok(contrast(v['--accent-text'], '#f4f4f5') >= 3);
   assert.equal(onAccent('#ffffff'), '#000000'); assert.deepEqual(sanitizeAppearance({ accent: 'red', theme: 'x' }), {}); assert.deepEqual(sanitizeAppearance({ accent: '#873BFF', theme: 'midnight' }), { accent: '#873bff', theme: 'midnight' });

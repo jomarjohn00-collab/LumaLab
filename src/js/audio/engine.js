@@ -46,7 +46,7 @@ export class Engine extends EventTarget {
   _applyPre() {
     const g = this.graph, p = this.project; if (!g || !p) return;
     const m = new Map();
-    if (this.smoothFx) for (const t of p.tracks) { const c = this.preCache.get(t.id); if (c && this.buffers.has(c.id) && this.preEligible(t, p) && c.sig === this.preSig(t, p)) m.set(t.id, c.id); }
+    if (this.smoothFx) for (const t of p.tracks) { if (this.liveHold?.has(t.id)) continue; /* 1.7.8: the effect rack is open on this track — its meters need the live chain */ const c = this.preCache.get(t.id); if (c && this.buffers.has(c.id) && this.preEligible(t, p) && c.sig === this.preSig(t, p)) m.set(t.id, c.id); }
     g.pre = m;
   }
   _queuePre(delay = 700) {

@@ -85,7 +85,8 @@ export class MixGraph {
   _blendNodes(obj) {
     const ctx = this.ctx;
     obj.wet = ctx.createGain(); obj.dry = ctx.createGain(); obj.dryDelay = ctx.createDelay(1); obj.dry.gain.value = 0;
-    obj.wet.connect(obj.post); obj.input.connect(obj.dryDelay).connect(obj.dry).connect(obj.post);
+    // 1.7.8: the dry side is fed by each chain (see _newChain) — after Tune, so Blend never mixes the untuned voice back in
+    obj.wet.connect(obj.post); obj.dryDelay.connect(obj.dry).connect(obj.post);
   }
 
   _attachMeters(obj, node) {
@@ -117,7 +118,7 @@ export class MixGraph {
     // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
     s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
     if (this.meters) this._attachMeters(s, s.mute);
-    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.latency;
+    const fx = this.isFrozen(track) ? [] : trackChain(track); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx); s.dryDelay.delayTime.value = s.chain.fxLatency ?? s.chain.latency;
     this.strips.set(track.id, s);
     return s;
   }
@@ -125,7 +126,13 @@ export class MixGraph {
   /** every chain hangs off its own input gate: obj.input -> gate -> [effects] -> obj.wet */
   _newChain(obj, fx) {
     const gate = this.ctx.createGain(); obj.input.connect(gate);
-    obj.chain = buildChain(this.ctx, fx, gate, obj.wet); obj.chain.gate = gate; obj.chain.fx = fx;
+    // 1.7.8: Tune is not part of the FX Blend. gate -> [Tune] -> mid -> [FX] -> wet, and mid -> dry delay (latency of the
+    // FX part only), so turning Blend down mixes the TUNED dry voice with the effects — never the untuned recording.
+    const { tunePart, fxPart } = splitTune(fx);
+    const mid = this.ctx.createGain();
+    const a = buildChain(this.ctx, tunePart, gate, mid), b = buildChain(this.ctx, fxPart, mid, obj.wet);
+    mid.connect(obj.dryDelay);
+    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, fx };
     return obj.chain;
   }
 
@@ -137,16 +144,16 @@ export class MixGraph {
   _rebuild(obj, fx) {
     const old = obj.chain, ctx = this.ctx;
     if (!this.smooth || !old?.gate) {
-      disposeChain(old); try { old?.gate?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
-      this._newChain(obj, fx); obj.dryDelay.delayTime.value = obj.chain.latency; obj.sig = fxSignature(fx); return;
+      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
+      this._newChain(obj, fx); obj.dryDelay.delayTime.value = obj.chain.fxLatency ?? obj.chain.latency; obj.sig = fxSignature(fx); return;
     }
     const t = when(ctx), nu = this._newChain(obj, fx);
     nu.gate.gain.setValueAtTime(0, t); nu.gate.gain.linearRampToValueAtTime(1, t + XFADE);
     old.gate.gain.cancelScheduledValues(t); old.gate.gain.setValueAtTime(old.gate.gain.value, t); old.gate.gain.linearRampToValueAtTime(0, t + XFADE);
-    obj.dryDelay.delayTime.value = nu.latency; obj.sig = fxSignature(fx);
+    obj.dryDelay.delayTime.value = nu.fxLatency ?? nu.latency; obj.sig = fxSignature(fx);
     const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0);
     (obj.retired ??= []).push(old);
-    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
+    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
   }
 
   _updateParams(obj, fx) {
@@ -327,6 +334,9 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
   return sources;
 }
 
+/** 1.7.8: Tune items (track.tune, marked tune: true) run before the Blend split; the FX rack after it */
+export const splitTune = fx => { const list = fx || [], n = list.findIndex(f => !f?.tune); const k = n < 0 ? list.length : n; return { tunePart: list.slice(0, k), fxPart: list.slice(k) }; };
+
 /**
  * 1.6.9: the pieces of a clip as [{t0, t1, offset}] — timeline seconds and the buffer offset each starts at. A normal clip
  * is one piece; a looped clip (loopLen) is one piece per repetition, split at the loop seams.
@@ -348,11 +358,24 @@ export function clipSegments(c, bufDuration = Infinity) {
  * 1.6.6 clip gain envelope for the part of a clip played from timeline time `t0` to `t1`: [[seconds after t0, gain]].
  * Edge micro-fades (`edge` s) + the clip's own fadeIn / fadeOut (seconds, linear) + clip gain.
  */
+export const FADE_SHAPES = [['linear', 'Linear'], ['smooth', 'S-curve'], ['fast', 'Fast'], ['slow', 'Slow']];
+/** 1.7.8 fade shapes: gain 0..1 at u = 0..1 of the fade (fade-outs read u backwards from the clip end) */
+export function fadeCurve(u, shape = 'linear') {
+  u = Math.max(0, Math.min(1, u));
+  if (shape === 'smooth') return 0.5 - 0.5 * Math.cos(Math.PI * u); // S-curve
+  if (shape === 'fast') return Math.sin(Math.PI * u / 2);            // equal-power: up quickly, then eases
+  if (shape === 'slow') return u * u;                                // exponential-style: stays low, then rises
+  return u;
+}
 export function clipGainPoints(c, t0, t1, edge = 0.003) {
   const G = c.gain ?? 1, cs = c.start, ce = c.start + c.duration, fi = Math.max(0, c.fadeIn || 0), fo = Math.max(0, c.fadeOut || 0);
-  const env = t => G * Math.max(0, Math.min(1, fi > 0 ? (t - cs) / fi : 1, fo > 0 ? (ce - t) / fo : 1));
+  const si = c.fadeInShape || 'linear', so = c.fadeOutShape || 'linear';
+  const env = t => G * Math.max(0, Math.min(1, fi > 0 ? fadeCurve((t - cs) / fi, si) : 1, fo > 0 ? fadeCurve((ce - t) / fo, so) : 1));
   const len = t1 - t0, e = Math.min(edge, len / 4);
-  const ts = [t0 + e, cs + fi, ce - fo, t1 - e].filter(t => t >= t0 + e && t <= t1 - e).sort((a, b) => a - b);
+  const curvePts = [];
+  if (fi > 0 && si !== 'linear') for (let k = 1; k < 16; k++) curvePts.push(cs + fi * k / 16);
+  if (fo > 0 && so !== 'linear') for (let k = 1; k < 16; k++) curvePts.push(ce - fo * k / 16);
+  const ts = [t0 + e, cs + fi, ce - fo, t1 - e, ...curvePts].filter(t => t >= t0 + e && t <= t1 - e).sort((a, b) => a - b);
   const pts = [[0, 0]];
   for (const t of ts) pts.push([t - t0, env(t)]);
   pts.push([len, 0]);

@@ -88,10 +88,8 @@ test('FX sweep helpers: every option of a choice, five points across a knob (log
   const lg = knobValues({ min: 20, max: 20000, log: true }); assert.ok(Math.abs(lg[2] - Math.sqrt(20 * 20000)) < 1e-6 && lg[0] === 20 && Math.abs(lg[4] - 20000) < 1e-6);
 });
 
-test('version metadata 1.7.7 / 10707 and the changelog entry', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.7.7');
-  assert.match(read('src/js/theme.js'), /VERSION = '1\.7\.7'/);
-  const g = read('android/app/build.gradle'); assert.match(g, /versionName "1\.7\.7"/); assert.match(g, /versionCode 10707/);
+test('1.7.7 changelog entry and stylesheet stay (version metadata moved on to 1.7.8, see v178.test.mjs)', () => {
+  assert.ok(['1.7.7', '1.7.8'].includes(JSON.parse(read('package.json')).version));
   assert.match(read('CHANGELOG.md'), /^## 1\.7\.7 — /m);
   assert.match(read('src/index.html'), /css\/v177\.css/);
 });
