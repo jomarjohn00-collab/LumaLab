@@ -1180,11 +1180,13 @@ function startLoop() {
     const low = document.documentElement.classList.contains('lowfx');
     if (low && ts - last < 33) return; last = ts;
     if (!root?.isConnected) return;
+    frameNo++;
     const busy = engine.playing || recorder.state !== 'idle';
     const pos = engine.position;
     if (busy || wasBusy || pos !== lastPos) placePlayhead(); // also after stopping or an outside seek, so the stop point sits under the centre line
     wasBusy = busy; lastPos = pos;
-    if ((mode === 'mixer' || $('#st-insp [data-meter]', root)?.offsetParent) && (engine.playing || recorder.isOpen)) updateMeters();
+    // 1.8.1: meters at ~30 fps (every other frame) and no layout read to find them — the audio thread gets the CPU
+    if ((mode === 'mixer' || inspMeters()) && (engine.playing || recorder.isOpen) && (meterTick++ & 1) === 0) updateMeters();
     if (recorder.state !== 'idle' || $('#recpanel', root)?.dataset.open) updateRecPanel();
     if (dock === 'beat') beatTick();
   };
@@ -1581,10 +1583,13 @@ function updateMeters() {
     const k = el.classList.contains('vert') ? 'height' : 'width'; bars[0].style[k] = pc(l); bars[1].style[k] = pc(r); el.classList.toggle('clip', obj.clip);
   }
   const lu = $('[data-lufs]', root);
-  if (lu && (++lufsTick % 6 === 0)) { const v = g.readLoudness(); lu.textContent = v == null || !Number.isFinite(v) ? '—' : v.toFixed(1); const [l, r] = vals.get('master') || [0, 0], pk = Math.max(l, r); masterPeakHold = Math.max(masterPeakHold * 0.97, pk); $('[data-mpeak]', root).textContent = masterPeakHold > 1e-5 ? (20 * Math.log10(masterPeakHold)).toFixed(1) : '—'; }
+  if (lu && (++lufsTick % 3 === 0)) { const v = g.readLoudness(); lu.textContent = v == null || !Number.isFinite(v) ? '—' : v.toFixed(1); const [l, r] = vals.get('master') || [0, 0], pk = Math.max(l, r); masterPeakHold = Math.max(masterPeakHold * 0.97, pk); $('[data-mpeak]', root).textContent = masterPeakHold > 1e-5 ? (20 * Math.log10(masterPeakHold)).toFixed(1) : '—'; }
   return; set;
 }
-let lufsTick = 0, masterPeakHold = 0;
+let lufsTick = 0, masterPeakHold = 0, meterTick = 0, inspVis = false, inspAt = -1;
+/** is the docked inspector's meter on screen? (a layout read, so asked only twice a second) */
+let frameNo = 0;
+const inspMeters = () => { if (inspAt < 0 || frameNo - inspAt >= 30) { inspAt = frameNo; inspVis = !!$('#st-insp [data-meter]', root)?.offsetParent; } return inspVis; };
 
 export function stopAllAudio() { if (recorder.state !== 'idle') finishRecording(); engine.stop(); updateTransport(); }
 export function studioKey(e) {
