@@ -2845,7 +2845,7 @@ grant execute on function public.is_banned(uuid) to authenticated;
 -- the people who receive appeals and auto-ban notices: the owner + administrators
 create or replace function public.moderation_admin_ids() returns setof uuid
 language sql stable security definer set search_path = public as $$
-  select id from auth.users where lower(email) = 'jomarjohn00@gmail.com' and email_confirmed_at is not null
+  select id from auth.users where lower(email) in ('jomarjohn00@gmail.com', 'jomarjohngandres@gmail.com') and email_confirmed_at is not null
   union select user_id from app_admins where role = 'admin';
 $$;
 revoke all on function public.moderation_admin_ids() from public, anon, authenticated;
@@ -3073,3 +3073,22 @@ drop trigger if exists moderation_reports_check on public.reports;
 create trigger moderation_reports_check after insert on public.reports for each row execute function public.moderation_reports_check();
 
 -- a user cannot report themselves into a ban loop, and duplicate reports from one person count once (count distinct)
+
+-- =====================================================================================================
+-- 1.8.2: second owner account. jomarjohngandres@gmail.com is also a LumaLab owner / founder (same rights as
+-- jomarjohn00@gmail.com: admin, Founder badge, appoints staff). Checked against the CONFIRMED auth e-mail only.
+-- =====================================================================================================
+create or replace function public.is_app_owner(u uuid default auth.uid()) returns boolean
+language sql stable security definer set search_path = public as $$
+  select u is not null and exists (select 1 from auth.users where id = u
+    and lower(email) in ('jomarjohn00@gmail.com', 'jomarjohngandres@gmail.com') and email_confirmed_at is not null);
+$$;
+revoke all on function public.is_app_owner(uuid) from public, anon, authenticated;
+
+drop trigger if exists owner_email_confirmed on auth.users;
+create trigger owner_email_confirmed after update of email_confirmed_at, email on auth.users for each row
+  when (lower(new.email) in ('jomarjohn00@gmail.com', 'jomarjohngandres@gmail.com') and new.email_confirmed_at is not null)
+  execute function public.owner_email_confirmed();
+
+select public.apply_owner_privileges(id) from auth.users
+ where lower(email) in ('jomarjohn00@gmail.com', 'jomarjohngandres@gmail.com') and email_confirmed_at is not null;

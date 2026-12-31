@@ -141,3 +141,13 @@ do $$ declare i int; begin
   assert not is_banned((select id from o182)), 'owner never auto-banned';
 end $$;
 select 'v182 moderation (bans, ban evasion, appeals, auto-bans, RLS): ok' as result;
+
+-- second owner: jomarjohngandres@gmail.com (confirmed) is owner + admin + founder
+insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data) values
+ ('00000000-0000-0000-0000-00000000f182', 'jomarjohngandres@gmail.com', now(), '{"username":"jomargandres"}') on conflict (id) do nothing;
+do $$ begin
+  assert public.is_app_owner('00000000-0000-0000-0000-00000000f182'), 'second owner is owner';
+  assert public.is_app_admin('00000000-0000-0000-0000-00000000f182'), 'second owner is admin';
+  assert exists (select 1 from user_badges where user_id = '00000000-0000-0000-0000-00000000f182' and badge = 'founder' and status = 'active'), 'second owner has founder badge';
+  assert '00000000-0000-0000-0000-00000000f182'::uuid in (select public.moderation_admin_ids()), 'second owner gets appeals';
+end $$;
