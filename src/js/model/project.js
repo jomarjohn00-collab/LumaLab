@@ -44,7 +44,7 @@ export function createTrack(project, type = 'audio', name) {
     instrument: type === 'bass' ? 'sub' : type === 'synth' ? 'lead' : undefined,
   };
   // 1.7.8: every new track starts with Tune in Classic (switched off until the AutoPitch dot / Tune panel turns it on)
-  t.tune = { enabled: false, mode: 'classic', style: null, strength: 0.85, key: Number(project.key) || 0, scale: project.scale && project.scale !== 'chromatic' ? project.scale : 'major', mask: null, detune: 0, range: 'auto' };
+  t.tune = { enabled: false, mode: 'classic', style: null, strength: 0.85, amount: 0.7, key: Number(project.key) || 0, scale: project.scale && project.scale !== 'chromatic' ? project.scale : 'major', mask: null, detune: 0, range: 'auto' };
   if (trackAuthor) t.createdBy = trackAuthor;
   project.tracks.push(t);
   return t;

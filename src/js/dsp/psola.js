@@ -91,17 +91,22 @@ export class Psola {
     this.lastT = T;
     const r = voiced ? Math.min(2, Math.max(0.5, ratio)) : 1;
     const Ti = Math.round(T);
+    // 1.8.0 (octave-down crackle fix): when shifting DOWN, grains are spaced T / r apart (2 T at an octave down); with
+    // grains only 2 T long the Hann windows barely overlapped, the window sum fell to ~0 between grains and the output
+    // flipped between grain and raw input every period (a click train). Grains are now at least as wide as their
+    // spacing (half-size T / r), so the overlap-add stays smooth; capped so a grain never reads past the latency.
+    const Tg = r < 1 ? Math.max(T, Math.min(T / r, (this.D - 16 - T) / fm)) : T;
     const step = a => (voiced ? this._refine(a + T, a, Ti) : a + Ti);
-    while (this.nextOut < outEnd + T) {
+    while (this.nextOut < outEnd + Tg) {
       const c = this.nextOut;
       // analysis marks a < b, pitch-synchronous; use the one nearest to c. Synthesis marks advance by the local
       // analysis period / ratio, so with ratio 1 every grain lands exactly where it was taken from (transparent).
       if (this.anaMark < 0 || Math.abs(this.anaMark - c) > 2 * this.Tmax) { this.anaMark = Math.round(c); this.nextMark = step(this.anaMark); }
       while (Math.abs(this.nextMark - c) < Math.abs(this.anaMark - c)) { this.anaMark = this.nextMark; this.nextMark = step(this.anaMark); }
       const a = this.anaMark;
-      const k = Math.PI / T, t0 = Math.max(outStart, Math.ceil(c - T)), t1 = Math.floor(c + T);
+      const k = Math.PI / Tg, t0 = Math.max(outStart, Math.ceil(c - Tg)), t1 = Math.floor(c + Tg);
       for (let t = t0; t <= t1; t++) {
-        const u = t - c; if (u <= -T || u >= T) continue;
+        const u = t - c; if (u <= -Tg || u >= Tg) continue;
         const w = 0.5 + 0.5 * Math.cos(k * u);
         const idx = t & m;
         this.outBuf[idx] += w * this._read(a + u * fm);

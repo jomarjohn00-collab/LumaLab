@@ -45,7 +45,7 @@ jobs:
   e2e:
     name: Browser tests (headless Chromium, fake mic)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -90,6 +90,10 @@ jobs:
         run: SHOTS=shots python tests/e2e/v178.py
       - name: v1.7.9 checks (Hip Hop styles render clean, auto-tune only in Classic, waveforms, Clip AI menu tools, LumaLab AI chat actions, Library, one-screen badge form)
         run: SHOTS=shots python tests/e2e/v179.py
+      - name: v1.8.0 checks (style Intensity slider 1–100 % on a 412 px phone, no pitch correction, saved per track, no live→pre swap while playing, bug reports to the team inbox)
+        run: SHOTS=shots python tests/e2e/v180.py
+      - name: v1.8.0 audio QA (44.1 + 48 kHz offline renders of every vocal style at 100/70/1 %, every effect, every master, AutoPitch on/off — no NaN, ≤ 0 dBFS, right length + pitch, no clicks, no unreported latency, each changes the sound)
+        run: SHOTS=shots python tests/e2e/v180_audio.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

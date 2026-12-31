@@ -1,8 +1,10 @@
 // 1.7.0 bug reports: the parts that don't need the browser UI (shared by ui/bugreport.js and the unit tests).
 // Delivery: FormSubmit (https://formsubmit.co) — free, no API key; the first report triggers a one-time activation
 // e-mail to the inbox, after which reports arrive directly (multipart, screenshot as an attachment).
-// 1.7.3: reports go to the founder's inbox (FormSubmit needs ONE activation click in that inbox before mail arrives)
-export const BUG_INBOX = 'jairu6767@gmail.com';
+// 1.8.0: reports go to the bug-report team inbox, with the founder in CC (FormSubmit needs ONE activation click in the
+// team inbox before mail arrives)
+export const BUG_INBOX = 'lumalabb1@gmail.com';
+export const BUG_CC = 'jomarjohn00@gmail.com';
 export const BUG_ENDPOINT = `https://formsubmit.co/ajax/${BUG_INBOX}`;
 export const infoText = info => Object.entries(info).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('\n');
 
@@ -12,6 +14,7 @@ export function buildReport({ message, email, info, shot, steps = '', log = '' }
   fd.append('_subject', `LumaLab bug report — ${info.app_version} · ${info.platform}`);
   fd.append('_template', 'table');
   fd.append('_captcha', 'false');
+  fd.append('_cc', BUG_CC);
   fd.append('message', message);
   if (steps) fd.append('steps_to_reproduce', String(steps).slice(0, 2000));
   if (log) fd.append('error_log', String(log).slice(0, 6000));
@@ -42,4 +45,4 @@ export function reportRow({ message, email, info, steps = '', log = '', hasShot 
 }
 
 /** mailto: fallback URL (opened when FormSubmit and the native e-mail intent are unavailable) */
-export const mailtoUrl = (subject, text) => `mailto:${BUG_INBOX}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(String(text).slice(0, 1800))}`;
+export const mailtoUrl = (subject, text) => `mailto:${BUG_INBOX}?cc=${encodeURIComponent(BUG_CC)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(String(text).slice(0, 1800))}`;

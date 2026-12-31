@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.8.0 — 2026-12-31
+
+LumaLab Studio 1.8.0 — a **1–100 % Intensity slider** for every vocal style that is not auto-tune, and a sound-quality pass: **no more crackle, "crack" or sped-up jumps** in playback, styles and effects, with every effect measured by offline renders.
+
+### Added — style Intensity (1–100 %)
+- Vocal Styles panel: every style except Classic (Modern Rap, Stone, Yummy, Play Card, Ocean, Stacked, Ad-Libs, Natural, Duet, Big Harmony, Third, Hyperpop and Sci-Fi styles) shows an **Intensity slider, 1–100 % (default 70 %)** with the value shown live. It is saved per track in the project (`track.tune.amount`) and used in playback, smooth-FX renders and every export.
+- It is a real dry ↔ full-style scale, not just a wet knob: EQ boosts and cuts, the low-cut, compression (ratio, threshold, make-up), saturation drive and mix, de-esser depth, doubler / widener / chorus, reverb and delay wet, harmony voices and formant all move toward neutral as it goes down; at 1 % the voice is practically dry. The −1 dBFS safety limiter is never scaled. Moving it updates the running effects in place with smoothed parameter ramps (no rebuild, no zipper clicks), one undo step per drag.
+- **These styles never pitch-correct** — only Classic auto-tunes, with its own correction Strength knob as before.
+- **Natural** is now a light, clean polish (gentle EQ, light compression, de-ess, small room); it used to do nothing at all.
+
+### Fixed — crackle, "crack" and speed-up (root causes)
+- **Smooth-FX swap glitch (the main one).** Tracks with effects play a pre-rendered copy; when it was swapped in or out *during playback*, the live chain was torn down at once while its sources (started early by the chain latency, 50–110 ms with Tune) were still running — so a burst of raw, un-tuned voice played *ahead of the beat* (a "crack" and a sped-up jump), and in the other direction pre-rendered audio went through the live chain a second time. Now: while the song plays a track never switches from live to pre-rendered; a track you edit while playing fades only its own sources out (10 ms), switches its chain after the fade and restarts at the same song position. Pre-renders run only while stopped (no offline rendering competing with the audio thread), and Play waits up to 1.2 s for a render that is about to finish. Re-syncs now fade each old source at the moment its own audio is heard (no 50–110 ms doubled / flammed overlap).
+- **Unreported latency.** The browser compressor has a fixed 6 ms look-ahead and oversampled shapers add 128 / 192 samples; neither was reported, so every chain with a compressor or saturation (all Hip Hop styles) played 4–14 ms late and every Mix / Blend combed against the dry voice (a phasey, hollow sound). Compressor, Vocal Compressor, Pro Compressor, Balancer, Multiband, Enhancer, Maximizer, Punch, Exciter, Saturation, Tape, Distortion, Overdrive, Fuzz, Radio, Telephone and Lo-Fi now report their latency and delay their dry side to match.
+- **Octave-down harmony clicks.** The PSOLA shifter's grains were too short for downward shifts (an octave down spaced them two periods apart), so the window sum fell to zero between grains and the output flipped between grain and raw input every period — a click train in Duet, Stone, Futurescape and any octave-down Harmony. Grains are now at least as wide as their spacing.
+- Kept from earlier versions and re-verified: every buffer is resampled once (windowed sinc) to the context rate, so a 16 / 44.1 kHz Bluetooth or USB mic never changes speed or pitch; 'balanced' / 'playback' latency hints; the −0.3 dBFS master safety limiter; 6 ms clip-edge fades; denormal flushing in feedback loops.
+
+### Fixed — effects that did nothing
+- **Harmony** added from the FX browser or the effect sheet started with every voice at 0 % (silent); it now starts with a third above at 50 %.
+- **Natural** (see above).
+
+### Changed — bug reports
+- Settings → Report a bug now goes to the bug-report team inbox **lumalabb1@gmail.com** (FormSubmit), with jomarjohn00@gmail.com in CC; the e-mail-app fallback (Android intent with the screenshot attached, share sheet, mailto) addresses the same inbox with the same CC. FormSubmit needs a one-time activation click from the lumalabb1@gmail.com inbox before reports arrive.
+
+### Tests
+- `tests/e2e/v180_audio.py` (+ `src/js/audio/qa180.js`): offline renders through the real export path at **44.1 kHz and 48 kHz**, with the source also at 16 / 44.1 / 48 kHz, of a sung-like phrase and a 440 Hz sine — dry, AutoPitch off / on, every vocal style at 100 / 70 / 1 % Intensity, every effect type and every mastering preset. Checks: no NaN / Infinity, no sample above 0 dBFS, right length and a 440 Hz sine (no speed change), no discontinuity spikes, no unreported latency (time alignment), and an audible change versus dry; 100 % and 1 % must differ, with 1 % closer to dry.
+- `tests/e2e/v180.py` (412 × 915 phone): the Intensity slider (1–100 %, 70 % default, live value, saved per track, chain updated in place, ≥ 44 px touch target, no overflow, screenshot), Classic keeps its knob, no live → pre-rendered swap while playing, bug-report routing.
+- `tests/v180.test.mjs`: Intensity model and scaling, no correction outside Classic, Natural chain, latency reporting, smooth-FX rules, bug-report inbox / CC, version.
+
 ## 1.7.9 — 2026-12-31
 
 LumaLab Studio 1.7.9 — **Hip Hop vocals rebuilt**, **auto-tune only in Classic**, reference-style **clip waveforms**, a **Clip AI** tool menu and a **LumaLab AI** chat that act on your project, a rebuilt **Library**, and a **one-screen badge application**.

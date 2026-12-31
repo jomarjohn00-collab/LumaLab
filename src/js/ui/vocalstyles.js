@@ -98,7 +98,12 @@ export function openVocalStyles(trackId = app.selectedTrack) {
       ${corrKnob ? `<div class="vs7-knobwrap"><div class="vs7-knob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsknob tabindex="0" role="slider" aria-label="Intensity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k * 100)}" aria-valuetext="${intensityWord(k)}">${ringSvg(c.ring, k)}
         <input type="range" class="sr-range" min="0" max="100" step="1" value="${Math.round(k * 100)}" data-vsk aria-label="Intensity"></div>
         <b class="vs7-word" data-vsword>${on ? intensityWord(k) : 'Off'}</b><small class="vs7-intensity-label">Intensity</small></div>
-` : `<div class="vs7-nocorr" data-vsnocorr><b>No pitch correction</b><small>Only <b>Classic</b> auto-tunes your voice — ${esc(sel?.name || 'this style')} is its own EQ, compression, saturation, de-ess and space.</small></div>`}
+` : `<div class="vs7-amt" data-vsamtbox style="--vc:${c.color}">
+        <div class="vs7-amt-head"><b>Intensity</b><output class="vs7-amt-val" data-vsamtval for="vs7amt">${Math.round(x.amount * 100)}%</output></div>
+        <input id="vs7amt" type="range" class="vs7-amt-range" min="1" max="100" step="1" value="${Math.round(x.amount * 100)}" data-vsamt aria-label="${esc(sel?.name || 'Style')} intensity" aria-valuetext="${Math.round(x.amount * 100)} percent" style="--p:${Math.round(x.amount * 100)}%">
+        <div class="vs7-amt-ends small muted"><span>1% · subtle</span><span>100% · full</span></div>
+        <div class="vs7-nocorr" data-vsnocorr><b>No pitch correction</b><small>Only <b>Classic</b> auto-tunes your voice — ${esc(sel?.name || 'this style')} is its own EQ, compression, saturation, de-ess and space, applied at ${Math.round(x.amount * 100)}%.</small></div></div>
+`}
       <nav class="vs7-tabs" role="tablist">${STYLE_CATEGORIES.map(q => `<button class="${q.id === c.id ? 'on' : ''}" data-vscat="${q.id}" role="tab" aria-selected="${q.id === c.id}">${esc(q.name)}</button>`).join('')}</nav>
       <div class="vs7-styles" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => `<button class="vs7-st ${on && v.id === sid ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${on && v.id === sid}" title="${esc(v.desc)}"><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`).join('')}</div>
       <p class="small muted vs7-desc">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;
@@ -144,9 +149,17 @@ export function openVocalStyles(trackId = app.selectedTrack) {
   const end = () => { if (!drag) return; drag = null; gesture = null; $('[data-vsknob]', box)?.classList.remove('drag'); render(); };
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
   box.addEventListener('keydown', e => { if (!e.target.closest('[data-vsknob]')) return; const st = { ArrowUp: 0.02, ArrowRight: 0.02, ArrowDown: -0.02, ArrowLeft: -0.02 }[e.key]; if (!st) return; e.preventDefault(); setK(tune().strength + st, true); });
-  box.addEventListener('input', e => { if (e.target.dataset.vsk !== undefined) setK(+e.target.value / 100); });
-  box.addEventListener('change', e => { if (e.target.dataset.vsk !== undefined) { gesture = null; render(); } });
-  const onChange = () => { if (!drag && s.el.isConnected && !box.contains(document.activeElement)) render(); };
+  // 1.8.0 style Intensity (1–100 %) for every non-correcting style: track.tune.amount, one undo step per drag
+  const setAmt = (pct, final = false) => {
+    const t = T(); if (!t || locked()) return; const v = Math.max(1, Math.min(100, Math.round(+pct || 0)));
+    if (gesture !== 'a') { snapshotForUndo('Style intensity'); gesture = 'a'; }
+    t.tune = normTune({ ...t.tune, amount: v / 100 }, app.project); changed({ render: false });
+    const o = $('[data-vsamtval]', box); if (o) o.textContent = `${v}%`; const r = $('[data-vsamt]', box); if (r) { r.style.setProperty('--p', v + '%'); r.setAttribute('aria-valuetext', `${v} percent`); }
+    if (final) gesture = null;
+  };
+  box.addEventListener('input', e => { if (e.target.dataset.vsk !== undefined) setK(+e.target.value / 100); if (e.target.dataset.vsamt !== undefined) setAmt(e.target.value); });
+  box.addEventListener('change', e => { if (e.target.dataset.vsk !== undefined) { gesture = null; render(); } if (e.target.dataset.vsamt !== undefined) { setAmt(e.target.value, true); render(); } });
+  const onChange = () => { if (!drag && gesture !== 'a' && s.el.isConnected && !box.contains(document.activeElement)) render(); };
   app.addEventListener('change', onChange);
 
   // sit between the studio header and the tool row (the tool row and transport stay usable, like the reference)

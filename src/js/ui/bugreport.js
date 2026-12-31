@@ -8,7 +8,7 @@ import { app } from '../state.js';
 import { VERSION } from '../theme.js';
 import { engine } from '../audio/engine.js';
 import { isNative, LumaAudio, shareOrDownload } from '../audio/native.js';
-import { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport, reportRow, mailtoUrl } from '../model/bugreport-core.js';
+import { BUG_INBOX, BUG_CC, BUG_ENDPOINT, infoText, buildReport, sendReport, reportRow, mailtoUrl } from '../model/bugreport-core.js';
 import { logText, errorLog } from '../errors.js';
 export { BUG_INBOX, BUG_ENDPOINT, infoText, buildReport, sendReport, reportRow };
 
@@ -100,11 +100,11 @@ export async function captureDom(root = document.documentElement) {
 /** e-mail fallback: Android e-mail intent with the screenshot attached; web: share sheet with the file, else mailto */
 export async function emailFallback({ subject, text, shot }) {
   const p = LumaAudio();
-  if (p?.emailReport) { try { await p.emailReport({ to: BUG_INBOX, subject, text, image: shot ? await blobToB64(shot) : '' }); return 'email'; } catch { /* try share */ } }
+  if (p?.emailReport) { try { await p.emailReport({ to: BUG_INBOX, cc: BUG_CC, subject, text, image: shot ? await blobToB64(shot) : '' }); return 'email'; } catch { /* try share */ } }
   if (shot && isNative()) { try { await shareOrDownload(shot, 'lumalab-screenshot.jpg', { preferShare: true }); } catch { /* */ } }
   if (!isNative() && shot) {
     const file = new File([shot], 'lumalab-screenshot.jpg', { type: shot.type || 'image/jpeg' });
-    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: subject, text: `To: ${BUG_INBOX}\n\n${text}` }); return 'share'; } catch (e) { if (e?.name === 'AbortError') return 'cancelled'; } }
+    if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: subject, text: `To: ${BUG_INBOX}\nCc: ${BUG_CC}\n\n${text}` }); return 'share'; } catch (e) { if (e?.name === 'AbortError') return 'cancelled'; } }
   }
   location.href = /* mailto: */ mailtoUrl(subject, text + (shot ? '\n\n(Attach the screenshot you saved.)' : ''));
   return 'mailto';

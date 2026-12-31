@@ -61,7 +61,7 @@ test('Tune is never in the FX chain or the FX count; signal is dry -> Tune -> FX
 test('Duet, Choir and Third voices are made inside Tune (harmony voice), not with chorus or reverb', () => {
   const types = m => { const t = vocal(); setTuneMode(t, m); return tuneChain(t).map(f => f.type); };
   // 1.7.9: auto-tune only in Classic
-  assert.deepEqual(types('classic'), ['autotune']); assert.deepEqual(types('natural'), []);
+  assert.deepEqual(types('classic'), ['autotune']); assert.deepEqual(types('natural'), ['parametric', 'deesser', 'compressor', 'studioReverb', 'limiter']); // 1.8.0: Natural = a light clean polish, no correction
   for (const m of ['duet', 'choir', 'third']) assert.deepEqual(types(m), ['harmony'], m);
   const t = vocal(); setTuneMode(t, 'third'); const h = tuneChain(t)[0].params;
   assert.ok(h.thirdUp > 0 && h.octaveDown === 0 && h.fifthUp === 0); assert.equal(h.inKey, 1);

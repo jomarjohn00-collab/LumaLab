@@ -204,7 +204,7 @@ test('studio palette, fonts, track colours, leftovers', () => {
 });
 
 test('1.7.8 changelog entry, stylesheet and browser test stay (version metadata moved on to 1.7.9, see v179.test.mjs)', () => {
-  assert.ok(['1.7.8', '1.7.9'].includes(JSON.parse(read('package.json')).version));
+  assert.ok(JSON.parse(read('package.json')).version >= '1.7.8');
   assert.match(read('CHANGELOG.md'), /^## 1\.7\.8 — /m);
   assert.match(read('src/index.html'), /css\/v178\.css/);
   assert.ok(read('.github/workflows/web.yml').includes('tests/e2e/v178.py'));

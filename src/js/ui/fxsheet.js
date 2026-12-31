@@ -6,7 +6,7 @@
 import { $, $$, esc, icon, toast, sheet, sheetStack, menu } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
-import { EFFECTS, FX_PRESETS, RACK_TYPES, TUNE_STYLES, STYLE_GROUPS, CHAIN_PRESETS, findStyle, styleChain, chainFromPreset, newFx, defaultParams } from '../model/effects-def.js';
+import { EFFECTS, FX_PRESETS, RACK_TYPES, TUNE_STYLES, STYLE_GROUPS, CHAIN_PRESETS, findStyle, styleChain, chainFromPreset, newFx, ADD_DEFAULTS, defaultParams } from '../model/effects-def.js';
 import { NOTE_NAMES, SCALES, tunerScale, midiName } from '../dsp/scales.js';
 import { fmt } from './fxfmt.js';
 import { openFxPanel, openPicker } from './fxpanel.js';
@@ -242,7 +242,7 @@ export function openFxSheet(trackId, { slot } = {}) {
   function addFx(type) {
     const t = T(); if (!t) return;
     const extra = type === 'tunePro' ? { key: app.project.key ?? 0, scale: projectScale() } : EFFECTS[type]?.params.key && EFFECTS[type]?.params.scale ? { key: app.project.key ?? 0, scale: tunerScale(app.project.scale) } : {};
-    const f = newFx(type, extra);
+    const f = newFx(type, { ...(ADD_DEFAULTS[type] || {}), ...extra });
     commit(`Add ${EFFECTS[type]?.name || type}`, () => { t.fx.push(f); touched(t); });
     sel = f.id; hist = []; render(); app.saveSettings({ recentFx: [type, ...(app.settings.recentFx || []).filter(x => x !== type)].slice(0, 12) });
   }

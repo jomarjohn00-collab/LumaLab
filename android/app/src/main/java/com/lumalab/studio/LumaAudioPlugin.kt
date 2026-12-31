@@ -291,9 +291,11 @@ class LumaAudioPlugin : Plugin() {
         val subject = call.getString("subject") ?: ""
         val text = call.getString("text") ?: ""
         val image = call.getString("image") ?: ""
+        val cc = call.getString("cc") ?: ""
         try {
             val intent = Intent(Intent.ACTION_SEND)
             intent.putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
+            if (cc.isNotEmpty()) intent.putExtra(Intent.EXTRA_CC, arrayOf(cc))
             intent.putExtra(Intent.EXTRA_SUBJECT, subject)
             intent.putExtra(Intent.EXTRA_TEXT, text)
             if (image.isNotEmpty()) {

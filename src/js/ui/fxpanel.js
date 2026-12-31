@@ -2,7 +2,7 @@
 import { $, $$, esc, icon, sheet, toast, prompt, confirmDlg } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track, undo } from '../state.js';
 import { engine } from '../audio/engine.js';
-import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, FX_PRESETS, STYLE_GROUPS, findStyle, styleChain, newFx, chainFromPreset, defaultParams, CHAIN_CATEGORIES, exportPresets, duplicateName } from '../model/effects-def.js';
+import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, FX_PRESETS, STYLE_GROUPS, findStyle, styleChain, newFx, ADD_DEFAULTS, chainFromPreset, defaultParams, CHAIN_CATEGORIES, exportPresets, duplicateName } from '../model/effects-def.js';
 import { midiName, tunerScale } from '../dsp/scales.js';
 
 const TUNERS = ['autotune', 'pitchcorrect'];
@@ -202,7 +202,7 @@ export function openPicker(targetId, cb) {
 export function addEffect(targetId, type) {
   const extra = TUNERS.includes(type) || type === 'harmony' ? { key: app.project.key, scale: tunerScale(app.project.scale) } : {};
   if ('bpm' in EFFECTS[type].params) extra.bpm = app.project.bpm; // beat-synced effects start at the song tempo
-  const f = newFx(type, extra);
+  const f = newFx(type, { ...(ADD_DEFAULTS[type] || {}), ...extra });
   commit(`Add ${EFFECTS[type].name}`, () => { const t = targetOf(targetId); t.fx.push(f); t.fxPreset = ''; t.style = null; });
   app.saveSettings({ recentFx: recent(type) });
   toast(`${EFFECTS[type].name} added`);

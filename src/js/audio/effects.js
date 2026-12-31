@@ -42,6 +42,17 @@ export const when = ctx => ctx.currentTime + (isLive(ctx) ? LOOKAHEAD : 0);
 const set = (param, v, ctx) => { v = +v; if (!Number.isFinite(v)) return; try { param.setTargetAtTime(v, when(ctx), param.automationRate === 'k-rate' ? 0.05 : 0.015); } catch { try { param.value = v; } catch { /* out of range */ } } };
 const setNow = (param, v) => { v = +v; if (!Number.isFinite(v)) return; try { param.value = v; } catch { /* out of range */ } };
 
+/** 1.8.0: the fixed look-ahead of a DynamicsCompressorNode (Chromium / WebKit: 6 ms) */
+export const COMP_LOOKAHEAD = 0.006;
+/** 1.8.0: an oversampled WaveShaper delays its output by its resampler: 128 samples at 2x, 192 at 4x (Chromium, any rate) */
+export const shaperLatency = (sr, os = '4x') => ({ '2x': 128, '4x': 192 }[os] || 0) / sr;
+/** 1.8.0: delay the dry side of a wetDry() by the wet path's latency, so Mix blends two aligned signals (no comb / flam) */
+function alignDry(ctx, w, lat) {
+  if (!(lat > 0)) return 0;
+  const d = ctx.createDelay(Math.max(0.1, lat + 0.01)); d.delayTime.value = lat;
+  try { w.input.disconnect(w.dry); } catch { /* */ } w.input.connect(d).connect(w.dry);
+  return lat;
+}
 function wetDry(ctx) {
   const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
   input.connect(dry).connect(output); wet.connect(output);
@@ -74,7 +85,7 @@ export function cleanShaper(ctx, { oversample = '4x', dcBlock = true } = {}) {
     active = next; lastSwap = performance.now();
   };
   return {
-    input, output,
+    input, output, latency: shaperLatency(ctx.sampleRate, oversample),
     /** set a new curve; `pre` = the gain in front of the shaper (for the gain match); autoGain 0 turns the match off */
     setCurve(curve, { pre = 1, autoGain = 1 } = {}) {
       const g = 1 / shaperGain(curve, pre), job = [curve, +autoGain && Number.isFinite(g) ? Math.max(0.12, Math.min(2, g)) : 1];
@@ -187,14 +198,15 @@ const builders = {
     // exciter: harmonics generated from the top band only, added in parallel
     const xhp = ctx.createBiquadFilter(), xsh = ctx.createWaveShaper(), xg = ctx.createGain(), xhp2 = ctx.createBiquadFilter();
     xhp.type = xhp2.type = 'highpass'; xhp.frequency.value = 3000; xhp2.frequency.value = 2500; xsh.curve = driveCurve(0.6, 'tube'); xsh.oversample = '4x';
-    hp.connect(xhp).connect(xsh).connect(xhp2).connect(xg).connect(output);
+    const xal = ctx.createDelay(0.05); xal.delayTime.value = Math.max(0, COMP_LOOKAHEAD - shaperLatency(ctx.sampleRate, '4x')); // 1.8.0: exciter lands with the compressed body
+    hp.connect(xhp).connect(xsh).connect(xhp2).connect(xal).connect(xg).connect(output);
     const apply = (q, live) => {
       const fn = live ? (a, v) => set(a, v, ctx) : setNow, a = q.amount;
       fn(body.gain, q.body * 3 * a * 2); fn(pres.gain, q.presence * 6 * a * 1.4); fn(air.gain, q.air * 7 * a * 1.4);
       fn(comp.threshold, -14 - a * 12); fn(comp.ratio, 1.5 + a * 2.5); fn(mk.gain, dbToLin(a * 4)); fn(xg.gain, a * q.air * 0.12);
     };
     apply(p, false);
-    return { input, output, update(q) { apply(q, true); return true; } };
+    return { input, output, latency: COMP_LOOKAHEAD, update(q) { apply(q, true); return true; } };
   },
 
   delay(ctx, p) {
@@ -273,7 +285,7 @@ const builders = {
       fn(pre.gain, 1 + q.drive * 3); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); last = { ...q };
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
   saturation(ctx, p) {
@@ -285,7 +297,7 @@ const builders = {
       (live ? (a, v) => set(a, v, ctx) : setNow)(out.gain, dbToLin(q.output)); w.mix(q.mix, live); last = { ...q };
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
   // 1.6.6 Tape Saturation: soft 4x-oversampled level-matched shaper -> head bump (low shelf) -> high roll-off
@@ -300,7 +312,7 @@ const builders = {
       fn(bump.gain, q.bump); fn(lp.frequency, q.tone); w.mix(q.mix, live); last = { ...q };
     };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 
   compressor(ctx, p) {
@@ -311,7 +323,9 @@ const builders = {
       fn(c.threshold, q.threshold); fn(c.ratio, q.ratio); fn(c.attack, q.attack / 1000); fn(c.release, q.release / 1000); fn(c.knee, q.knee); fn(mk.gain, dbToLin(q.makeup));
     };
     apply(p, false);
-    return { input: c, output: mk, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
+    // 1.8.0: DynamicsCompressorNode delays its output by a fixed 6 ms look-ahead. It was not reported, so every chain
+    // with a compressor (all Hip Hop styles) played 6 ms late and its mix / Blend combed against the dry voice
+    return { input: c, output: mk, node: c, latency: COMP_LOOKAHEAD, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
   },
 
   eq3(ctx, p) {
@@ -457,7 +471,7 @@ Object.assign(builders, {
     const T = { fast: [0.002, 0.06], medium: [0.008, 0.15], slow: [0.02, 0.35] };
     const apply = (q, live) => { const fn = liveSet(ctx, live), [a, r] = T[q.speed] || T.medium; fn(c.threshold, -10 - q.amount * 22); fn(c.ratio, 1.5 + q.amount * 5.5); fn(c.knee, 10); fn(c.attack, a); fn(c.release, r); fn(mk.gain, dbToLin(q.amount * 9 + q.output)); };
     apply(p, false);
-    return { input: c, output: mk, node: c, update(q) { apply(q, true); return true; } };
+    return { input: c, output: mk, node: c, latency: COMP_LOOKAHEAD, update(q) { apply(q, true); return true; } };
   },
 
   clarity(ctx, p) {
@@ -567,7 +581,7 @@ Object.assign(builders, {
     const apply = (q, live) => { const fn = liveSet(ctx, live); [...lowLP, ...midHP].forEach(f => fn(f.frequency, q.lowX)); [...midLP, ...highHP].forEach(f => fn(f.frequency, q.highX));
       comps.forEach((c, i) => { fn(c.threshold, [q.lowThr, q.midThr, q.highThr][i]); fn(c.ratio, q.ratio); fn(c.attack, T[i][0]); fn(c.release, T[i][1]); }); fn(mk.gain, dbToLin(q.makeup)); };
     apply(p, false);
-    return { input, output, update(q) { apply(q, true); return true; } };
+    return { input, output, latency: COMP_LOOKAHEAD, update(q) { apply(q, true); return true; } };
   },
   expander(ctx, p) { return fxWorklet(ctx, 'expander', p); },
   rider(ctx, p) { return fxWorklet(ctx, 'rider', p); },
@@ -579,7 +593,7 @@ Object.assign(builders, {
     const lim = builders.limiter(ctx, map(p)); shp.output.connect(lim.input);
     let last = -1; const curve = q => { if (q.character !== last) { shp.setCurve(driveCurve(q.character * 0.25, 'soft'), { autoGain: 1 }); last = q.character; } };
     curve(p);
-    return { input: shp.input, output: lim.output, latency: lim.latency, update(q) { curve(q); return lim.update(map(q)); }, dispose() { shp.dispose(); lim.dispose(); } };
+    return { input: shp.input, output: lim.output, latency: lim.latency + shp.latency, update(q) { curve(q); return lim.update(map(q)); }, dispose() { shp.dispose(); lim.dispose(); } };
   },
 
   tremolo(ctx, p) {
@@ -625,7 +639,7 @@ Object.assign(builders, {
     let lastAg = null;
     const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.autoGain !== lastAg) { shp.setCurve(driveCurve(0.3, 'tube'), { autoGain: q.autoGain ?? 1 }); lastAg = q.autoGain; } fn(lp.frequency, q.tone); fn(hp.frequency, 80 + 300 * q.amount); fn(l.gain.gain, q.wobble * 0.0018); crush.port.postMessage({ params: { bits: q.bits, downsample: 1 + Math.round(q.amount * 3) } }); w.mix(q.mix, live); };
     apply(p, false);
-    return { input: w.input, output: w.output, latency: 0.008, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); l.osc.stop(); crush.port.close?.(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, 0.008 + shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); l.osc.stop(); crush.port.close?.(); } };
   },
   radio(ctx, p) {
     const w = wetDry(ctx), hp = biquad(ctx, 'highpass', 450, 0.9), lp = biquad(ctx, 'lowpass', 3800, 0.9), shp = cleanShaper(ctx), out = ctx.createGain(), noise = fxNode(ctx, 'vinyl', { crackle: p.noise * 0.6, hiss: p.noise * 3, rumble: 0 }); // 1.7.7: start with the knob's noise (a port message can arrive after an offline export has started)
@@ -633,14 +647,14 @@ Object.assign(builders, {
     let last = {};
     const apply = (q, live) => { if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.1 + q.drive * 0.5, 'hard'), { autoGain: q.autoGain ?? 1 }); last = { ...q }; } noise.port.postMessage({ params: { crackle: q.noise * 0.6, hiss: q.noise * 3, rumble: 0 } }); liveSet(ctx, live)(out.gain, +(q.autoGain ?? 1) ? 1 : dbToLin(-3 - q.drive * 4)); w.mix(q.mix, live); };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); noise.port.close?.(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); noise.port.close?.(); } };
   },
   telephone(ctx, p) {
     const w = wetDry(ctx), hp1 = biquad(ctx, 'highpass', 300, 1), hp2 = biquad(ctx, 'highpass', 300, 1), lp1 = biquad(ctx, 'lowpass', 3400, 1), lp2 = biquad(ctx, 'lowpass', 3400, 1), mid = biquad(ctx, 'peaking', 1500, 1, 4), shp = cleanShaper(ctx);
     series(w.input, hp1, hp2, lp1, lp2, mid, shp.input); shp.output.connect(w.wet);
     let last = {}; const apply = (q, live) => { if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.05 + q.drive * 0.4, 'tube'), { pre: 1.4, autoGain: q.autoGain ?? 1 }); last = { ...q }; } w.mix(q.mix, live); };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
   robot(ctx, p) {
     // ring modulation (carrier into a gain's AudioParam) + short feedback comb for the metallic ring
@@ -692,14 +706,14 @@ Object.assign(builders, {
     series(w.input, push, pre, shp.input); series(shp.output, tone, out, w.wet);
     let last = {}; const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.drive !== last.drive || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(q.drive * 0.6, 'tube'), { pre: (1 + q.drive * 4) * 1.4, autoGain: q.autoGain ?? 1 }); last = { ...q }; } fn(pre.gain, 1 + q.drive * 4); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
   fuzz(ctx, p) {
     const w = wetDry(ctx), pre = ctx.createGain(), shp = cleanShaper(ctx), tone = biquad(ctx, 'lowpass', 3000), out = ctx.createGain();
     series(w.input, pre, shp.input); series(shp.output, tone, out, w.wet);
     let last = {}; const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.fuzz !== last.fuzz || q.autoGain !== last.autoGain) { shp.setCurve(driveCurve(0.3 + q.fuzz * 0.7, 'fuzz'), { pre: 2 + q.fuzz * 10, autoGain: q.autoGain ?? 1 }); last = { ...q }; } fn(pre.gain, 2 + q.fuzz * 10); fn(tone.frequency, q.tone); fn(out.gain, dbToLin(q.output)); w.mix(q.mix, live); };
     apply(p, false);
-    return { input: w.input, output: w.output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input: w.input, output: w.output, latency: alignDry(ctx, w, shp.latency), update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 });
 
@@ -758,7 +772,9 @@ Object.assign(builders, {
     const c = ctx.createDynamicsCompressor(), mk = ctx.createGain(); c.knee.value = 10; c.attack.value = 0.008; c.release.value = 0.2; c.connect(mk);
     const apply = (q, live) => { const fn = liveSet(ctx, live), st = balancerSettings(q.amount, q.volume); fn(c.threshold, st.threshold); fn(c.ratio, st.ratio); fn(mk.gain, dbToLin(st.makeupDb)); };
     apply(p, false);
-    return { input: c, output: mk, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
+    // 1.8.0: DynamicsCompressorNode delays its output by a fixed 6 ms look-ahead. It was not reported, so every chain
+    // with a compressor (all Hip Hop styles) played 6 ms late and its mix / Blend combed against the dry voice
+    return { input: c, output: mk, node: c, latency: COMP_LOOKAHEAD, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
   },
   punch(ctx, p) {
     const map = q => ({ attack: q.punch * 0.9, sustain: -q.punch * 0.25, speed: 0.4 });
@@ -770,7 +786,7 @@ Object.assign(builders, {
       liveSet(ctx, live)(out.gain, dbToLin((q.volume - 0.5) * 24));
     };
     apply(p, false);
-    return { input: tr, output: out, node: tr, update(q) { tr.port.postMessage({ params: map(q) }); apply(q, true); return true; }, dispose() { shp.dispose(); tr.port.close?.(); } };
+    return { input: tr, output: out, node: tr, latency: shp.latency, update(q) { tr.port.postMessage({ params: map(q) }); apply(q, true); return true; }, dispose() { shp.dispose(); tr.port.close?.(); } };
   },
   tunePro(ctx, p) {
     const sig = q => { const st = tuneStyle(q.style); return `${st.harmony ? q.style : ''}|${st.highpass ? 'hp' : ''}`; };
@@ -822,7 +838,7 @@ Object.assign(builders, {
     dd.delayTime.value = 0.006; input.connect(c).connect(mk).connect(wet).connect(output); input.connect(dd).connect(dry).connect(output);
     const apply = (q, live) => { const fn = liveSet(ctx, live); fn(c.threshold, q.threshold); fn(c.ratio, q.ratio); fn(c.attack, q.attack / 1000); fn(c.release, q.release / 1000); fn(c.knee, q.knee); fn(mk.gain, dbToLin(q.makeup)); fn(wet.gain, q.mix); fn(dry.gain, 1 - q.mix); };
     apply(p, false);
-    return { input, output, node: c, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
+    return { input, output, node: c, latency: COMP_LOOKAHEAD, reduction: () => c.reduction, update(q) { apply(q, true); return true; } };
   },
   eq10(ctx, p) {
     const hp = biquad(ctx, 'highpass', p.hp, 0.707), bands = EQ10_BANDS.map(f => biquad(ctx, 'peaking', f, 1.1, 0)), lp = biquad(ctx, 'lowpass', p.lp, 0.707);
@@ -833,11 +849,12 @@ Object.assign(builders, {
   },
   exciter(ctx, p) {
     const input = ctx.createGain(), output = ctx.createGain(), hp1 = biquad(ctx, 'highpass', p.freq, 0.707), shp = cleanShaper(ctx), hp2 = biquad(ctx, 'highpass', p.freq, 0.707), amt = ctx.createGain();
-    input.connect(output); input.connect(hp1).connect(shp.input); shp.output.connect(hp2).connect(amt).connect(output);
+    const direct = ctx.createDelay(0.05); direct.delayTime.value = shp.latency; // 1.8.0: harmonics land on the voice, not 4 ms after it
+    input.connect(direct).connect(output); input.connect(hp1).connect(shp.input); shp.output.connect(hp2).connect(amt).connect(output);
     let last = {};
     const apply = (q, live) => { const fn = liveSet(ctx, live); if (q.drive !== last.drive) shp.setCurve(driveCurve(0.2 + q.drive * 0.6, 'tube'), { pre: 1 }); fn(hp1.frequency, q.freq); fn(hp2.frequency, q.freq); fn(amt.gain, q.amount * 0.9); last = { ...q }; };
     apply(p, false);
-    return { input, output, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
+    return { input, output, latency: shp.latency, update(q) { apply(q, true); return true; }, dispose() { shp.dispose(); } };
   },
 });
 

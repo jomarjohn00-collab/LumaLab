@@ -52,7 +52,9 @@ export const VOCAL_STYLES = [
   S('classic', 'essentials', 'Classic', 'vsClassic', 'Tight, quick retune — the signature tuned pop vocal.', null),
   S('duet', 'essentials', 'Duet', 'vsDuet', 'Your lead plus a second voice an octave below.', null),
   S('choir', 'essentials', 'Big Harmony', 'vsHarmony', 'Thirds, fifths and octaves stacked around your voice.', null),
-  S('natural', 'essentials', 'Natural', 'vsNatural', 'Your own voice, untouched — no pitch correction.', null),
+  S('natural', 'essentials', 'Natural', 'vsNatural', 'Your own voice with a light, clean polish — gentle EQ, light compression, de-ess and a small room. No pitch correction.', null,
+    [HH_EQ({ lowCut: 80, f1: 280, g1: -1.5, f3: 4200, g3: 1.5, f4: 12000, g4: 1.5 }), HH_DE(-32, 5), ['compressor', { threshold: -20, ratio: 2.5, attack: 10, release: 150, knee: 10, makeup: 2.5 }],
+      ['studioReverb', { mix: 0.08, decay: 0.6 }], HH_LIM]),
   S('third', 'essentials', 'Third', 'vsThird', 'One in-key harmony a third above the lead.', null),
   // 1.7.9 Hip Hop rebuilt: every style is a full, clean rap vocal chain — low-cut ~100 Hz, mud cut ~300 Hz, a 3–5 kHz
   // presence lift and air (parametric EQ), de-esser, firm compression, saturation, a short slap / plate (or its own
@@ -106,12 +108,39 @@ export const tuneStyleId = tune => (tune?.style && findTuneStyle(tune.style) ? t
 /** the word under the Intensity knob */
 export const intensityWord = k => (k >= 0.9 ? 'Heaviest' : k >= 0.62 ? 'Heavy' : k >= 0.35 ? 'Medium' : k > 0 ? 'Light' : 'Off');
 
+/**
+ * 1.8.0 style Intensity (1–100 %, default 70 %): how strongly a NON-correcting Vocal Style is applied (every style but
+ * Classic). It is a real dry ↔ full-style scale, not just a wet knob: EQ boosts / cuts, low-cut, compression (ratio,
+ * threshold, make-up), saturation drive + mix, de-esser depth, doubler / widener / chorus, reverb + delay wet, harmony
+ * voices and formant all move toward neutral as it goes down — at 1 % the voice is practically dry. It never adds pitch
+ * correction. Classic keeps its own correction Strength (track.tune.strength).
+ */
+export const STYLE_AMOUNT_DEFAULT = 0.7;
+const SCALE_KEYS = new Set(['mix', 'amount', 'drive', 'depth', 'metal', 'bump', 'makeup', 'haas', 'shimmer']);
+export function scaleStyleParams(type, q, k) {
+  k = clamp(+k || 0, 0, 1); const p = { ...q }, r = v => Math.round(v * 10000) / 10000 + 0;
+  for (const [key, v] of Object.entries(p)) {
+    if (typeof v !== 'number') continue;
+    if (SCALE_KEYS.has(key) || /^g\d+$/.test(key)) p[key] = r(v * k);
+  }
+  if (type === 'limiter') return { ...q };                         // the −1 dBFS safety limiter is never scaled
+  if ('lowCut' in p) p.lowCut = r(20 + (p.lowCut - 20) * k);
+  if ('highCut' in p) p.highCut = r(20000 - (20000 - p.highCut) * k);
+  if (type === 'compressor') { if ('ratio' in p) p.ratio = r(1 + (p.ratio - 1) * k); if ('threshold' in p) p.threshold = r(p.threshold * k); }
+  if ('width' in p && (type === 'widener' || type === 'stereo')) p.width = r(1 + (p.width - 1) * k);
+  if (type === 'bitcrusher') { if ('bits' in p) p.bits = r(16 - (16 - p.bits) * k); }
+  if ('feedback' in p) p.feedback = r(p.feedback * (0.5 + 0.5 * k));
+  return p;
+}
+/** the Intensity a tune state's style plays at: Classic → its correction strength, every other style → amount */
+export const styleIntensity = tune => { const t = normTune(tune); return !t.style && t.mode === 'classic' ? t.strength : t.amount; };
+
 const HARM_KEYS = ['octaveUp', 'fifthUp', 'fourthUp', 'thirdUp', 'thirdDown', 'fourthDown', 'fifthDown', 'octaveDown'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
 
 export function defaultTune(project = {}) {
-  return { enabled: false, mode: 'classic', style: null, strength: 0.85, key: Number(project.key) || 0, scale: tunerScale(project.scale || 'major'), mask: null, detune: 0, range: 'auto' };
+  return { enabled: false, mode: 'classic', style: null, strength: 0.85, amount: STYLE_AMOUNT_DEFAULT, key: Number(project.key) || 0, scale: tunerScale(project.scale || 'major'), mask: null, detune: 0, range: 'auto' };
 }
 
 /** a sanitised copy of a tune state (unknown values fall back to defaults) */
@@ -121,6 +150,7 @@ export function normTune(t, project) {
   x.mode = TUNE_MODE_IDS.includes(x.mode) ? x.mode : 'classic';
   x.style = x.style && findTuneStyle(x.style)?.tune ? x.style : null; // 1.7.7: a non-Essentials Vocal Style (else the mode)
   x.strength = clamp(Number.isFinite(+x.strength) ? +x.strength : d.strength, 0, 1);
+  x.amount = Math.round(clamp(Number.isFinite(+x.amount) && x.amount !== null ? +x.amount : STYLE_AMOUNT_DEFAULT, 0.01, 1) * 100) / 100; // 1.8.0 style Intensity 1–100 %
   x.key = ((Math.round(+x.key) || 0) % 12 + 12) % 12;
   x.scale = tunerScale(x.scale);
   x.mask = x.mask == null ? null : (Number(x.mask) | 0) & 4095;
@@ -166,24 +196,21 @@ export function tuneParams(tune) {
 export const tuneCorrects = tune => { const t = normTune(tune); return !t.style && t.mode === 'classic'; };
 export function tuneChain(track) {
   const tune = track?.tune; if (!tune?.enabled) return [];
-  const t = normTune(tune), p = tuneParams(t), m = charOf(t), st = t.style && findTuneStyle(t.style);
+  const t = normTune(tune), p = tuneParams(t), m = charOf(t), st = t.style ? findTuneStyle(t.style) : findTuneStyle(t.mode);
+  const corrects = !t.style && t.mode === 'classic', k = corrects ? t.strength : t.amount;
   const out = [];
-  if (!t.style && t.mode === 'classic') out.push({ id: `tune_${track.id}_ap`, type: 'autotune', enabled: true, tune: true, params: p });
+  if (corrects) out.push({ id: `tune_${track.id}_ap`, type: 'autotune', enabled: true, tune: true, params: p });
   else if (m.shift || m.formant || t.detune) // a style's octave / fifth / formant move is a plain pitch shift — never a correction
-    out.push({ id: `tune_${track.id}_ps`, type: 'pitch', enabled: true, tune: true, params: { semitones: Math.max(-12, Math.min(12, Math.round(m.shift || 0))), fine: t.detune || 0, formant: Math.max(-6, Math.min(6, m.formant || 0)), mix: 1 } });
+    out.push({ id: `tune_${track.id}_ps`, type: 'pitch', enabled: true, tune: true, params: { semitones: Math.max(-12, Math.min(12, Math.round(m.shift || 0))), fine: t.detune || 0, formant: +Math.max(-6, Math.min(6, (m.formant || 0) * (m.shift ? 1 : k))).toFixed(3), mix: 1 } });
   if (m.harmony) {
     const h = { lead: 1, blend: 1, inKey: 1, key: t.key, scale: t.mask != null || m.scale === 'chromatic' ? 'chromatic' : t.scale, width: 0.6 };
     for (const n of HARM_KEYS) h[n] = 0;
     Object.assign(h, m.harmony);
-    if (st) for (const n of HARM_KEYS) h[n] *= lerp(0.4, 1, t.strength); // a style's voices follow Intensity
+    if (!corrects) for (const n of HARM_KEYS) h[n] = +(h[n] * k).toFixed(4); // 1.8.0: harmony voices follow the style Intensity
     out.push({ id: `tune_${track.id}_hm`, type: 'harmony', enabled: true, tune: true, params: h });
   }
-  // 1.7.7: a Vocal Style's colour (inside Tune, not the FX rack); Intensity scales how much of it is heard
-  (st?.color || []).forEach(([type, q], i) => {
-    const amt = lerp(0.35, 1, t.strength), params = { ...q };
-    if ('mix' in params) params.mix = +(params.mix * amt).toFixed(3);
-    out.push({ id: `tune_${track.id}_c${i}`, type, enabled: true, tune: true, params });
-  });
+  // a Vocal Style's own chain (inside Tune, not the FX rack), scaled by its Intensity (1.8.0: every parameter, not only wet)
+  if (!corrects) (st?.color || []).forEach(([type, q], i) => out.push({ id: `tune_${track.id}_c${i}`, type, enabled: true, tune: true, params: scaleStyleParams(type, q, k) }));
   return out;
 }
 

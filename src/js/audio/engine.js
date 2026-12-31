@@ -45,22 +45,26 @@ export class Engine extends EventTarget {
   }
   _applyPre() {
     const g = this.graph, p = this.project; if (!g || !p) return;
-    const m = new Map();
-    if (this.smoothFx) for (const t of p.tracks) { if (this.liveHold?.has(t.id)) continue; /* 1.7.8: the effect rack is open on this track — its meters need the live chain */ const c = this.preCache.get(t.id); if (c && this.buffers.has(c.id) && this.preEligible(t, p) && c.sig === this.preSig(t, p)) m.set(t.id, c.id); }
+    const m = new Map(), was = g.pre || new Map(), playing = this.playing || this.starting;
+    // 1.8.0 crackle / "speed-up" fix: while the song plays a track never switches FROM its live chain TO pre-rendered
+    // audio (that swap tore the live chain down while its early-started sources were still running: ~50–110 ms of raw,
+    // un-tuned voice played AHEAD of the beat, then a jump back). It switches at the next Play instead.
+    if (this.smoothFx) for (const t of p.tracks) { if (this.liveHold?.has(t.id)) continue; if (playing && !was.has(t.id)) continue; /* 1.7.8: the effect rack is open on this track — its meters need the live chain */ const c = this.preCache.get(t.id); if (c && this.buffers.has(c.id) && this.preEligible(t, p) && c.sig === this.preSig(t, p)) m.set(t.id, c.id); }
     g.pre = m;
   }
   _queuePre(delay = 700) {
     clearTimeout(this.preTimer);
+    if (this.playing || this.starting) delay = Math.max(delay, 1500); // 1.8.0: no offline renders competing with the audio thread while playing
     if (!this.smoothFx || !this.ctx || typeof OfflineAudioContext === 'undefined') return;
     this.preTimer = setTimeout(() => this._runPre(), delay);
   }
-  async _runPre() {
+  async _runPre(force = false) {
     if (this.preBusy) return this._queuePre(400);
-    if (this.holdPre) return this._queuePre(1500);
+    if (this.holdPre || this.playing || (this.starting && !force)) return this._queuePre(1500); // 1.8.0: render only while stopped
     this.preBusy = true;
     try {
       for (let guard = 0; guard < 16; guard++) {
-        const p = this.project; if (!p || !this.smoothFx) break;
+        const p = this.project; if (!p || !this.smoothFx || this.playing) break;
         const todo = p.tracks.find(t => { if (!this.preEligible(t, p)) return false; const sig = this.preSig(t, p); return this.preCache.get(t.id)?.sig !== sig && !this.preFailed.has(sig); });
         if (!todo) break;
         const sig = this.preSig(todo, p);
@@ -76,6 +80,15 @@ export class Engine extends EventTarget {
       }
       for (const [tid, c] of this.preCache) if (!this.project?.tracks.some(t => t.id === tid)) { this.buffers.delete(c.id); this.preCache.delete(tid); }
     } finally { this.preBusy = false; }
+  }
+  /** 1.8.0: wait (at most `ms`) until no smooth-FX render is pending or running */
+  async _awaitPre(ms = 1200) {
+    if (!this.smoothFx || typeof OfflineAudioContext === 'undefined' || this.holdPre) return;
+    const p = this.project, need = () => p && p.tracks.some(t => this.preEligible(t, p) && this.preCache.get(t.id)?.sig !== this.preSig(t, p) && !this.preFailed.has(this.preSig(t, p)));
+    if (!need()) return;
+    if (!this.preBusy) { clearTimeout(this.preTimer); this._runPre(true); }
+    const t0 = performance.now();
+    while (this.preBusy && performance.now() - t0 < ms) await new Promise(r => setTimeout(r, 30));
   }
   setSmoothFx(on) { this.smoothFx = !!on; if (!on) { for (const c of this.preCache.values()) this.buffers.delete(c.id); this.preCache.clear(); } this.sync(); }
   /** is this track currently playing its pre-rendered FX audio? */
@@ -153,16 +166,42 @@ export class Engine extends EventTarget {
    */
   sync({ fromPre = false } = {}) {
     if (!this.graph || !this.project) return;
-    const before = this.playing ? this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join() : null;
+    const playing = this.playing, wasPre = playing ? new Map(this.graph.pre || new Map()) : null;
+    const before = playing ? this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join() : null;
     this._applyPre();
-    this.graph.sync(this.project);
-    if (this.playing && before !== null && before !== this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join()) this._resync();
+    // 1.8.0: a track that leaves its pre-rendered audio while playing (you moved a knob / picked a style) fades its own
+    // sources out, its live chain is switched in after the fade, and it restarts at the same song position — the other
+    // tracks keep playing untouched (no doubled audio through two chains, no raw voice, no timing jump)
+    const dropped = wasPre ? [...wasPre.keys()].filter(id => !this.graph.pre.has(id)) : [];
+    if (dropped.length) this.graph.rebuildAt = this._fadeTracks(dropped);
+    try { this.graph.sync(this.project); } finally { this.graph.rebuildAt = 0; }
+    if (dropped.length) {
+      const others = s => s.split('#')[0].split('|').filter(x => !dropped.includes(x.split(':')[0])).join('|');
+      if (others(before) !== others(this._latSig())) this._resync(); else this._restartTracks(dropped);
+    } else if (playing && before !== null && before !== this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join()) this._resync();
     if (!fromPre) this._queuePre();
+  }
+  /** fade out (10 ms) and stop every source of these tracks; returns the context time the fade is over */
+  _fadeTracks(ids) {
+    const set = new Set(ids), t = this.ctx.currentTime + 0.003, end = t + 0.01;
+    const fade = list => list.filter(s => { if (!set.has(s.trackId)) return true; try { const g = s.fadeGain?.gain; if (g) { if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else { g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); } g.linearRampToValueAtTime(0, end); } s.stop(end + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } return false; });
+    this.sources = fade(this.sources); if (this.nextLoop) this.nextLoop.sources = fade(this.nextLoop.sources);
+    return end + 0.002;
+  }
+  /** schedule these tracks again at the current song position (after their chain switch) */
+  _restartTracks(ids) {
+    const ctx = this.ctx, f = new Set(ids), earliest = ctx.currentTime + 0.03;
+    this.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.t0, this.from, { rate: this.rate, earliest, trackFilter: f }));
+    const L = this.loop;
+    if (this.nextLoop && L) this.nextLoop.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.nextLoop.when, L.start, { rate: this.rate, earliest: Math.max(earliest, this.nextLoop.when - 2), trackFilter: f }));
+    this.restarts = (this.restarts || 0) + 1;
   }
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
   _resync() {
     const ctx = this.ctx, when = ctx.currentTime + Math.max(0.03, this.graph.maxLatency(this.project) + 0.01), pos = this.from + (when - this.t0) * this.rate;
-    for (const s of this.sources) { try { const g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(when - 0.004); g.setValueAtTime(g.value, when - 0.004); g.linearRampToValueAtTime(0, when); } s.stop(when + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } }
+    // 1.8.0: each old source is faded at the moment ITS audio reaches `when` (it runs its own latency early); fading them
+    // all at `when` let a live-chain source overlap the new one by its latency (a doubled, flammed "crack")
+    for (const s of this.sources) { try { const e = Math.max(ctx.currentTime + 0.006, when - (s.lat || 0)), g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(e - 0.004); g.setValueAtTime(g.value, e - 0.004); g.linearRampToValueAtTime(0, e); } s.stop(e + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } }
     if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } } this.nextLoop = null; }
     this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate, earliest: ctx.currentTime + 0.01 });
     this.t0 = when; this.from = pos; this.resyncs = (this.resyncs || 0) + 1;
@@ -230,6 +269,8 @@ export class Engine extends EventTarget {
       if (gen !== this._gen) return;
       await this.prepare(); // before sync: frozen tracks switch to their frozen audio once it is loaded
       if (gen !== this._gen) return;
+      await this._awaitPre(1200); // 1.8.0: a render that is about to finish is waited for, so playback starts on smooth audio
+      if (gen !== this._gen) return;
     } finally { if (gen === this._gen) this.starting = false; }
     from = this.pos; // a seek() while loading moves the start
     this.stopSources();
@@ -267,6 +308,7 @@ export class Engine extends EventTarget {
     this.playing = false;
     this.stopSources(); this._stopMetro(); this._stopLoopWatch();
     if (this.graph) { this.graph.autoRunning = false; clearAutomation(this.ctx, this.graph, this.project); }
+    if (this.ctx && this.project) this._queuePre(120); // 1.8.0: render the tracks you changed while it played, now that it is stopped
     this.dispatchEvent(new Event('transport'));
   }
 

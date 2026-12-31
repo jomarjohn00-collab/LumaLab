@@ -95,13 +95,13 @@ test('audio buffer: Auto = low latency only while monitoring, stable playback bu
 
 /* ------------------------------------------------ 4. bug reports ------------------------------------------------ */
 test('bug reports: founder inbox, steps + error log, Supabase row, mailto fallback', () => {
-  assert.equal(BUG_INBOX, 'jairu6767@gmail.com'); assert.equal(BUG_ENDPOINT, 'https://formsubmit.co/ajax/jairu6767@gmail.com');
+  assert.equal(BUG_INBOX, 'lumalabb1@gmail.com'); assert.equal(BUG_ENDPOINT, 'https://formsubmit.co/ajax/lumalabb1@gmail.com');
   const info = { app_version: 'LumaLab 1.7.3', platform: 'Android app', device: 'X6880' };
   const fd = buildReport({ message: 'no sound', info, steps: '1. tap monitor', log: 'TypeError: x' });
   assert.equal(fd.get('steps_to_reproduce'), '1. tap monitor'); assert.equal(fd.get('error_log'), 'TypeError: x'); assert.equal(fd.get('_captcha'), 'false');
   const row = reportRow({ message: 'm'.repeat(5000), email: 'a@b.co', info, steps: 's', log: 'l', hasShot: true, delivered: false });
   assert.equal(row.message.length, 4000); assert.equal(row.contact_email, 'a@b.co'); assert.equal(row.has_screenshot, true); assert.equal(row.platform, 'Android app');
-  assert.match(mailtoUrl('Subj', 'Body'), /^mailto:jairu6767@gmail\.com\?subject=Subj&body=Body$/);
+  assert.match(mailtoUrl('Subj', 'Body'), /^mailto:lumalabb1@gmail\.com\?cc=jomarjohn00%40gmail\.com&subject=Subj&body=Body$/);
   const studio = read('src/js/ui/studio.js'); assert.ok(studio.includes('data-act="bug"'), 'Report a bug in the logo menu');
   assert.ok(read('src/js/ui/views.js').includes('openBugReport'), 'and in Settings');
 });

@@ -94,7 +94,7 @@ export const EFFECTS = {
   },
   lowpass: {
     name: 'Low-Pass Filter', category: 'tone', tag: 'Filter', desc: 'Rolls off highs for a darker or lo-fi tone.',
-    params: { frequency: P('Cutoff', 200, 20000, 12000, 10, 'Hz', { log: true }), q: P('Resonance', 0.3, 10, 0.71, 0.01) },
+    params: { frequency: P('Cutoff', 200, 20000, 8000, 10, 'Hz', { log: true }), q: P('Resonance', 0.3, 10, 0.71, 0.01) },
   },
   eq3: {
     name: '3-Band EQ', category: 'tone', tag: 'Equalizer', desc: 'Low shelf, sweepable mid bell and high shelf.',
@@ -529,6 +529,8 @@ export function defaultParams(type) {
   const d = {}; for (const [k, p] of Object.entries(EFFECTS[type].params)) d[k] = p.def; return d;
 }
 
+/** 1.8.0: what a freshly added effect starts with on top of its defaults (a Harmony with no voice did nothing at all) */
+export const ADD_DEFAULTS = { harmony: { thirdUp: 0.5 } };
 let fxc = 0;
 export const newFx = (type, params = {}) => ({ id: `fx_${Date.now().toString(36)}${(fxc++).toString(36)}`, type, enabled: true, params: { ...defaultParams(type), ...params } });
 

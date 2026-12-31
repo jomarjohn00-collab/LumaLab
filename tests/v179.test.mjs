@@ -92,8 +92,8 @@ test('Library layout, badge form rules, no other app brand, version 1.7.9', () =
   assert.equal(applicationError({ badge: 'community_contributor', reason: 'I help new creators every week', specialty: 'other' }), '', 'no extra field for "Other"');
   const bd = read('src/js/ui/badges.js'); for (const s of ['bh-easy', 'name="specialty"', 'name="links"', 'bh-submit', 'bh-done', 'data-approve', 'data-deny']) assert.ok(bd.includes(s), s);
   for (const f of ['src/js/ui/clipai.js', 'src/js/ui/aichat.js', 'src/js/ui/views.js', 'src/js/ui/waveform.js', 'src/css/v179.css', 'src/js/model/tune.js']) assert.ok(!/bandlab/i.test(read(f)), f);
-  assert.equal(JSON.parse(read('package.json')).version, '1.7.9'); assert.match(read('src/js/theme.js'), /VERSION = '1\.7\.9'/);
-  const g = read('android/app/build.gradle'); assert.match(g, /versionName "1\.7\.9"/); assert.match(g, /versionCode 10709/);
+  const ver = JSON.parse(read('package.json')).version; assert.ok(ver >= '1.7.9'); assert.ok(read('src/js/theme.js').includes(`VERSION = '${ver}'`)); // 1.8.0: in sync, not pinned
+  const g = read('android/app/build.gradle'); assert.ok(g.includes(`versionName "${ver}"`));
   assert.match(read('CHANGELOG.md'), /^## 1\.7\.9 — /m); assert.match(read('src/index.html'), /css\/v179\.css/);
   assert.ok(read('.github/workflows/web.yml').includes('tests/e2e/v179.py'));
 });

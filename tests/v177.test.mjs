@@ -89,7 +89,7 @@ test('FX sweep helpers: every option of a choice, five points across a knob (log
 });
 
 test('1.7.7 changelog entry and stylesheet stay (version metadata moved on to 1.7.8, see v178.test.mjs)', () => {
-  assert.ok(['1.7.7', '1.7.8', '1.7.9'].includes(JSON.parse(read('package.json')).version));
+  assert.ok(JSON.parse(read('package.json')).version >= '1.7.7');
   assert.match(read('CHANGELOG.md'), /^## 1\.7\.7 — /m);
   assert.match(read('src/index.html'), /css\/v177\.css/);
 });

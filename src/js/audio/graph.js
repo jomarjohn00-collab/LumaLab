@@ -147,7 +147,7 @@ export class MixGraph {
       disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
       this._newChain(obj, fx); obj.dryDelay.delayTime.value = obj.chain.fxLatency ?? obj.chain.latency; obj.sig = fxSignature(fx); return;
     }
-    const t = when(ctx), nu = this._newChain(obj, fx);
+    const t = Math.max(when(ctx), this.rebuildAt || 0), nu = this._newChain(obj, fx); // 1.8.0: a pre-render → live swap switches after its sources have faded
     nu.gate.gain.setValueAtTime(0, t); nu.gate.gain.linearRampToValueAtTime(1, t + XFADE);
     old.gate.gain.cancelScheduledValues(t); old.gate.gain.setValueAtTime(old.gate.gain.value, t); old.gate.gain.linearRampToValueAtTime(0, t + XFADE);
     obj.dryDelay.delayTime.value = nu.fxLatency ?? nu.latency; obj.sig = fxSignature(fx);
@@ -328,7 +328,7 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
       }
       src.connect(g).connect(s.input);
       src.start(start, offset, dur);
-      src.fadeGain = g; src.lat = lat; sources.push(src);
+      src.fadeGain = g; src.lat = lat; src.trackId = c.trackId; sources.push(src);
     }
   }
   return sources;
