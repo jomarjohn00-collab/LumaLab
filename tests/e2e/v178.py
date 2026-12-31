@@ -189,7 +189,7 @@ async def main():
         ok(await page.evaluate(f"{C}.audioId") == orig, 'project Undo reaches the original')
         # other ways in: Clip AI and Track tools
         await page.evaluate(f"(() => {{ {L}.app.selectedClip = {C}.id; {L}.app.emit('change'); }})()"); await page.wait_for_timeout(200)
-        await page.click('#clipbar [data-clip=ai]'); await page.wait_for_selector('.clip-ai [data-pitch]'); await page.click('.clip-ai [data-pitch]')
+        await page.click('#clipbar [data-clip=ai]'); await page.wait_for_selector('.ai-pop [data-ai=pitch]'); await page.click('.ai-pop [data-ai=pitch]')  # 1.7.9: Clip AI menu
         await page.wait_for_selector('.pe-sheet'); ok(True, 'Clip AI → Edit pitch opens the editor'); await page.click('.pe-sheet .sheet-close'); await page.wait_for_timeout(300)
         await page.click('[data-act=tracktools]'); await page.click('.popmenu button:has-text("Edit pitch"), .menu button:has-text("Edit pitch")')
         await page.wait_for_selector('.pe-sheet'); ok(True, 'Track tools → Edit pitch opens the editor'); await page.click('.pe-sheet .sheet-close'); await page.wait_for_timeout(300)
@@ -220,7 +220,7 @@ async def main():
         # stopped: scrub by scrolling, zoom buttons
         ss = []
         for sl in (40, 220, 90):
-            await page.evaluate(f"document.querySelector('#tl').scrollLeft = {sl}"); await page.wait_for_timeout(120); ss.append(await line_x(page))
+            await page.evaluate(f"document.querySelector('#tl').scrollLeft = {sl}"); await page.wait_for_timeout(400); ss.append(await line_x(page))
         ok(all(s[0] == x0 for s in ss) and abs(ss[1][3] - ss[1][2] / ss[1][4]) < 0.02, f'scrubbing: the line stays, the time under it follows ({[round(s[3], 2) for s in ss]} s)')
         # recording
         await page.click('[data-act=rec]'); await page.wait_for_function("document.body.classList.contains('is-recording')", timeout=8000)

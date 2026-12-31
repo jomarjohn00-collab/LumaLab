@@ -25,11 +25,12 @@ test('voice presets: Essentials / Hip Hop / Hyperpop / Sci-Fi, every preset a di
   for (const p of VOICE_PRESETS) {
     for (const [type, params] of p.chain) { assert.ok(EFFECTS[type], `${p.name}: ${type}`); for (const k of Object.keys(params)) assert.ok(k in EFFECTS[type].params, `${p.name}: ${type}.${k}`); }
     const c = voicePresetChain(p, 0.8, { key: 9, scale: 'minor' });
-    assert.equal(c[0].type, 'autotune', `${p.name} starts with pitch correction`); assert.equal(c[0].params.key, 9);
-    assert.equal(c.length, p.chain.length + 1);
+    // 1.7.9: pitch correction (auto-tune) is ONLY in Classic; other presets start with a plain Pitch Shift when they move pitch / formant, else with their chain
+    if (p.name === 'Classic') { assert.equal(c[0].type, 'autotune', 'Classic starts with pitch correction'); assert.equal(c[0].params.key, 9); assert.equal(c.length, p.chain.length + 1); }
+    else { assert.ok(!c.some(f => f.type === 'autotune' || f.type === 'pitchcorrect'), `${p.name}: no pitch correction`); assert.ok(c.length === p.chain.length || (c.length === p.chain.length + 1 && c[0].type === 'pitch'), p.name); }
     for (const f of c) for (const [k, v] of Object.entries(f.params)) { const d = EFFECTS[f.type].params[k]; if (d && typeof v === 'number' && d.min != null) assert.ok(v >= d.min && v <= d.max, `${p.name} ${f.type}.${k}=${v}`); }
   }
-  assert.equal(voicePresetChain(findVoicePreset('Robot'), 1, { key: 2, scale: 'major' })[0].params.scale, 'chromatic', 'Robot keeps its chromatic scale');
+  assert.ok(!voicePresetChain(findVoicePreset('Robot'), 1, { key: 2, scale: 'major' }).some(f => f.type === 'autotune'), '1.7.9: Robot has no auto-tune (Classic only)');
 });
 
 test('voice presets: the intensity knob moves correction from light to heavy (Light … Heaviest)', () => {

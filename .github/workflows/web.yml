@@ -88,6 +88,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v176_tune.py
       - name: v1.7.8 checks (Edit pitch piano roll + real pitch-shift render, clip edit sheet rows, Tune defaults to Classic, centre line never moves, effect rack cards, Blend after Tune, light theme)
         run: SHOTS=shots python tests/e2e/v178.py
+      - name: v1.7.9 checks (Hip Hop styles render clean, auto-tune only in Classic, waveforms, Clip AI menu tools, LumaLab AI chat actions, Library, one-screen badge form)
+        run: SHOTS=shots python tests/e2e/v179.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

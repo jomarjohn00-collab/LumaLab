@@ -15,6 +15,7 @@ import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, 
 import { Recorder, recoverableTakes } from '../audio/recorder.js';
 import { applyTheme, VERSION } from '../theme.js';
 import { t, LANGS } from '../i18n.js';
+import { LIB_TOP, LIB_GRID, libAgo } from '../model/library.js';
 import { mountFxBrowser } from './fxbrowser.js';
 import { masterControlsHtml, wireMasterControls, startMeters } from './masterpro.js';
 import { bandSpectrum, fitMatchEq, normMatch, MATCH_BANDS, MATCH_MAX_GAIN } from '../dsp/matcheq.js';
@@ -144,10 +145,24 @@ export function openCreateSheet() {
 }
 
 /* ---------------- Projects (library) ---------------- */
-// Tabs: My Projects · Shared · Invitations · Recent · Archived. Shared/Invitations need an account (loaded lazily).
-// 1.6.9: My Studio Projects · Published Singles · My Albums · My EPs · Draft Releases · Collaborations · Liked Music (+ the 1.5 tabs)
+// 1.7.9 Library in the manner of the reference: a big "Library" title with search, import and your avatar; underline
+// tabs (Projects · Singles · Albums · EPs · Collaborations); under Projects a grid of shortcut buttons (My Projects ·
+// Collaborations · Recent · Liked Music · Drafts · Invitations · Archived); an "All ▾ · Updated" filter bar with sort
+// and a white "+ New" pill; then project rows with a cover, the name with a lock (private), "You · 23h ago", a
+// Studio button and ⋮. Tapping a row opens the Project page (current version, versions, collaborators, Studio).
+// Tabs kept from 1.6.9: My Studio Projects · Published Singles · My Albums · My EPs · Draft Releases · Collaborations · Liked Music (+ Invitations · Recent · Archived)
 const LIB_TABS = [['mine', 'My Studio Projects'], ['singles', 'Published Singles'], ['albums', 'My Albums'], ['eps', 'My EPs'], ['drafts', 'Draft Releases'], ['shared', 'Collaborations'], ['liked', 'Liked Music'], ['invites', 'Invitations'], ['recent', 'Recent'], ['archived', 'Archived']];
+const PROJECT_SECTION = new Set(['mine', 'recent', 'archived', 'drafts', 'liked', 'invites']);
 const RELEASE_TABS = new Set(['singles', 'albums', 'eps', 'drafts', 'liked']);
+const LOCK = '<svg class="lib-lock" viewBox="0 0 24 24" width="14" height="14" aria-label="Private" role="img"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+const libCover = p => {
+  const color = p.tracks?.find(t => (p.clips || []).some(c => c.trackId === t.id))?.color || p.tracks?.[0]?.color || 'var(--accent)';
+  return p.cover ? `<span class="lib-cover"><img src="${esc(p.cover)}" alt="" loading="lazy"></span>` : `<span class="lib-cover gen" style="--c:${esc(color)}">${icon('waveBars')}</span>`;
+};
+const libRow = p => `<div class="prow lib-row ${app.project?.id === p.id ? 'current' : ''}">
+  <button class="lib-open" data-page="${p.id}" aria-label="Open the project page of ${esc(p.name)}">${libCover(p)}<span class="lib-meta"><b><span class="lib-name">${esc(p.name)}</span>${p.cloud?.owner ? '' : LOCK}</b><small>${p.cloud?.owner && p.cloud?.role && p.cloud.role !== 'owner' ? esc(p.cloud.ownerName || 'Shared') : 'You'} · ${esc(libAgo(p.updated))}${p.folder ? ' · ' + esc(p.folder) : ''}</small></span></button>
+  <button class="icon-btn lib-studio" data-open="${p.id}" aria-label="Open ${esc(p.name)} in the Studio" title="Open in Studio">${icon('studio')}</button>
+  <button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`;
 export async function mountProjects(el) {
   const projects = await store.listProjects();
   const tab = el.dataset.tab || 'mine', q = (el.dataset.q || '').toLowerCase(), sort = el.dataset.sort || 'updated';
@@ -160,17 +175,24 @@ export async function mountProjects(el) {
   if (q) list = list.filter(p => p.name.toLowerCase().includes(q) || (p.folder || '').toLowerCase().includes(q));
   if (tab !== 'recent') list.sort(sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : sort === 'created' ? (a, b) => (b.created || 0) - (a.created || 0) : (a, b) => (b.updated || 0) - (a.updated || 0));
   const local = tab === 'mine' || tab === 'recent' || tab === 'archived';
-  el.innerHTML = `<div class="projects">
-    <div class="sec-head"><h1>Library</h1><div class="row-gap">
-      <label class="btn ghost sm">${icon('upload')}<span>Import</span><input type="file" accept=".lumalab,application/json" hidden data-import></label>
-      <button class="btn primary sm" data-new>${icon('plus')}<span>New</span></button></div></div>
-    <div class="seg-tabs lib-tabs" role="tablist">${LIB_TABS.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tab="${k}" role="tab">${t(l)}${k === 'invites' ? ' <i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('')}</div>
-    ${local ? `<div class="lib-tools"><label class="searchbar sm">${icon('search')}<input class="field" type="search" data-q placeholder="Search projects" value="${esc(el.dataset.q || '')}"></label>
-      ${tab !== 'recent' ? `<select class="field sm" data-sort aria-label="Sort"><option value="updated" ${sort === 'updated' ? 'selected' : ''}>Last edited</option><option value="created" ${sort === 'created' ? 'selected' : ''}>Newest</option><option value="name" ${sort === 'name' ? 'selected' : ''}>Name</option></select>` : ''}</div>` : ''}
-    ${tab === 'mine' && (folders.length > 1 || folders[0]) ? `<div class="chips">${['all', ...folders].map(f => `<button class="chip ${f === filter ? 'on' : ''}" data-filter="${esc(f)}">${f === 'all' ? 'All' : f || 'No folder'}</button>`).join('')}</div>` : ''}
-    <div class="plist" data-list>${local ? list.map(p => `<div class="prow card ${app.project?.id === p.id ? 'current' : ''}">
-        ${projectCard(p)}<button class="icon-btn" data-menu="${p.id}" aria-label="Project actions">${icon('more')}</button></div>`).join('') || `<p class="muted pad">${q ? 'No projects match your search.' : tab === 'archived' ? 'Nothing archived. Archive a project from its ⋮ menu to tuck it away without deleting it.' : tab === 'recent' ? 'Projects you open show up here.' : 'No projects yet. Create one to start recording.'}</p>` : '<p class="muted small">Loading…</p>'}</div>
-    ${local ? '<p class="small muted">Projects are stored privately on this device (IndexedDB) and survive restarts. Export a project as a .lumalab file to back it up or move it to another device.</p>' : ''}
+  const topOn = k => (k === 'mine' ? PROJECT_SECTION.has(tab) : k === tab);
+  const searching = el.dataset.searching === '1' || !!q;
+  const sortLabel = { updated: 'Updated', created: 'Newest', name: 'Name' }[sort];
+  const title = (LIB_TABS.find(([k]) => k === tab) || [, ''])[1];
+  el.innerHTML = `<div class="projects lib2">
+    <header class="lib-head"><h1>Library</h1><span class="spacer"></span>
+      <button class="icon-btn" data-search aria-label="Search projects" aria-pressed="${searching}">${icon('search')}</button>
+      <label class="icon-btn" title="Import a .lumalab project" aria-label="Import a project">${icon('upload')}<input type="file" accept=".lumalab,application/json" hidden data-import></label>
+      <button class="lib-avatar" data-goto="account" aria-label="Your profile">${icon('user')}</button></header>
+    ${searching ? `<label class="searchbar sm lib-search">${icon('search')}<input class="field" type="search" data-q placeholder="Search projects" value="${esc(el.dataset.q || '')}"></label>` : ''}
+    <nav class="lib-top lib-tabs" role="tablist">${LIB_TOP.map(([k, l]) => `<button class="${topOn(k) ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${topOn(k)}">${t(l)}</button>`).join('')}</nav>
+    ${PROJECT_SECTION.has(tab) ? `<div class="lib-grid">${LIB_GRID.map(([k, ic, l]) => `<button class="lib-g ${k === tab ? 'on' : ''}" data-tab="${k}">${icon(ic)}<span>${t(l)}</span>${k === 'invites' ? '<i class="badge" data-badge="inbox" hidden></i>' : ''}</button>`).join('')}</div>` : ''}
+    <div class="lib-bar">${tab === 'mine' ? `<button class="lib-filter" data-filtermenu aria-haspopup="menu">${esc(filter === 'all' ? 'All' : filter || 'No folder')} ${icon('chevDown')}</button>` : `<b class="lib-sec">${esc(t(title))}</b>`}
+      ${local ? `<span class="lib-upd"><i></i>${esc(sortLabel)}</span>` : ''}<span class="spacer"></span>
+      ${local && tab !== 'recent' ? `<button class="icon-btn" data-sortmenu aria-label="Sort: ${esc(sortLabel)}" aria-haspopup="menu">${icon('sliders')}</button>` : ''}
+      <button class="lib-new" data-new>${icon('plus')}<span>New</span></button></div>
+    <div class="plist lib-list" data-list>${local ? list.map(libRow).join('') || `<p class="muted pad">${q ? 'No projects match your search.' : tab === 'archived' ? 'Nothing archived. Archive a project from its ⋮ menu to tuck it away without deleting it.' : tab === 'recent' ? 'Projects you open show up here.' : 'No projects yet. Tap + New to start one.'}</p>` : '<p class="muted small">Loading…</p>'}</div>
+    ${local ? '<p class="small muted lib-note">Projects are stored privately on this device and survive restarts. Export one as a .lumalab file from its ⋮ menu to back it up.</p>' : ''}
   </div>`;
   if (RELEASE_TABS.has(tab)) import('./feed.js').then(m => m.renderLibraryReleases($('[data-list]', el), tab)).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
   else if (!local) import('./social.js').then(async m => {
@@ -183,13 +205,17 @@ export async function mountProjects(el) {
   }).catch(e => { $('[data-list]', el).innerHTML = `<p class="warn small">${esc(e.message)}</p>`; });
   if (window.__lumalabSocial) import('./social.js').then(m => m.updateBadge()).catch(() => { });
   const qi = $('[data-q]', el);
-  if (qi) { let tm = 0; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { el.dataset.q = qi.value; mountProjects(el).then(() => { const n = $('[data-q]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 250); }; }
-  const so = $('[data-sort]', el); if (so) so.onchange = () => { el.dataset.sort = so.value; mountProjects(el); };
+  if (qi) { if (el.dataset.searching === '1' && !el.dataset.q) setTimeout(() => qi.focus(), 30); let tm = 0; qi.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { el.dataset.q = qi.value; mountProjects(el).then(() => { const n = $('[data-q]', el); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); }, 250); }; }
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) { el.dataset.tab = b.dataset.tab; return mountProjects(el); }
+    if (b.dataset.search !== undefined) { const on = !(el.dataset.searching === '1' || el.dataset.q); el.dataset.searching = on ? '1' : ''; if (!on) el.dataset.q = ''; return mountProjects(el); }
+    if (b.dataset.goto) return go(b.dataset.goto);
     if (b.dataset.new !== undefined) { const n = await prompt('New project', '', { placeholder: 'Project name', ok: 'Create' }); if (n) { await newProject(n); go('studio'); } return; }
+    if (b.dataset.filtermenu !== undefined) { const { menu } = await import('./dom.js'); return menu(b, ['all', ...folders].map(f => ({ label: f === 'all' ? 'All projects' : f || 'No folder', icon: f === filter ? 'check' : 'folder', action: () => { el.dataset.filter = f; mountProjects(el); } }))); }
+    if (b.dataset.sortmenu !== undefined) { const { menu } = await import('./dom.js'); return menu(b, [['updated', 'Last updated'], ['created', 'Newest'], ['name', 'Name (A–Z)']].map(([k, l]) => ({ label: l, icon: k === sort ? 'check' : 'sliders', action: () => { el.dataset.sort = k; mountProjects(el); } }))); }
     if (b.dataset.filter !== undefined) { el.dataset.filter = b.dataset.filter; return mountProjects(el); }
+    if (b.dataset.page) { const id = b.dataset.page; if (app.project?.id === id && app.dirty) await saveProject({ quiet: true }); return (await import('./projectflow.js')).openProjectPage(id); }
     if (b.dataset.open) { const p = await store.getProject(b.dataset.open); await openProject(p); go('studio'); return; }
     if (b.dataset.menu) return projectMenu(b, b.dataset.menu, el);
   };

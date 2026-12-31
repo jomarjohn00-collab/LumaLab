@@ -27,7 +27,7 @@ export function applyVoicePreset(t, preset, intensity, p = app.project) {
   const prev = apFx(t), key = prev ? Number(prev.params.key) : p.key, scale = prev ? prev.params.scale : tunerScale(p.scale);
   const k = Math.max(0.01, Math.min(1, intensity));
   t.fx = voicePresetChain(preset, k, { key, scale: preset.tune.scale ? 'major' : scale });
-  if (!preset.tune.scale) setTrackKey(t, key, scale); else { const f = apFx(t); f.params.key = key; for (const x of t.fx) if (x.type === 'harmony') { x.params.key = key; x.params.scale = tunerScale(scale); } }
+  if (!preset.tune.scale) setTrackKey(t, key, scale); else { const f = apFx(t); if (f) f.params.key = key; for (const x of t.fx) if (x.type === 'harmony') { x.params.key = key; x.params.scale = tunerScale(scale); } }
   t.voicePreset = { name: preset.name, intensity: k }; t.style = null; t.fxPreset = `Voice: ${preset.name}`;
   return t.fx;
 }
@@ -111,7 +111,7 @@ export function openAutoPitch(trackId) {
         <div class="ap-row" role="radiogroup" aria-label="Key">${NOTE_NAMES.map((n, i) => `<button class="ap-k ${i === key ? 'on' : ''}" data-apnote="${i}" role="radio" aria-checked="${i === key}">${n}</button>`).join('')}</div>
         <div class="ap-row" role="radiogroup" aria-label="Scale">${Object.entries(SCALE_LABELS).map(([k, l]) => `<button class="ap-k wide ${k === scale ? 'on' : ''}" data-apscale="${k}" role="radio" aria-checked="${k === scale}">${esc(l)}</button>`).join('')}</div>
         <button class="btn block" data-apdetect>${icon('sparkle')} AutoDetect Key</button><p class="small muted" data-apdmsg></p></div>` : ''}
-      ${knob(knobPct(t), on)}
+      ${!cur || cur === 'Classic' ? knob(knobPct(t), on) : `<p class="ap-nocorr small muted">${icon('info')} No pitch correction on ${esc(cur)} — only <b>Classic</b> auto-tunes your voice. This preset is its EQ, compression, saturation, de-ess and space.</p>`}
       <div class="chips vs-groups ap-groups" role="tablist">${groups.map(x => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-apgroup="${x.id}" role="tab" aria-selected="${x.id === g.id}">${esc(x.name)}</button>`).join('')}</div>
       <div class="vs-styles ap-styles" role="listbox" aria-label="Voice presets">${g.styles.map(x => `<button class="vs-btn ${x.name === cur ? 'on' : ''}" ${g.voice ? `data-apvoice="${esc(x.name)}"` : `data-apstyle="${esc(x.name)}"`} title="${esc(x.desc)}" role="option" aria-selected="${x.name === cur}"><span class="vs-ic">${g.voice ? icon(PRESET_ICON[x.icon] || 'tune') : esc(x.name.slice(0, 1))}</span><small>${esc(x.name)}</small></button>`).join('')}</div>
       <p class="small muted ap-desc" data-apdesc>${sel ? esc(sel.desc) : 'Pick a preset — each one is its own pitch-correction style and vocal chain.'}</p>

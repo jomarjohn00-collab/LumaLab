@@ -23,7 +23,7 @@ export function peaksFor(id, buffer) {
   peakCache.set(id, p);
   return p;
 }
-export const dropPeaks = id => peakCache.delete(id);
+export const dropPeaks = id => peakCache.delete(id); // the old peaks object goes, so its cached bitmaps are never hit again
 
 /** live-recording peaks (appendable) */
 export class LivePeaks {
@@ -37,21 +37,72 @@ export class LivePeaks {
   }
 }
 
-export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,255,255,.85)', gain = 1, loopLen = 0, loopPhase = 0) {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+/**
+ * 1.7.9 clip waveform: one filled, mirrored shape centred on the clip, drawn from the real peak
+ * data — a smooth rounded outline (peak) in the clip colour, a brighter body (average level) inside it and a hairline
+ * centre so silence still reads. Crisp on high-DPI screens (devicePixelRatio up to 3), and every finished bitmap is
+ * cached per clip / zoom / size / colour, so scrolling and redraws reuse it instead of walking the peaks again.
+ * `peaks` = { rate, min, max } (peaksFor or a growing LivePeaks while recording; live peaks are never cached).
+ */
+const waveCache = new Map(); // key -> canvas (LRU)
+const WAVE_CACHE_MAX = 160;
+const peakIds = new WeakMap(); let peakSeq = 0;
+const idOf = pk => { let v = peakIds.get(pk); if (!v) { v = ++peakSeq; peakIds.set(pk, v); } return v; };
+export const waveCacheSize = () => waveCache.size;
+export const clearWaveCache = () => waveCache.clear();
+export const waveDpr = () => Math.min(3, Math.max(1, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
+
+/** per-column envelope: [peak, body] amplitudes (0..1) for `cols` columns — pure (unit-tested) */
+export function waveColumns(peaks, offsetSec, durSec, cols, gain = 1, loopLen = 0, loopPhase = 0) {
+  const pk = new Float32Array(cols), body = new Float32Array(cols), n = peaks.min.length, rate = peaks.rate;
+  for (let x = 0; x < cols; x++) {
+    let t0 = offsetSec + (x / cols) * durSec, t1 = offsetSec + ((x + 1) / cols) * durSec;
+    if (loopLen > 0) { const a0 = ((x / cols) * durSec + loopPhase) % loopLen; t1 = offsetSec + a0 + (t1 - t0); t0 = offsetSec + a0; }
+    const a = Math.max(0, Math.floor(t0 * rate)), b = Math.max(a + 1, Math.floor(t1 * rate));
+    let hi = 0, sum = 0, k = a;
+    for (; k < b && k < n; k++) { const v = Math.max(peaks.max[k], -peaks.min[k]); if (v > hi) hi = v; sum += v; }
+    const cnt = Math.max(1, Math.min(b, n) - a);
+    pk[x] = Math.min(1, hi * gain); body[x] = Math.min(1, (sum / cnt) * gain * 0.78);
+  }
+  // light 3-tap smoothing: rounded edges without losing transients
+  const sm = arr => { const o = new Float32Array(cols); for (let x = 0; x < cols; x++) { const l = arr[Math.max(0, x - 1)], r = arr[Math.min(cols - 1, x + 1)]; o[x] = Math.max(arr[x] * 0.7, l * 0.2 + arr[x] * 0.6 + r * 0.2); } return o; };
+  return { peak: sm(pk), body: sm(body) };
+}
+
+function paintWave(g, w, h, env, color) {
+  const mid = h / 2, amp = mid * 0.94, cols = env.peak.length, step = w / cols;
+  const shape = arr => {
+    const xs = i => i * step + step / 2, ys = i => arr[i] * amp;
+    g.beginPath(); g.moveTo(0, mid - ys(0));
+    for (let i = 0; i < cols - 1; i++) g.quadraticCurveTo(xs(i), mid - ys(i), (xs(i) + xs(i + 1)) / 2, mid - (ys(i) + ys(i + 1)) / 2);
+    g.lineTo(w, mid - ys(cols - 1)); g.lineTo(w, mid + ys(cols - 1));
+    for (let i = cols - 1; i > 0; i--) g.quadraticCurveTo(xs(i), mid + ys(i), (xs(i) + xs(i - 1)) / 2, mid + (ys(i) + ys(i - 1)) / 2);
+    g.lineTo(0, mid + ys(0)); g.closePath(); g.fill();
+  };
+  g.lineJoin = 'round';
+  g.fillStyle = color; g.globalAlpha = 1; shape(env.peak);
+  g.fillStyle = 'rgba(255,255,255,.16)'; shape(env.body);
+  g.globalAlpha = 0.55; g.fillStyle = color; g.fillRect(0, mid - Math.max(0.5, h / 160), w, Math.max(1, h / 80)); g.globalAlpha = 1;
+}
+
+export function drawPeaks(canvas, peaks, offsetSec, durSec, color = 'rgba(255,255,255,.85)', gain = 1, loopLen = 0, loopPhase = 0, { live = false } = {}) {
+  const dpr = waveDpr();
   const w = Math.max(1, Math.min(MAX_CANVAS_W, Math.round(canvas.clientWidth * dpr))), hgt = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== w) canvas.width = w; if (canvas.height !== hgt) canvas.height = hgt;
-  const g = canvas.getContext('2d'); g.clearRect(0, 0, w, hgt); g.fillStyle = color;
-  const mid = hgt / 2, n = peaks.min.length;
-  for (let x = 0; x < w; x++) {
-    let t0 = offsetSec + (x / w) * durSec, t1 = offsetSec + ((x + 1) / w) * durSec;
-    if (loopLen > 0) { const a0 = ((x / w) * durSec + loopPhase) % loopLen; t1 = offsetSec + a0 + (t1 - t0); t0 = offsetSec + a0; } // 1.6.6 looped clip repeats
-    let a = Math.floor(t0 * peaks.rate), b = Math.max(a + 1, Math.floor(t1 * peaks.rate));
-    let lo = 0, hi = 0;
-    for (let k = a; k < b && k < n; k++) { if (peaks.min[k] < lo) lo = peaks.min[k]; if (peaks.max[k] > hi) hi = peaks.max[k]; }
-    const y1 = mid - Math.min(1, hi * gain) * mid * 0.95, y2 = mid - Math.max(-1, lo * gain) * mid * 0.95;
-    g.fillRect(x, y1, 1, Math.max(1, y2 - y1));
-  }
+  const g = canvas.getContext('2d'); g.clearRect(0, 0, w, hgt);
+  if (!peaks || !peaks.min?.length || durSec <= 0) return;
+  const key = live ? '' : [idOf(peaks), offsetSec.toFixed(4), durSec.toFixed(4), w, hgt, color, (+gain).toFixed(3), loopLen, loopPhase].join('|');
+  let bmp = key && waveCache.get(key);
+  if (bmp) { waveCache.delete(key); waveCache.set(key, bmp); g.drawImage(bmp, 0, 0); return 'cached'; }
+  // one column per ~1.5 device px keeps the outline smooth; never more columns than peaks in view
+  const cols = Math.max(2, Math.min(Math.ceil(w / 1.5), Math.ceil(durSec * peaks.rate) * 2));
+  const env = waveColumns(peaks, offsetSec, durSec, cols, gain, loopLen, loopPhase);
+  if (!key) { paintWave(g, w, hgt, env, color); return 'live'; }
+  bmp = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, hgt) : Object.assign(document.createElement('canvas'), { width: w, height: hgt });
+  paintWave(bmp.getContext('2d'), w, hgt, env, color);
+  waveCache.set(key, bmp); if (waveCache.size > WAVE_CACHE_MAX) waveCache.delete(waveCache.keys().next().value);
+  g.drawImage(bmp, 0, 0);
+  return 'drawn';
 }
 
 export function drawPattern(canvas, clip, bpm, color = 'rgba(255,255,255,.85)') {
