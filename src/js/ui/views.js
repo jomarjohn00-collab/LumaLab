@@ -8,7 +8,10 @@ import { EFFECTS, FX_CATEGORIES, CHAIN_PRESETS, AUTOTUNE_PRESETS, STYLE_GROUPS, 
 import { MASTERING_PRESETS, LUFS_TARGETS, MASTER_QUICK } from '../model/mastering-def.js';
 import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset, addCustom } from './fxpanel.js';
 import { exportCustomFx, importCustomFx } from '../model/custom-fx.js';
-import { importAudioFile, autoLatencyMs } from './studio.js';
+import { engine as engine181 } from '../audio/engine.js';
+// 1.8.1: the studio module (and its effect editors) loads when the studio opens — not with Home
+const importAudioFile = (...a) => import('./studio.js').then(m => m.importAudioFile(...a));
+const autoLatencyMs = () => Math.round(((engine181.ctx?.baseLatency || 0) + (engine181.ctx?.outputLatency || 0)) * 1000 + 10);
 import { MEDIA_ACCEPT } from '../model/media.js';
 import { renderMix, master, encode, suggestMastering, autoMeasureMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
@@ -33,7 +36,7 @@ export async function mountHome(el) {
     <header class="home-top"><span class="home-hello">Studio</span><span class="spacer"></span>
       <button class="icon-btn" data-goto="people" aria-label="Search people">${icon('search')}</button><button class="icon-btn badge-host" data-goto="inbox" aria-label="Notifications">${icon('bell')}<i class="badge" data-badge="inbox" hidden></i></button><button class="icon-btn" data-goto="account" aria-label="Account">${icon('user')}</button><button class="icon-btn" data-goto="settings" aria-label="Settings">${icon('settings')}</button></header>
     <section class="hero glass">
-      <img class="hero-logo" src="icons/icon-512.png" width="132" height="132" alt="LumaLab">
+      <img class="hero-logo" src="icons/hero-264.webp" srcset="icons/hero-264.webp 2x, icons/hero-396.webp 3x" width="132" height="132" alt="LumaLab" decoding="async" fetchpriority="high">
       <div class="hero-txt"><h1 class="brand">LumaLab <span>Studio</span></h1>
       <p class="tagline">RECORD. MIX. MASTER.</p>
       <p class="muted">${t('Your voice deserves a studio.')}</p></div>

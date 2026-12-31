@@ -4,7 +4,17 @@ import { app, openProject, saveProject, engineOpts, saveFailed } from './state.j
 import { store } from './store/db.js';
 import { engine } from './audio/engine.js';
 import { applyTheme, VERSION } from './theme.js';
-import { mountStudio, unmountStudio, refreshStudio, updateTransport, studioKey, importAudioFile, stopAllAudio } from './ui/studio.js';
+// 1.8.1 speed: the studio (timeline, editors, effect sheets) is its own module graph, loaded when the studio first
+// opens — and prefetched while Home sits idle — so Home starts without parsing it
+let studioMod = null, studioLoad = null;
+const studioP = () => (studioLoad ??= import('./ui/studio.js').then(m => (studioMod = m)));
+const mountStudio = el => studioP().then(m => { if (app.view === 'studio' && el.isConnected && el.classList.contains('view-studio')) m.mountStudio(el); });
+const unmountStudio = () => studioMod?.unmountStudio();
+const refreshStudio = () => studioMod?.refreshStudio();
+const updateTransport = () => studioMod?.updateTransport();
+const studioKey = e => studioMod?.studioKey(e);
+const importAudioFile = (...a) => studioP().then(m => m.importAudioFile(...a));
+const stopAllAudio = () => (studioMod ? studioMod.stopAllAudio() : engine.stop());
 import { mountHome, mountProjects, mountEffects, mountMastering, mountSettings, stopMasteringPreview } from './ui/views.js';
 import { isNative, onNativeInputsChanged, setAudioActive } from './audio/native.js';
 import { watchBluetooth, onBluetoothChange, bt } from './audio/bluetooth.js';
@@ -48,10 +58,10 @@ export function navigate(view, { push = true, route = null } = {}) {
   const el = $('#view');
   el.className = `view view-${view}`;
   el.onclick = el.oninput = el.onchange = null;
-  mounts[view](el);
+  const mounted = mounts[view](el);
   document.body.dataset.view = view;
   if (push) history.pushState({ view, route: app.route }, '', hashFor(view, app.route));
-  if (view === 'studio' && app.project?.cloud?.owner && cloudOn) social().then(m => { window.__lumalabSocial = true; m.mountStudioCollab(el); });
+  if (view === 'studio' && app.project?.cloud?.owner && cloudOn) Promise.resolve(mounted).then(() => social()).then(m => { if (app.view !== 'studio') return; window.__lumalabSocial = true; m.mountStudioCollab(el); });
   app.emit('navigated', view);
 }
 const cloudOn = !!(window.LUMALAB_CONFIG?.SUPABASE_URL || window.LUMALAB_TEST_CLOUD);
@@ -181,6 +191,8 @@ async function boot() {
   window.addEventListener('unhandledrejection', e => console.warn('LumaLab rejection', e.reason));
   import('./errors.js').then(m => m.installErrorCapture()).catch(() => { }); // 1.7.3: offer to report crashes
   window.__lumalab = { app, engine, store, stopAllAudio };
+  // 1.8.1: fetch + compile the studio while Home is idle, so the first tap on Record opens it at once
+  (window.requestIdleCallback || (f => setTimeout(f, 1200)))(() => { studioP().catch(() => { }); if (cloudOn && hasStoredSession()) import('./ui/account.js').catch(() => { }); }, { timeout: 3000 });
 }
 
 /** 1.7.6: tab strips that scroll sideways fade at the edge that has more tabs (so clipped tabs are discoverable) */
