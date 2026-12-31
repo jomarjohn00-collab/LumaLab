@@ -991,6 +991,7 @@ export function openNewTrackSheet() {
     ${row('data-src="audio"', 'fileUp', 'Import audio', 'Choose a beat or song from Files')}
     ${row('data-type="audio"', 'micPlus', 'Record vocals', 'Start a separate vocal track')}
     ${row('data-type="midi"', 'midi', 'MIDI', 'Play and record a MIDI sequence')}
+    ${row('data-loops', 'drums', 'Loop Library', 'Drums, bass, chords and melodies in your key and tempo')}
     ${row('data-type="drums"', 'grid', 'Beat Maker', 'Program drums with the step sequencer')}
     ${row('data-type="synth"', 'pianoKeys', 'Virtual instruments', 'Write notes in the piano roll')}
     <button class="btn ll-outline wide" data-newproj>${icon('plus')} New project</button>
@@ -998,6 +999,7 @@ export function openNewTrackSheet() {
   s.body.onclick = async e => {
     if (e.target.closest('[data-newproj]')) { s.close(); if (app.dirty) await saveProject({ quiet: true }); await newProject(); toast('New project'); return; }
     const src = e.target.closest('[data-src]'); if (src) { s.close(); return pickMedia(src.dataset.src === 'video' ? 'video' : 'all'); }
+    if (e.target.closest('[data-loops]')) { s.close(); return import('./loops.js').then(m => m.openLoopLibrary()); } // 1.8.1
     const b = e.target.closest('[data-type]'); if (!b) return;
     const type = b.dataset.type; s.close();
     if (type === 'drums') { app.selectedTrack = null; return setDock('beat'); }
@@ -1639,6 +1641,7 @@ function trackTools(anchor) {
     { label: 'Splitter', icon: 'split', action: need(() => (has ? splitTrack(t) : toast('Record or import audio on this track first'))) },
     { label: 'FX AI', icon: 'wand', action: () => import('./fxai.js').then(m => m.openFxAI(t.id)) },
     { label: 'LumaLab AI', icon: 'sparkle', action: () => import('./aichat.js').then(m => m.openAIChat()) }, // 1.7.9
+    { label: 'Loop Library', icon: 'drums', action: () => import('./loops.js').then(m => m.openLoopLibrary()) }, // 1.8.1
     { label: 'Edit pitch', icon: 'piano', action: need(() => { // 1.7.8: the selected clip, else the clip under the playhead, else the track's first audio clip
       const cs = app.project.clips.filter(c => c.trackId === t.id && c.kind === 'audio'), at = engine.position;
       const c = cs.find(x => x.id === app.selectedClip) || cs.find(x => at >= x.start && at < x.start + x.duration) || cs.sort((a, b) => a.start - b.start)[0];

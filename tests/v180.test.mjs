@@ -87,7 +87,7 @@ test('bug reports go to the team inbox with the founder in CC', () => {
 });
 
 test('version 1.8.0 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.8.0'); assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.0'/);
+  assert.match(JSON.parse(read('package.json')).version, /^1\.8\.\d+$/); assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.\d+'/); // 1.8.x
   const g = read('android/app/build.gradle'); assert.match(g, /versionName "1\.8\.0"/); assert.match(g, /versionCode 10800/);
   assert.match(read('CHANGELOG.md'), /^## 1\.8\.0 — /m); assert.match(read('README.md'), /Version \*\*1\.8\.0\*\*/);
   assert.match(read('src/index.html'), /css\/v180\.css/);

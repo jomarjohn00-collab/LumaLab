@@ -83,3 +83,23 @@
 @media (prefers-reduced-motion: reduce) { .mx8 .sw8 i { transition: none; } }
 .mx8 .master8 .mx-db { color: var(--s-muted, #8C93A5); min-width: 56px; }
 .mx8 .add-track { justify-self: start; }
+
+/* ---------- 1.8.1 Loop Library ---------- */
+.lp { display: grid; gap: 10px; }
+.lp-note { margin: 0; }
+.lp-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.lp-tabs::-webkit-scrollbar { display: none; }
+.lp-tabs button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--s-raised, #202532); color: var(--s-muted, #8C93A5); font-weight: 600; }
+.lp-tabs button.on { background: #F2F4F8; color: #0C0E14; }
+.lp-list { display: grid; gap: 6px; content-visibility: auto; }
+.lp-row { display: grid; grid-template-columns: 44px 22px minmax(0, 1fr) 76px 44px; align-items: center; gap: 10px; min-height: 60px; padding: 6px 8px; border-radius: 14px; background: var(--s-panel, #161A23); border: 1px solid transparent; contain: layout paint; }
+.lp-row.playing { border-color: var(--lc); background: color-mix(in srgb, var(--lc) 12%, #161A23); }
+.lp-play, .lp-add { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--s-raised, #202532); color: #F2F4F8; border: 0; }
+.lp-play svg, .lp-add svg { width: 18px; height: 18px; }
+.lp-row.playing .lp-play { background: var(--lc); color: #0C0E14; }
+.lp-add { background: var(--accent, #7C6CFF); }
+.lp-ic svg { width: 20px; height: 20px; color: var(--lc); }
+.lp-txt { display: grid; min-width: 0; } .lp-txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lp-txt small { color: var(--s-muted, #8C93A5); font-size: calc(11.5px * var(--fs, 1)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-wave { width: 76px; height: 28px; opacity: .35; transition: opacity .2s; } .lp-row.rendered .lp-wave { opacity: .9; }
+@media (max-width: 370px) { .lp-row { grid-template-columns: 44px minmax(0, 1fr) 56px 44px; } .lp-ic { display: none; } .lp-wave { width: 56px; } }
