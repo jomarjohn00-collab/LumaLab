@@ -41,7 +41,10 @@ let dock = null, stripOpen = null;
 const headPref = () => app.settings.trackHeader || (innerWidth < 700 ? 'compact' : 'wide');
 const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
-const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
+// 1.8.1: #st-main's width is cached (kept current by the studio ResizeObserver) so per-frame code never forces a layout
+let mainW = 0, renderGen = 0, tlInnerW = 0, tlPos = -1; // tlPos: last scrollLeft we wrote / saw (no read-after-write)
+const mainWidth = () => mainW || (mainW = $('#st-main', root)?.clientWidth || innerWidth);
+const padW = () => Math.max(0, Math.round((mainWidth() / 2) - headW()));
 const pps = () => app.settings.zoom;
 // 1.7.8: the timeline grows while playback / recording runs past its end, so the song keeps scrolling under the line
 let extraDur = 0, stRO = null;
@@ -56,7 +59,7 @@ const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx', 'm
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
-  root = container; extraDur = 0; headMode = headPref() === 'compact' ? 'compact' : 'wide';
+  root = container; extraDur = 0; mainW = 0; headMode = headPref() === 'compact' ? 'compact' : 'wide';
   initDock({ root, refresh: () => refreshStudio(), renderDock: () => renderDock(), setDock: id => setDock(id), repaintClip, openPianoRoll, openKeyboard, openDrumEditor, openFx: id => openPresets(id) });
   if (!app.project) {
     root.innerHTML = `<div class="empty-state glass"><div class="logo-mark big"></div><h2>No project open</h2><p class="muted">Start a new session or open one from Projects.</p><button class="btn primary" data-new>${icon('plus')} New project</button></div>`;
@@ -168,7 +171,7 @@ export function mountStudio(container) {
   const stMain = $('#st-main', root); let lastW = stMain?.clientWidth || 0, roT = 0;
   if (stMain && typeof ResizeObserver !== 'undefined') {
     stRO = new ResizeObserver(() => {
-      const w = stMain.clientWidth; if (!w || w === lastW) return; lastW = w;
+      const w = stMain.clientWidth; if (!w || w === lastW) return; lastW = w; mainW = w;
       const ph = $('#playhead', root); if (ph) pinLine(ph);
       clearTimeout(roT); roT = setTimeout(() => { if (mode === 'tracks' && root?.isConnected && $('#tl', root)) { renderMain(); placePlayhead(); } }, 60);
     });
@@ -253,6 +256,7 @@ export function refreshStudio() {
 
 function renderMain() {
   const main = $('#st-main', root);
+  renderGen++; mainW = main?.clientWidth || 0; pz = null; // 1.8.1: one layout read per render, cached for per-frame code
   main.classList.toggle('alt-view', mode === 'lyrics' || mode === 'project');
   $('.studio', root)?.classList.toggle('mode-lyrics', mode === 'lyrics');
   if (mode === 'mixer') return renderMixer(main);
@@ -262,8 +266,9 @@ function renderMain() {
   const dur = tlDur(p);
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
+  tlInnerW = HW + PW + W; tlPos = -1;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
-    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
+    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px;--bpx:${secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * pps()}px" data-dens="${rulerDensity(p, dur, pps())}">${rulerHtml(p, dur)}${loopHtml(p, pps())}</div></div>
     ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
   </div></div><div class="tl-playhead tl-line" id="playhead" aria-hidden="true"></div>`;
@@ -277,15 +282,24 @@ function renderMain() {
   if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+</b> to add a vocal, beat, instrument or imported song — or hit record.</div>`;
 }
 
+/** 1.8.1: the ruler's bars are placed with one CSS variable (--bpx, the bar width in px), so zooming only sets that
+ * variable — the ruler is rebuilt only when its density (labels every 1/2/4 bars, beat ticks) or length changes */
+const rulerDensity = (p, dur, z) => { const px = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * z; return `${px < 28 ? 4 : px < 56 ? 2 : 1}|${px > 90 ? 1 : 0}|${Math.ceil(dur)}|${p.beatsPerBar}`; };
 function rulerHtml(p, dur) {
   const bar = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit), px = bar * pps();
   const every = px < 28 ? 4 : px < 56 ? 2 : 1;
   let s = '';
-  for (let i = 0; i * bar < dur; i++) {
-    const beats = px > 90 ? Array.from({ length: p.beatsPerBar - 1 }, (_, b) => `<i style="left:${((b + 1) / p.beatsPerBar) * 100}%"></i>`).join('') : '';
-    s += `<div class="bar" style="left:${i * px}px;width:${px}px">${i % every === 0 ? `<span>${i + 1}</span>` : ''}${beats}</div>`;
-  }
+  const beats = px > 90 ? Array.from({ length: p.beatsPerBar - 1 }, (_, b) => `<i style="left:${((b + 1) / p.beatsPerBar) * 100}%"></i>`).join('') : '';
+  for (let i = 0; i * bar < dur; i++) s += `<div class="bar" style="left:calc(var(--bpx) * ${i});width:var(--bpx)">${i % every === 0 ? `<span>${i + 1}</span>` : ''}${beats}</div>`;
   return s;
+}
+const loopHtml = (p, z) => (p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * z}px;width:${(p.loop.end - p.loop.start) * z}px"></div>` : '');
+/** write the ruler for zoom z: only the bar-width variable when the density is unchanged */
+function paintRuler(ticks, p, dur, z) {
+  const d = rulerDensity(p, dur, z), bpx = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * z;
+  ticks.style.setProperty('--bpx', bpx + 'px');
+  if (ticks.dataset.dens !== d) { ticks.dataset.dens = d; ticks.innerHTML = rulerHtml(p, dur) + loopHtml(p, z); return; }
+  const lr = ticks.querySelector('.loop-region'); if (lr && p.loop?.end > p.loop?.start) { lr.style.left = p.loop.start * z + 'px'; lr.style.width = (p.loop.end - p.loop.start) * z + 'px'; }
 }
 
 function rowHtml(t, W, idx = 0) {
@@ -370,30 +384,39 @@ function drawClipOverlay(cv, c) {
   g.restore();
 }
 
+const setTime = (() => { let last = ''; return v => { const s = fmtTime(v); if (s === last && s) return; const tm = $('#st-time', root); if (tm) { tm.textContent = s; last = s; } }; })();
 function placePlayhead() {
   if (mode === 'lyrics') { drawLyricsRuler(); lyricsAutoScroll(recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position, engine.playing || recorder.state === 'recording'); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(engine.position); }
   const ph = $('#playhead', root); if (!ph) return;
-  if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
+  if (pz) { pinLine(ph); previewPaint(); setTime(engine.playing || recorder.state !== 'idle' ? t : (pz.s ?? 0) / pps()); return; } // 1.8.1 pinch preview
   const tl0 = $('#tl', root);
   if (!followScroll && tl0 && (engine.playing || recorder.state !== 'idle')) {
     // 1.7.6: the fingers are scrubbing during playback — the centre line never moves; it shows the time under it,
     // and playback seeks there when the swipe settles
-    const at = Math.max(0, tl0.scrollLeft / pps());
-    pinLine(ph); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(at);
+    const at = Math.max(0, (tlPos >= 0 ? tlPos : tl0.scrollLeft) / pps());
+    pinLine(ph); setTime(at);
+    if (app.selectedClip) placeClipbar();
     return;
   }
   pinLine(ph);
-  const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
+  // 1.8.1: the scroll is written first (while layout is still clean), then the time label and the clip bar — so a
+  // frame costs at most one layout instead of a forced layout after every text change
   if (followScroll) {
     // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
     // scrolls underneath it (before that, near the start, it moves from the left edge as usual)
-    const tl = $('#tl', root); if (!tl) return;
-    // centre of the whole screen, not of the lanes beside the track headers
-    const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
-    if (target > tl.scrollWidth - tl.clientWidth - 2) { extraDur = t + 60; applyZoom(tl, pps(), target); return; } // past the end: grow the timeline
-    if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; }
+    const tl = tl0;
+    if (tl) {
+      // centre of the whole screen, not of the lanes beside the track headers
+      const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
+      const maxScroll = tlInnerW ? tlInnerW - mainWidth() : tl.scrollWidth - tl.clientWidth; // 1.8.1: cached sizes, no forced layout per frame
+      if (target > maxScroll - 2) { extraDur = t + 60; setTime(t); applyZoom(tl, pps(), target); return; } // past the end: grow the timeline
+      if (tlPos < 0) tlPos = tl.scrollLeft;
+      if (Math.abs(tlPos - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; tlPos = target; }
+    }
   }
+  setTime(t);
+  if (app.selectedClip) placeClipbar();
 }
 
 /* ---------- timeline interaction ---------- */
@@ -407,7 +430,7 @@ function bindTimeline(tl) {
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
-  tl.addEventListener('scroll', () => placeClipbar(), { passive: true });
+  tl.addEventListener('scroll', () => { tlPos = tl.scrollLeft; placeClipbar(); }, { passive: true });
   bindPinch(tl);
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
@@ -470,7 +493,7 @@ function updateHeaderMode(tl) {
   headMode = m;
   const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
   inner.classList.toggle('compact-head', m === 'compact');
-  inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px';
+  inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
   placePlayhead(); placeClipbar();
 }
 
@@ -483,22 +506,24 @@ function updateHeaderMode(tl) {
 const laneOrigin = tl => tl.getBoundingClientRect().left + headW() + padW();
 function timelineWidth(z) {
   const p = app.project, dur = tlDur(p);
-  return { dur, W: Math.ceil(dur * z + ($('#st-main', root)?.clientWidth || innerWidth) / 2) };
+  return { dur, W: Math.ceil(dur * z + mainWidth() / 2) };
 }
 /** fast zoom: reposition everything for `z` and set the scroll; no rebuild */
 function applyZoom(tl, z, scrollLeft) {
   const p = app.project, inner = tl.firstElementChild; if (!p || !inner) return;
   app.settings.zoom = z = clampZoom(z);
   const { dur, W } = timelineWidth(z), HW = headW(), PW = padW();
-  inner.style.width = (HW + PW + W) + 'px';
+  inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
   const ticks = $('.tl-ticks', inner);
-  if (ticks) { ticks.style.width = W + 'px'; ticks.innerHTML = rulerHtml(p, dur) + (p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * z}px;width:${(p.loop.end - p.loop.start) * z}px"></div>` : ''); }
-  for (const lane of $$('.tl-lane', inner)) lane.style.width = W + 'px';
+  if (ticks) { ticks.style.width = W + 'px'; paintRuler(ticks, p, dur, z); }
+  // 1.8.1: write-only pass (no layout reads between writes); node lists cached per render
+  const cache = inner._zc && inner._zc.gen === renderGen ? inner._zc : (inner._zc = { gen: renderGen, lanes: $$('.tl-lane', inner), clips: $$('.clip[data-clip-id]', inner) });
+  const wpx = W + 'px'; for (const lane of cache.lanes) if (lane.style.width !== wpx) lane.style.width = wpx;
   const byId = new Map(p.clips.map(c => [c.id, c]));
-  for (const n of $$('.clip[data-clip-id]', inner)) { const c = byId.get(n.dataset.clipId); if (!c) continue; n.style.left = c.start * z + 'px'; n.style.width = Math.max(4, c.duration * z) + 'px'; }
+  for (const n of cache.clips) { const c = byId.get(n.dataset.clipId); if (!c) continue; n.style.left = c.start * z + 'px'; n.style.width = Math.max(4, c.duration * z) + 'px'; }
   if (live?.el) { live.el.style.left = live.from * z + 'px'; live.el.style.width = Math.max(2, (live.pos - live.from) * z) + 'px'; }
   ignoreScrollUntil = performance.now() + 80; autoScrolling = true;
-  tl.scrollLeft = scrollLeft;
+  tl.scrollLeft = scrollLeft; tlPos = Math.max(0, Math.min(scrollLeft, tlInnerW - mainWidth()));
   // stopped: the playhead line stays in the centre of the screen and its time is whatever is under it (the 1.6.2
   // scrub rule); playing / recording: the playhead keeps the song position and the view stays where the fingers put it
   if (!engine.playing && recorder.state === 'idle') { engine.pos = Math.max(0, tl.scrollLeft / z); engine.dispatchEvent(new Event('transport')); }
@@ -507,6 +532,32 @@ function applyZoom(tl, z, scrollLeft) {
 }
 let zoomRedrawT = 0;
 const settleZoom = (delay = 140) => { clearTimeout(zoomRedrawT); zoomRedrawT = setTimeout(() => { if (pinching) return; app.saveSettings({ zoom: app.settings.zoom }); if (mode === 'tracks' && $('#tl', root)) renderMain(); }, delay); };
+
+/* 1.8.1 pinch preview: while two fingers are down nothing is laid out again — the ruler and the lanes get one GPU
+ * transform (translate + scaleX around the lane origin) that shows exactly what the new zoom and scroll will be. The real
+ * layout happens once, when the fingers lift (then the waveforms are redrawn as before). The centre line is not in the
+ * scrolling content, so it cannot move. */
+let pz = null;
+function previewBegin(tl) {
+  const inner = tl.firstElementChild; if (!inner) return null;
+  pz = { tl, s0: tlPos >= 0 ? tlPos : tl.scrollLeft, z0: pps(), s: null, els: [$('.tl-ticks', inner), ...$$('.tl-lane', inner)].filter(Boolean) };
+  for (const e of pz.els) { e.style.transformOrigin = '0 0'; e.style.willChange = 'transform'; }
+  return pz;
+}
+function previewPaint() {
+  if (!pz) return; const z = pps(), r = z / pz.z0, busy = engine.playing || recorder.state === 'recording';
+  // playing / recording: the song keeps following the audio clock under the line; stopped: where the fingers put it
+  const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
+  const s = busy && followScroll ? Math.max(0, t * z) : (pz.s ?? pz.s0);
+  pz.s = s;
+  const tf = `translate3d(${(pz.s0 - s).toFixed(2)}px,0,0) scaleX(${r.toFixed(5)})`;
+  for (const e of pz.els) e.style.transform = tf;
+}
+function previewEnd() {
+  if (!pz) return; const { tl, els } = pz, z = pps(), s = pz.s ?? pz.s0; pz = null;
+  for (const e of els) { e.style.transform = ''; e.style.willChange = ''; e.style.transformOrigin = ''; }
+  applyZoom(tl, z, s);
+}
 
 function bindPinch(tl) {
   const touches = new Map(); let start = null, frame = 0, next = null;
@@ -520,6 +571,7 @@ function bindPinch(tl) {
     const rec = recorder.state === 'recording', at = engine.playing || rec ? (rec ? live?.pos ?? engine.position : engine.position) : Math.max(0, tl.scrollLeft / z);
     const anchorOnLine = { anchorX: origin, anchorTime: Math.max(0, at) };
     start = { dist: pinchDistance(a, b), zoom: z, ...anchorOnLine, origin, live: false };
+    previewBegin(tl);
   };
   tl.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
@@ -535,11 +587,11 @@ function bindPinch(tl) {
     if (!start.live && !isPinching(start.dist, dist)) return; // both fingers moving together = no pan, nothing happens
     start.live = true;
     next = pinchStep({ startZoom: start.zoom, startDist: start.dist, dist, anchorX: start.anchorX, anchorTime: start.anchorTime, laneOrigin: start.origin });
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (next) applyZoom(tl, next.zoom, next.scrollLeft); });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!next) return; if (pz) { app.settings.zoom = clampZoom(next.zoom); pz.s = next.scrollLeft; previewPaint(); } else applyZoom(tl, next.zoom, next.scrollLeft); });
   }, { capture: true, passive: false });
   const end = e => {
     if (!touches.delete(e.pointerId)) return;
-    if (touches.size < 2 && start) { start = null; tl.firstElementChild?.classList.remove('pinching'); setTimeout(() => { pinching = touches.size >= 2; settleZoom(0); }, 0); }
+    if (touches.size < 2 && start) { start = null; if (frame) { cancelAnimationFrame(frame); frame = 0; } if (next && pz) { app.settings.zoom = clampZoom(next.zoom); pz.s = next.scrollLeft; } next = null; if (pz) previewPaint(); previewEnd(); tl.firstElementChild?.classList.remove('pinching'); setTimeout(() => { pinching = touches.size >= 2; settleZoom(0); }, 0); }
     if (!touches.size) pinching = false;
   };
   tl.addEventListener('pointerup', end, true); tl.addEventListener('pointercancel', end, true);
@@ -939,6 +991,7 @@ export function openNewTrackSheet() {
     ${row('data-src="audio"', 'fileUp', 'Import audio', 'Choose a beat or song from Files')}
     ${row('data-type="audio"', 'micPlus', 'Record vocals', 'Start a separate vocal track')}
     ${row('data-type="midi"', 'midi', 'MIDI', 'Play and record a MIDI sequence')}
+    ${row('data-loops', 'drums', 'Loop Library', 'Drums, bass, chords and melodies in your key and tempo')}
     ${row('data-type="drums"', 'grid', 'Beat Maker', 'Program drums with the step sequencer')}
     ${row('data-type="synth"', 'pianoKeys', 'Virtual instruments', 'Write notes in the piano roll')}
     <button class="btn ll-outline wide" data-newproj>${icon('plus')} New project</button>
@@ -946,6 +999,7 @@ export function openNewTrackSheet() {
   s.body.onclick = async e => {
     if (e.target.closest('[data-newproj]')) { s.close(); if (app.dirty) await saveProject({ quiet: true }); await newProject(); toast('New project'); return; }
     const src = e.target.closest('[data-src]'); if (src) { s.close(); return pickMedia(src.dataset.src === 'video' ? 'video' : 'all'); }
+    if (e.target.closest('[data-loops]')) { s.close(); return import('./loops.js').then(m => m.openLoopLibrary()); } // 1.8.1
     const b = e.target.closest('[data-type]'); if (!b) return;
     const type = b.dataset.type; s.close();
     if (type === 'drums') { app.selectedTrack = null; return setDock('beat'); }
@@ -1128,11 +1182,13 @@ function startLoop() {
     const low = document.documentElement.classList.contains('lowfx');
     if (low && ts - last < 33) return; last = ts;
     if (!root?.isConnected) return;
+    frameNo++;
     const busy = engine.playing || recorder.state !== 'idle';
     const pos = engine.position;
     if (busy || wasBusy || pos !== lastPos) placePlayhead(); // also after stopping or an outside seek, so the stop point sits under the centre line
     wasBusy = busy; lastPos = pos;
-    if ((mode === 'mixer' || $('#st-insp [data-meter]', root)?.offsetParent) && (engine.playing || recorder.isOpen)) updateMeters();
+    // 1.8.1: meters at ~30 fps (every other frame) and no layout read to find them — the audio thread gets the CPU
+    if ((mode === 'mixer' || inspMeters()) && (engine.playing || recorder.isOpen) && (meterTick++ & 1) === 0) updateMeters();
     if (recorder.state !== 'idle' || $('#recpanel', root)?.dataset.open) updateRecPanel();
     if (dock === 'beat') beatTick();
   };
@@ -1475,37 +1531,47 @@ export async function changeSampleRate(value) {
 
 /* ---------- mixer ---------- */
 function renderMixer(main) {
-  const p = app.project;
+  // 1.8.1 mixer like the reference: each track a card in its own colour (number, name, Fx chip, M | S, menu, volume and a
+  // pan knob), then AutoMix, Mastering with an on / off switch, and the master volume
+  const p = app.project, db = v => (20 * Math.log10(Math.max(1e-4, v))).toFixed(1), pctV = v => Math.round(Math.min(1, v / 1.5) * 100);
+  const panKnob = v => { const a = (-135 + 135 * Math.max(-1, Math.min(1, v))) * Math.PI / 180, x = 22 + 11 * Math.sin(a), y = 22 - 11 * Math.cos(a);
+    let ticks = ''; for (let i = 0; i <= 8; i++) { const t = (-135 + i * 33.75) * Math.PI / 180; ticks += `<circle class="pk-dot" cx="${(22 + 20 * Math.sin(t)).toFixed(1)}" cy="${(22 - 20 * Math.cos(t)).toFixed(1)}" r="1.4"/>`; }
+    return `<svg viewBox="0 0 44 44" aria-hidden="true">${ticks}<circle class="pk-face" cx="22" cy="22" r="15"/><line class="pk-ind" x1="22" y1="22" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/></svg>`; };
+  const fxLabel = t => (t.fxPreset ? 'Fx ' + esc(t.fxPreset) : t.fx.some(f => f.enabled) ? 'Fx ' + t.fx.filter(f => f.enabled).length : '+Fx');
   const row = (t, i) => `<div class="mx-row" data-track="${t.id}" style="--c:${t.color}">
     <div class="mx-top"><span class="mx-n">${i + 1}</span><span class="mx-name">${esc(t.name)}</span>
-      <button class="fx-chip ${t.fx.some(f => f.enabled) ? 'has' : ''}" data-act="fx">${t.fxPreset ? 'Fx ' + esc(t.fxPreset) : t.fx.some(f => f.enabled) ? 'Fx ' + t.fx.filter(f => f.enabled).length : '+ Fx'}</button>
-      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo">S</button></div>
+      <button class="fx-chip ${t.fx.some(f => f.enabled) ? 'has' : ''}" data-act="fx">${fxLabel(t)}</button>
+      <div class="ms ms8"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-pressed="${!!t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-pressed="${!!t.solo}">S</button></div>
       <button class="icon-btn sm" data-act="trackmenu" aria-label="Track menu">${icon('more')}</button></div>
-    <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-vol aria-label="Volume">
-      <span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1)}</span>
-      <label class="pan"><span>L</span><input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-pan aria-label="Pan"><span>R</span></label></div>
+    <div class="mx-ctl8"><input type="range" class="vol vol8" min="0" max="1.5" step="0.01" value="${t.volume}" data-vol aria-label="${esc(t.name)} volume" style="--p:${pctV(t.volume)}%">
+      <span class="mx-db mono">${db(t.volume)}</span>
+      <label class="pan pan8" title="Pan — double-tap for centre">${panKnob(t.pan)}<input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-pan aria-label="${esc(t.name)} pan"><small class="l">L</small><small class="r">R</small></label></div>
     <div class="meter st" data-meter="${t.id}"><i></i><i></i><b class="clipled"></b></div></div>`;
   const m = p.master, ms = p.mastering;
-  main.innerHTML = `<div class="mixer">${p.tracks.map(row).join('') || '<p class="muted pad">No tracks yet.</p>'}
-    <div class="mx-row master"><div class="mx-top"><span class="mx-n">M</span><span class="mx-name">Master</span>
-      <button class="fx-chip ${m.fx.some(f => f.enabled) ? 'has' : ''}" data-act="masterfx">${m.fx.some(f => f.enabled) ? 'Fx ' + m.fx.filter(f => f.enabled).length : '+ Fx'}</button></div>
-      <div class="mx-ctl"><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${(20 * Math.log10(Math.max(1e-4, m.volume))).toFixed(1)}</span></div>
-      <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
-      <div class="small mono mx-lufs" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div></div>
-    <button class="mx-row mastering-row" data-go="mastering"><span>${icon('master')}</span><div><b>Mastering</b><small>${ms.enabled ? `On · ${esc(ms.preset)} · ${ms.intensity} — after your FX` : 'Off — tap to master your mix'}</small></div>${icon('chevron')}</button>
+  main.innerHTML = `<div class="mixer mx8">${p.tracks.map(row).join('') || '<p class="muted pad">No tracks yet.</p>'}
+    <button class="mx-row8" data-mxautomix><span class="ic8">${icon('mixer')}</span><span class="grow"><b>AutoMix<span class="ai8">AI</span></b><small>Balance levels, pan and space for every track</small></span>${icon('chevron')}</button>
+    <div class="mx-row8 mastering8 mastering-row"><span class="ic8">${icon('master')}</span><button class="grow" data-go="mastering" style="text-align:left"><b>Mastering</b><small>${ms.enabled ? `${esc(ms.preset)} · ${ms.intensity}` : 'Off — tap to choose a master'}</small></button>
+      <button class="sw8 ${ms.enabled ? 'on' : ''}" data-mstoggle role="switch" aria-checked="${!!ms.enabled}" aria-label="Mastering on / off"><i></i></button></div>
+    <div class="mx-row master master8"><span>${icon('volume')}</span><input type="range" class="vol" min="0" max="1.5" step="0.01" value="${m.volume}" data-mvol aria-label="Master volume"><span class="mx-db mono">${db(m.volume)} dB</span>
+      <button class="fx-chip ${m.fx.some(f => f.enabled) ? 'has' : ''}" data-act="masterfx" aria-label="Master effects">${m.fx.some(f => f.enabled) ? 'Fx ' + m.fx.filter(f => f.enabled).length : '+Fx'}</button></div>
+    <div class="meter st" data-meter="master"><i></i><i></i><b class="clipled"></b></div>
+    <div class="small mono mx-lufs muted" title="Momentary loudness (≈400 ms, K-weighted, ITU-R BS.1770) and the master's true sample peak">Loudness <b data-lufs>—</b> LUFS · Peak <b data-mpeak>—</b> dBFS</div>
     <button class="btn ghost add-track" data-act="addtrack">${icon('plus')} Add track</button></div>`;
   let pushed = null;
   main.oninput = e => {
     const r = e.target, row = r.closest('[data-track]'); const t = row && track(row.dataset.track);
     const key = (row?.dataset.track || 'm') + (r.dataset.pan !== undefined ? 'p' : 'v');
     if (pushed !== key) { snapshotForUndo(r.dataset.pan !== undefined ? 'Pan' : 'Volume'); pushed = key; }
-    if (r.dataset.vol !== undefined && t) { t.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1); }
-    else if (r.dataset.pan !== undefined && t) t.pan = +r.value;
-    else if (r.dataset.mvol !== undefined) { p.master.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, p.master.volume))).toFixed(1); }
+    if (r.dataset.vol !== undefined && t) { t.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, t.volume))).toFixed(1); r.style.setProperty('--p', Math.round(Math.min(1, t.volume / 1.5) * 100) + '%'); }
+    else if (r.dataset.pan !== undefined && t) { t.pan = +r.value; const lab = r.closest('.pan8'); if (lab) $('svg', lab).outerHTML = panKnob(t.pan); }
+    else if (r.dataset.mvol !== undefined) { p.master.volume = +r.value; r.nextElementSibling.textContent = (20 * Math.log10(Math.max(1e-4, p.master.volume))).toFixed(1) + ' dB'; }
     changed({ render: false });
   };
   main.onchange = () => { pushed = null; };
+  let panTap = 0; main.ondblclick = e => { const r = e.target.closest('[data-pan]'); if (!r) return; const t = track(r.closest('[data-track]')?.dataset.track); if (!t) return; commit('Pan centre', () => { t.pan = 0; }); void panTap; };
   main.onclick = e => {
+    if (e.target.closest('[data-mxautomix]')) { import('./automix.js').then(x => x.openAutoMix()); return; }
+    if (e.target.closest('[data-mstoggle]')) { if (app.readOnly || !app.canEditProject) return toast('Only the owner can change mastering'); commit(p.mastering.enabled ? 'Mastering off' : 'Mastering on', () => { p.mastering.enabled = !p.mastering.enabled; }); return; }
     const go = e.target.closest('[data-go]'); if (go) { app.emit('navigate', go.dataset.go); return; }
     const led = e.target.closest('.meter'); if (led) { const id = led.dataset.meter; const s = id === 'master' ? engine.graph.master : engine.graph.strip(id); if (s) s.clip = false; led.classList.remove('clip'); }
     const b = e.target.closest('button[data-act]'); if (b?.dataset.act === 'mute' || b?.dataset.act === 'solo') setTimeout(() => refreshStudio(), 0);
@@ -1529,10 +1595,13 @@ function updateMeters() {
     const k = el.classList.contains('vert') ? 'height' : 'width'; bars[0].style[k] = pc(l); bars[1].style[k] = pc(r); el.classList.toggle('clip', obj.clip);
   }
   const lu = $('[data-lufs]', root);
-  if (lu && (++lufsTick % 6 === 0)) { const v = g.readLoudness(); lu.textContent = v == null || !Number.isFinite(v) ? '—' : v.toFixed(1); const [l, r] = vals.get('master') || [0, 0], pk = Math.max(l, r); masterPeakHold = Math.max(masterPeakHold * 0.97, pk); $('[data-mpeak]', root).textContent = masterPeakHold > 1e-5 ? (20 * Math.log10(masterPeakHold)).toFixed(1) : '—'; }
+  if (lu && (++lufsTick % 3 === 0)) { const v = g.readLoudness(); lu.textContent = v == null || !Number.isFinite(v) ? '—' : v.toFixed(1); const [l, r] = vals.get('master') || [0, 0], pk = Math.max(l, r); masterPeakHold = Math.max(masterPeakHold * 0.97, pk); $('[data-mpeak]', root).textContent = masterPeakHold > 1e-5 ? (20 * Math.log10(masterPeakHold)).toFixed(1) : '—'; }
   return; set;
 }
-let lufsTick = 0, masterPeakHold = 0;
+let lufsTick = 0, masterPeakHold = 0, meterTick = 0, inspVis = false, inspAt = -1;
+/** is the docked inspector's meter on screen? (a layout read, so asked only twice a second) */
+let frameNo = 0;
+const inspMeters = () => { if (inspAt < 0 || frameNo - inspAt >= 30) { inspAt = frameNo; inspVis = !!$('#st-insp [data-meter]', root)?.offsetParent; } return inspVis; };
 
 export function stopAllAudio() { if (recorder.state !== 'idle') finishRecording(); engine.stop(); updateTransport(); }
 export function studioKey(e) {
@@ -1572,6 +1641,7 @@ function trackTools(anchor) {
     { label: 'Splitter', icon: 'split', action: need(() => (has ? splitTrack(t) : toast('Record or import audio on this track first'))) },
     { label: 'FX AI', icon: 'wand', action: () => import('./fxai.js').then(m => m.openFxAI(t.id)) },
     { label: 'LumaLab AI', icon: 'sparkle', action: () => import('./aichat.js').then(m => m.openAIChat()) }, // 1.7.9
+    { label: 'Loop Library', icon: 'drums', action: () => import('./loops.js').then(m => m.openLoopLibrary()) }, // 1.8.1
     { label: 'Edit pitch', icon: 'piano', action: need(() => { // 1.7.8: the selected clip, else the clip under the playhead, else the track's first audio clip
       const cs = app.project.clips.filter(c => c.trackId === t.id && c.kind === 'audio'), at = engine.position;
       const c = cs.find(x => x.id === app.selectedClip) || cs.find(x => at >= x.start && at < x.start + x.duration) || cs.sort((a, b) => a.start - b.start)[0];

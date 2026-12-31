@@ -64,6 +64,11 @@ export function ringSvg(kind, k) {
     <line class="needle" x1="${f1(pt(30, end)[0])}" y1="${f1(pt(30, end)[1])}" x2="${f1(nx)}" y2="${f1(ny)}"/></svg>`;
 }
 
+const FLAT = { 1: 'D♭', 3: 'E♭', 6: 'G♭', 8: 'A♭', 10: 'B♭' };
+/** C, C♯/D♭, D … like the reference key row */
+const noteLabel = i => (FLAT[i] ? `${NOTE_NAMES[i].replace('#', '♯')}/${FLAT[i]}` : NOTE_NAMES[i]);
+/** 1.8.1 scale chips in the reference order (Custom first, then Chromatic) */
+const SCALE_ORDER = [['chromatic', 'Chromatic'], ['major', 'Major'], ['minor', 'Minor'], ['majorPentatonic', 'Major Pentatonic'], ['minorPentatonic', 'Minor Pentatonic']].filter(([v]) => TUNE_SCALES.some(s => s[0] === v));
 const scaleLabel = x => (x.scale === 'chromatic' && x.mask == null ? 'Chromatic' : `${NOTE_NAMES[x.key]} ${(TUNE_SCALES.find(s => s[0] === x.scale)?.[1] || x.scale)}`);
 
 let current = null;
@@ -84,6 +89,7 @@ export function openVocalStyles(trackId = app.selectedTrack) {
   const render = () => {
     const t = T(); if (!t) return s.close();
     const x = tune(), on = x.enabled, sid = tuneStyleId(x), c = STYLE_CATEGORIES.find(q => q.id === cat) || STYLE_CATEGORIES[0];
+    const chrom = x.scale === 'chromatic' && x.mask == null;
     const k = on ? x.strength : 0, styles = VOCAL_STYLES.filter(v => v.cat === c.id), sel = findTuneStyle(sid), corrKnob = !on || sid === 'classic'; // 1.7.9: the Intensity knob is pitch correction — Classic only
     box.innerHTML = `<header class="vs7-head">
         <button class="vs7-trk" data-vstrk aria-label="Track: ${esc(t.name)}">${icon('mic')}<span>${esc(t.name)}</span></button>
@@ -91,19 +97,20 @@ export function openVocalStyles(trackId = app.selectedTrack) {
         <span class="spacer"></span>
         <button class="icon-btn sm vs7-set" data-vsset aria-label="Tune settings" title="LumaTune settings: strength, key, notes, detune, voice range">${icon('sliders')}</button>
         <button class="icon-btn sm" data-vsx aria-label="Close">${icon('x')}</button></header>
-      ${scaleOpen ? `<div class="vs7-pop" role="group" aria-label="Key and scale">
-        <div class="vs7-keys" role="radiogroup" aria-label="Key">${NOTE_NAMES.map((n, i) => `<button class="${i === x.key ? 'on' : ''}" data-vskey="${i}" role="radio" aria-checked="${i === x.key}">${n}</button>`).join('')}</div>
-        <div class="vs7-scales" role="radiogroup" aria-label="Scale">${TUNE_SCALES.map(([v, l]) => `<button class="${v === x.scale && x.mask == null ? 'on' : ''}" data-vsscl="${v}" role="radio" aria-checked="${v === x.scale}">${esc(l)}</button>`).join('')}</div>
-        <button class="chip" data-vslearn>${icon('sparkle')} Learn key from this track</button><small class="muted" data-vsmsg></small></div>` : ''}
+      ${scaleOpen ? `<div class="vs7-pop vs8-pop" role="group" aria-label="Key and scale">
+        <div class="vs7-keys vs8-keys ${chrom ? 'dim' : ''}" role="radiogroup" aria-label="Key${chrom ? ' (not used by Chromatic)' : ''}">${NOTE_NAMES.map((n, i) => `<button class="${i === x.key && !chrom ? 'on' : ''}" data-vskey="${i}" role="radio" aria-checked="${i === x.key}" ${chrom ? 'aria-disabled="true" tabindex="-1"' : ''}>${noteLabel(i)}</button>`).join('')}</div>
+        <div class="vs7-scales vs8-scales" role="radiogroup" aria-label="Scale"><button class="${x.mask != null ? 'on' : ''}" data-vscustom role="radio" aria-checked="${x.mask != null}">${icon('sliders')} Custom</button>${SCALE_ORDER.map(([v, l]) => `<button class="${v === x.scale && x.mask == null ? 'on' : ''}" data-vsscl="${v}" role="radio" aria-checked="${v === x.scale && x.mask == null}">${esc(l)}</button>`).join('')}</div>
+        <button class="vs8-detect" data-vslearn>${icon('sparkle')} AutoDetect Key</button><small class="muted" data-vsmsg></small></div>` : ''}
       ${corrKnob ? `<div class="vs7-knobwrap"><div class="vs7-knob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsknob tabindex="0" role="slider" aria-label="Intensity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k * 100)}" aria-valuetext="${intensityWord(k)}">${ringSvg(c.ring, k)}
         <input type="range" class="sr-range" min="0" max="100" step="1" value="${Math.round(k * 100)}" data-vsk aria-label="Intensity"></div>
         <b class="vs7-word" data-vsword>${on ? intensityWord(k) : 'Off'}</b><small class="vs7-intensity-label">Intensity</small></div>
-` : `<div class="vs7-amt" data-vsamtbox style="--vc:${c.color}">
-        <div class="vs7-amt-head"><b>Intensity</b><output class="vs7-amt-val" data-vsamtval for="vs7amt">${Math.round(x.amount * 100)}%</output></div>
-        <input id="vs7amt" type="range" class="vs7-amt-range" min="1" max="100" step="1" value="${Math.round(x.amount * 100)}" data-vsamt aria-label="${esc(sel?.name || 'Style')} intensity" aria-valuetext="${Math.round(x.amount * 100)} percent" style="--p:${Math.round(x.amount * 100)}%">
-        <div class="vs7-amt-ends small muted"><span>1% · subtle</span><span>100% · full</span></div>
-        <div class="vs7-nocorr" data-vsnocorr><b>No pitch correction</b><small>Only <b>Classic</b> auto-tunes your voice — ${esc(sel?.name || 'this style')} is its own EQ, compression, saturation, de-ess and space, applied at ${Math.round(x.amount * 100)}%.</small></div></div>
+` : `<div class="vs7-knobwrap vs8-amt" data-vsamtbox style="--vc:${c.color}">
+        <div class="vs7-knob vs8-aknob ring-${c.ring} ${on ? '' : 'idle'}" style="--vc:${c.color}" data-vsaknob tabindex="0" role="slider" aria-label="${esc(sel?.name || 'Style')} intensity" aria-valuemin="1" aria-valuemax="100" aria-valuenow="${Math.round(x.amount * 100)}" aria-valuetext="${Math.round(x.amount * 100)} percent">${ringSvg(c.ring, x.amount)}
+          <input id="vs7amt" type="range" class="vs7-amt-range vs8-krange" min="1" max="100" step="1" value="${Math.round(x.amount * 100)}" data-vsamt aria-label="${esc(sel?.name || 'Style')} intensity" aria-valuetext="${Math.round(x.amount * 100)} percent" style="--p:${Math.round(x.amount * 100)}%"></div>
+        <b class="vs7-word" data-vsaword>${intensityWord(x.amount)}</b><small class="vs7-intensity-label">Intensity · <output class="vs7-amt-val" data-vsamtval for="vs7amt">${Math.round(x.amount * 100)}%</output></small>
+        <div class="vs7-nocorr vs8-nocorr" data-vsnocorr><b>No pitch correction</b><small>Only <b>Classic</b> auto-tunes — ${esc(sel?.name || 'this style')} is its own EQ, compression, saturation, de-ess and space at ${Math.round(x.amount * 100)}%.</small></div></div>
 `}
+      <div class="vs8-tip" data-vstip hidden role="status"><span data-vstipl></span><b data-vstipv></b></div>
       <nav class="vs7-tabs" role="tablist">${STYLE_CATEGORIES.map(q => `<button class="${q.id === c.id ? 'on' : ''}" data-vscat="${q.id}" role="tab" aria-selected="${q.id === c.id}">${esc(q.name)}</button>`).join('')}</nav>
       <div class="vs7-styles" role="listbox" aria-label="${esc(c.name)} styles">${styles.map(v => `<button class="vs7-st ${on && v.id === sid ? 'on' : ''}" data-vsstyle="${v.id}" role="option" aria-selected="${on && v.id === sid}" title="${esc(v.desc)}"><span class="vs7-ic">${STYLE_ICONS[v.icon] || icon('tune')}</span><small>${esc(v.name)}</small></button>`).join('')}</div>
       <p class="small muted vs7-desc">${on && sel ? `<b>${esc(sel.name)}</b> — ${esc(sel.desc)}` : 'Pick a style — AutoPitch turns on. Your recording stays dry; the style plays live and in exports.'}</p>`;
@@ -127,7 +134,8 @@ export function openVocalStyles(trackId = app.selectedTrack) {
     if (d.vstrk !== undefined) { const list = audio(); if (list.length < 2) return; return menu(b, list.map(a => ({ label: a.name, icon: a.id === tid ? 'check' : 'mic', action: () => { tid = a.id; app.selectedTrack = a.id; cat = findTuneStyle(tuneStyleId(tune()))?.cat || cat; app.emit('change'); render(); } }))); }
     if (d.vsscale !== undefined) { scaleOpen = !scaleOpen; return render(); }
     if (d.vscat) { cat = d.vscat; return render(); }
-    if (d.vskey !== undefined) { edit('AutoPitch key', x => { x.key = +d.vskey; x.mask = null; }); return render(); }
+    if (d.vskey !== undefined) { edit('AutoPitch key', x => { x.key = +d.vskey; x.mask = null; if (x.scale === 'chromatic') x.scale = 'major'; }); return render(); } // 1.8.1: a key on a Chromatic track switches it to that key's major
+    if (d.vscustom !== undefined) { const m = await import('./tune.js'); m.openTune(t.id); toast('Tap notes on the keyboard to build your own scale', 2200); return; }
     if (d.vsscl) { edit('AutoPitch scale', x => { x.scale = d.vsscl; x.mask = null; }); return render(); }
     if (d.vslearn !== undefined) {
       const msg = $('[data-vsmsg]', box); b.disabled = true; if (msg) msg.textContent = 'Listening to this track…';
@@ -144,17 +152,35 @@ export function openVocalStyles(trackId = app.selectedTrack) {
   });
   // knob: drag up / right = more; arrows; the hidden range input is the accessible / test path
   let drag = null;
-  box.addEventListener('pointerdown', e => { const kn = e.target.closest('[data-vsknob]'); if (!kn) return; e.preventDefault(); drag = { x: e.clientX, y: e.clientY, k0: tune().enabled ? tune().strength : 0, id: e.pointerId }; kn.setPointerCapture?.(e.pointerId); kn.classList.add('drag'); });
-  box.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.id) return; setK(drag.k0 + (e.clientX - drag.x - (e.clientY - drag.y)) / 180); });
-  const end = () => { if (!drag) return; drag = null; gesture = null; $('[data-vsknob]', box)?.classList.remove('drag'); render(); };
+  // 1.8.1: while a knob turns, a bubble above it names what it sets and its value (like the reference)
+  const tip = (show, kind, pct) => {
+    const el = $('[data-vstip]', box); if (!el) return; el.hidden = !show; if (!show) return;
+    $('[data-vstipl]', el).textContent = kind === 'a' ? 'Style Intensity' : 'Pitch Correction Intensity'; $('[data-vstipv]', el).textContent = `${Math.round(pct)}%`;
+    const kn = $(kind === 'a' ? '[data-vsaknob]' : '[data-vsknob]', box); if (kn) { el.style.top = Math.max(0, kn.offsetTop - 34) + 'px'; }
+  };
+  box.addEventListener('pointerdown', e => {
+    const kn = e.target.closest('[data-vsknob],[data-vsaknob]'); if (!kn) return; e.preventDefault();
+    const kind = kn.dataset.vsaknob !== undefined ? 'a' : 'k', x = tune();
+    drag = { kind, x: e.clientX, y: e.clientY, k0: kind === 'a' ? x.amount : x.enabled ? x.strength : 0, id: e.pointerId }; kn.setPointerCapture?.(e.pointerId); kn.classList.add('drag');
+    tip(true, kind, drag.k0 * 100);
+  });
+  box.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return; const v = drag.k0 + (e.clientX - drag.x - (e.clientY - drag.y)) / 180;
+    if (drag.kind === 'a') { const pct = Math.max(1, Math.min(100, Math.round(v * 100))); setAmt(pct); tip(true, 'a', pct); }
+    else { setK(v); tip(true, 'k', Math.max(0, Math.min(1, v)) * 100); }
+  });
+  const end = () => { if (!drag) return; const kind = drag.kind; drag = null; gesture = null; $('[data-vsknob],[data-vsaknob]', box)?.classList.remove('drag'); tip(false); if (kind === 'a') setAmt(Math.round(tune().amount * 100), true); render(); };
   box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
-  box.addEventListener('keydown', e => { if (!e.target.closest('[data-vsknob]')) return; const st = { ArrowUp: 0.02, ArrowRight: 0.02, ArrowDown: -0.02, ArrowLeft: -0.02 }[e.key]; if (!st) return; e.preventDefault(); setK(tune().strength + st, true); });
+  box.addEventListener('keydown', e => {
+    if (e.target.closest('[data-vsaknob]')) { const st = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (!st) return; e.preventDefault(); setAmt(Math.round(tune().amount * 100) + st * 2, true); return; }
+    if (!e.target.closest('[data-vsknob]')) return; const st = { ArrowUp: 0.02, ArrowRight: 0.02, ArrowDown: -0.02, ArrowLeft: -0.02 }[e.key]; if (!st) return; e.preventDefault(); setK(tune().strength + st, true); });
   // 1.8.0 style Intensity (1–100 %) for every non-correcting style: track.tune.amount, one undo step per drag
   const setAmt = (pct, final = false) => {
     const t = T(); if (!t || locked()) return; const v = Math.max(1, Math.min(100, Math.round(+pct || 0)));
     if (gesture !== 'a') { snapshotForUndo('Style intensity'); gesture = 'a'; }
     t.tune = normTune({ ...t.tune, amount: v / 100 }, app.project); changed({ render: false });
     const o = $('[data-vsamtval]', box); if (o) o.textContent = `${v}%`; const r = $('[data-vsamt]', box); if (r) { r.style.setProperty('--p', v + '%'); r.setAttribute('aria-valuetext', `${v} percent`); }
+    const kn = $('[data-vsaknob]', box); if (kn) { const c = STYLE_CATEGORIES.find(q => q.id === cat) || STYLE_CATEGORIES[0], svg = $('svg', kn); if (svg) svg.outerHTML = ringSvg(c.ring, v / 100); kn.setAttribute('aria-valuenow', v); kn.setAttribute('aria-valuetext', `${v} percent`); const w = $('[data-vsaword]', box); if (w) w.textContent = intensityWord(v / 100); }
     if (final) gesture = null;
   };
   box.addEventListener('input', e => { if (e.target.dataset.vsk !== undefined) setK(+e.target.value / 100); if (e.target.dataset.vsamt !== undefined) setAmt(e.target.value); });

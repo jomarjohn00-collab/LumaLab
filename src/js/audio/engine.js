@@ -98,7 +98,7 @@ export class Engine extends EventTarget {
     if (this.ctx) return this.ctx;
     // 1.6.6: 'balanced' by default — 'interactive' asks low-end Android for the smallest buffer (256 frames), which underruns
     // (crackles) as soon as a few effects run; recording stays aligned through the measured latency compensation
-    const o = { latencyHint: opts.latencyHint || 'balanced' };
+    const o = { latencyHint: opts.latencyHint || 'playback' }; // 1.8.1: the underrun-free buffer unless asked otherwise
     if (opts.sampleRate) o.sampleRate = opts.sampleRate;
     this.ctx = new AudioContext(o); this.latencyHint = o.latencyHint;
     await ensureWorklets(this.ctx);

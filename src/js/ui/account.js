@@ -15,7 +15,7 @@ export async function initAuthListener() {
     authSub = await auth.onChange(ev => {
       if (ev === 'PASSWORD_RECOVERY') { recovery = true; go('account'); }
       if (ev === 'SIGNED_IN') { app.emit('signedin'); afterSignInRoute(); }
-      if (ev === 'SIGNED_OUT') app.emit('signedout');
+      if (ev === 'SIGNED_OUT') { rememberUser(null); app.emit('signedout'); }
       if (['SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED'].includes(ev) && app.view === 'account') mountAccount($('#view'));
     });
   } catch (e) { console.warn('auth listener', e); }
@@ -40,8 +40,16 @@ export async function mountAccount(el) {
   el.innerHTML = `<div class="account"><div class="sec-head"><h1>Account</h1></div><div data-body><p class="muted pad">Loading…</p></div></div>`;
   const body = $('[data-body]', el);
   if (!cloudConfigured) { body.innerHTML = localCard + aiCard(); bindAi(body); return; }
+  // 1.8.1 speed: a signed-in user sees their account at once from the last copy on this device (no "Loading…" while the
+  // cloud client loads and the profile is fetched); the live check follows and only re-renders if something changed
+  const cu = cachedUser();
+  if (cu && !recovery && hasSbSession()) {
+    renderSignedIn(el, body, cu);
+    auth.user().then(u => { if (!el.isConnected || app.view !== 'account') return; if (!u || u.id !== cu.id || !!u.email_confirmed_at !== !!cu.email_confirmed_at || u.email !== cu.email) { rememberUser(u); mountAccount(el); } }).catch(() => { });
+    return;
+  }
   let user = null;
-  try { user = await auth.user(); } catch (e) { body.innerHTML = `<section class="card glass"><h2>Can't reach the account service</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-retry>Try again</button></section>`; $('[data-retry]', body).onclick = () => mountAccount(el); return; }
+  try { user = await auth.user(); rememberUser(user); } catch (e) { body.innerHTML = `<section class="card glass"><h2>Can't reach the account service</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-retry>Try again</button></section>`; $('[data-retry]', body).onclick = () => mountAccount(el); return; }
   if (recovery && user) return renderRecovery(el, body);
   if (!user) return renderSignedOut(el, body);
   return renderSignedIn(el, body, user);
@@ -106,8 +114,22 @@ async function renderSignedOut(el, body) {
   };
 }
 
-async function renderSignedIn(el, body, user) {
-  let prof = null; try { prof = await profiles.get(user.id); } catch { /* table missing */ }
+const USER_KEY = 'lumalab.acct.user', profKey = id => `lumalab.acct.prof.${id}`;
+const readJson = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
+const cachedUser = () => { const u = readJson(USER_KEY); return u?.id ? u : null; };
+function rememberUser(u) { try { if (u?.id) localStorage.setItem(USER_KEY, JSON.stringify({ id: u.id, email: u.email || '', email_confirmed_at: u.email_confirmed_at || null })); else localStorage.removeItem(USER_KEY); } catch { /* storage full / private mode */ } }
+const hasSbSession = () => { try { return Object.keys(localStorage).some(k => /^sb-.*-auth-token$/.test(k) && localStorage.getItem(k)); } catch { return false; } };
+async function renderSignedIn(el, body, user, opts = {}) {
+  // 1.8.1: the profile renders from this device's last copy first; the network copy replaces it only when it differs and
+  // you are not typing in the form
+  const cached = readJson(profKey(user.id));
+  const fetchProf = () => profiles.get(user.id).then(p => { try { localStorage.setItem(profKey(user.id), JSON.stringify(p ?? null)); } catch { } return p; });
+  let prof = null;
+  if ('fresh' in opts) prof = opts.fresh;
+  else if (cached) {
+    prof = cached;
+    fetchProf().then(p => { if (!p || JSON.stringify(p) === JSON.stringify(cached) || !body.isConnected || app.view !== 'account' || body.contains(document.activeElement)) return; renderSignedIn(el, body, user, { fresh: p }); }).catch(() => { });
+  } else { try { prof = await fetchProf(); } catch { /* table missing */ } }
   const verified = !!user.email_confirmed_at;
   const has15 = prof && 'visibility' in prof; // the 1.5 database migration adds bio / visibility / invite settings
   body.innerHTML = `${prof && !prof.username ? `<section class="card banner-note"><b>Choose a username</b><p class="small muted">People find and invite you by your @username. Your e-mail is never shown to anyone.</p></section>` : ''}<section class="card glass profile">
@@ -200,7 +222,7 @@ async function renderSignedIn(el, body, user) {
       if (d.dl) { const local = await store.getProject(d.dl); if (local && !(await confirmDlg('Replace the copy on this device?', `“${local.name}” exists on this device. Opening the cloud version replaces it (the current one is kept in Version history).`, { ok: 'Use cloud version' }))) return; if (local) await store.addVersion(local, 'before cloud download'); const p = await cloudProjects.download(d.dl, step); await openProject(p); go('studio'); }
       if (d.rm) { if (!(await confirmDlg('Delete from cloud?', 'The copy on this device is not affected.', { ok: 'Delete', danger: true }))) return; const r = await cloudProjects.remove(d.rm); toast(`Deleted from cloud${r?.removed ? ` (and ${r.removed} audio file${r.removed === 1 ? '' : 's'})` : ''}`); const lp = await store.getProject(d.rm); if (lp?.cloud) { lp.cloud = null; await store.saveProject(lp); if (app.project?.id === lp.id) app.project.cloud = null; } loadCloud(); }
       if (d.acc || d.dec) { b.disabled = true; const res = await shares.respond(d.acc || d.dec, !!d.acc); toast(res === 'already_answered' ? 'You already answered this invitation' : d.acc ? 'Invitation accepted — tap Open on it in Cloud projects' : 'Invitation declined'); loadInv(); loadCloud(); }
-      if (d.out !== undefined || d.outall !== undefined) { await auth.signOut(d.outall !== undefined); toast('Signed out'); mountAccount(el); }
+      if (d.out !== undefined || d.outall !== undefined) { await auth.signOut(d.outall !== undefined); rememberUser(null); toast('Signed out'); mountAccount(el); }
     } catch (err) { toast(err.message); prog.hidden = true; }
   };
 }

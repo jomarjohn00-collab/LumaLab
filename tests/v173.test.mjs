@@ -85,11 +85,11 @@ test('monitoring: own path mic -> preset chain -> master.final (never through th
 test('audio buffer: Auto = low latency only while monitoring, stable playback buffer on the Android app', () => {
   assert.equal(resolveLatencyHint({ latencyHint: 'auto', monitoring: true }), 'interactive');
   assert.equal(resolveLatencyHint({ latencyHint: 'auto', monitoring: false }, { native: true }), 'playback');
-  assert.equal(resolveLatencyHint({ latencyHint: 'auto' }), 'balanced');
+  assert.equal(resolveLatencyHint({ latencyHint: 'auto' }), 'playback'); // 1.8.1: 'playback' in browsers too
   assert.equal(resolveLatencyHint({ latencyHint: 'auto', monitoring: true }, { btOutput: true }), 'playback', 'Bluetooth: bigger buffer');
-  assert.equal(resolveLatencyHint({ latencyHint: 'auto', monitoring: true, monitorLowLatency: false }), 'balanced');
+  assert.equal(resolveLatencyHint({ latencyHint: 'auto', monitoring: true, monitorLowLatency: false }), 'playback');
   assert.equal(resolveLatencyHint({ latencyHint: 'playback', monitoring: true }), 'playback', 'a fixed choice is respected');
-  assert.equal(resolveLatencyHint({}), 'balanced');
+  assert.equal(resolveLatencyHint({}), 'playback');
   assert.ok(read('src/js/state.js').includes("latencyHint: 'auto'"));
 });
 

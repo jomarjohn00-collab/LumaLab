@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.8.1 — 2026-12-31
+
+LumaLab Studio 1.8.1 — a **Loop Library** in your song's key and tempo, a redesigned **Vocal Styles** knob with a value bubble and key picker, **AutoPitch Settings** (Harmony Mix, Algorithm), a redesigned **mixer**, more crackle fixes and a **faster** app (about half the startup JavaScript, far smoother pinch-zoom).
+
+### Added — Loop Library
+- Studio → **Add track → Loop Library**, or **Track tools → Loop Library**: 17 loops in four packs — Drums (6), Bass (4), Chords (4), Melody (3). Each is made by LumaLab's own instruments in the **project's key, scale and tempo** (nothing is downloaded or time-stretched); drums are 2 bars and work in any key, the others are 4 bars.
+- Tap ▶ to **preview** (a seamless loop with a short fade in / out; it stops the song and any other preview). Tap **+** to add it on a **new track at the bar under the centre line as a looping clip** (two repeats to start), coloured like a beat (amber) or a layer (violet) track. One undo step; saved with the project.
+- Loops are made seamless: whatever rings past the loop end is folded back onto the start, then the loop is set to a −6 dBFS peak for mix headroom.
+
+### Changed — Vocal Styles, AutoPitch, mixer
+- **Vocal Styles:** every style now uses the big ring knob — Classic for its pitch-correction strength, every other style for its 1–100 % Intensity (no pitch correction outside Classic, as in 1.8.0). While the knob turns, a **bubble** above it shows "Style Intensity" or "Pitch Correction Intensity" and the value.
+- **Key picker** (tap the key / scale button): a scrolling row of all 12 keys, scales (Custom, Major, Minor, Major Pentatonic, …) and **AutoDetect Key**, which listens to the track and sets its key. Picking a key on a Chromatic track switches it to that key's major.
+- **AutoPitch Settings** card at the top of LumaTune: **Harmony Mix** (0–100 %, how loud the harmony voices of Duet, Choir, Third and harmony styles are) and **Algorithm** — Original (as before), Smooth (slower, glidier retune that keeps vibrato) or Hard (instant snap). Both are saved in the track's Tune (`track.tune.harmonyMix`, `track.tune.algorithm`) and never touch its effects; the defaults leave 1.8.0 projects sounding exactly the same.
+- **Mixer:** each track is a card in its own colour with number, name, Fx chip, an M | S pill, menu, volume and a pan knob (double-tap to centre); then **AutoMix**, **Mastering** with an on / off switch, and the master volume, meters and loudness.
+- Every new control is at least 44 px tall / wide.
+
+### Fixed — crackle
+- **Video import** (MP4 / MOV / WebM captured in real time) now records on the **audio thread** with an AudioWorklet instead of a main-thread ScriptProcessor, which dropped blocks and glitched playback whenever the screen was busy. No ScriptProcessor is left anywhere in the app.
+- The large, underrun-free **'playback' audio buffer is now the default in browsers too** (it already was in the Android app); live monitoring still uses the small buffer so you hear yourself without an echo.
+- Level meters update at about **30 fps** and no longer force a layout every frame to find themselves.
+- New **offline click test**: an edited session (clips split at non-zero samples, mid-cycle clip edges, an overlapping take, a looped slice, a mute toggle, a volume ramp) rendered through the real export path with Tune, FX and Master each on and off — **0 clicks in all 8 combinations**, nothing over the −0.3 dBFS ceiling; a control render with a 1.5 ms dropout is caught.
+
+### Faster
+- **Startup JavaScript 1071 KB → about 585 KB:** a minified build with `modulepreload`, the studio loaded on demand (and prefetched while idle), Account drawn from its cached profile, and a WebP Home logo.
+- **Pinch-zoom:** the timeline previews the zoom with a GPU transform and lays out once at the end, the ruler is positioned by one CSS variable, follow-scroll uses cached sizes and the timeline's layout / paint is contained — janky frames while pinch-zooming during playback went from **35–41 % to about 6 %** (4× CPU throttling, 8 tracks).
+
+### Tests
+- `tests/e2e/v181.py` (412 × 915 phone): the 8-combination click suite + control, Loop Library preview and add (looping clip on a new track, undo), Vocal Styles knob + bubble, key picker + AutoDetect Key, AutoPitch Settings saved in `track.tune`, the mixer cards and switches, the centre playhead (0 px drift while playing), no overflow, screenshots.
+- `tests/v181.test.mjs`: Loop Library catalogue, key / scale handling and seamless wrap, AutoPitch Settings model, click detector, no ScriptProcessor, speed wiring, reference screens, palette / 44 px rules, version.
+- `tests/e2e/perf181.py`: the speed measurement used above.
+
 ## 1.8.0 — 2026-12-31
 
 LumaLab Studio 1.8.0 — a **1–100 % Intensity slider** for every vocal style that is not auto-tune, and a sound-quality pass: **no more crackle, "crack" or sped-up jumps** in playback, styles and effects, with every effect measured by offline renders.

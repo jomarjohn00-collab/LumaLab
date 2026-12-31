@@ -94,6 +94,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v180.py
       - name: v1.8.0 audio QA (44.1 + 48 kHz offline renders of every vocal style at 100/70/1 %, every effect, every master, AutoPitch on/off — no NaN, ≤ 0 dBFS, right length + pitch, no clicks, no unreported latency, each changes the sound)
         run: SHOTS=shots python tests/e2e/v180_audio.py
+      - name: v1.8.1 checks (offline click suite — Tune / FX / Master on+off, 0 clicks; Loop Library preview + add + undo; Vocal Styles knob + bubble; key picker + AutoDetect; AutoPitch Settings; mixer; centre playhead 0 px drift)
+        run: SHOTS=shots python tests/e2e/v181.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

@@ -19,6 +19,34 @@ for (const f of files.filter(f => f.endsWith('.js'))) {
   }
 }
 if (bad) process.exit(1);
+// 1.8.1 speed: minify every first-party JS / CSS file in place (module paths, exports and import specifiers are kept, so
+// every module stays its own file and the app — and the browser tests that import single modules — work unchanged), and
+// preload Home's whole static import graph so the browser fetches it in parallel instead of discovering it level by level
+const minify = process.env.LUMALAB_NO_MINIFY !== '1';
+let bytesIn = 0, bytesOut = 0;
+if (minify) {
+  const { transformSync } = await import('esbuild');
+  for (const f of files) {
+    const rel = relative(dist, f).split('\\').join('/');
+    if (rel.startsWith('vendor/') || !(f.endsWith('.js') || f.endsWith('.css'))) continue;
+    const code = readFileSync(f, 'utf8'); bytesIn += Buffer.byteLength(code);
+    try {
+      const out = transformSync(code, { loader: f.endsWith('.css') ? 'css' : 'js', minify: true, target: 'esnext', legalComments: 'none', charset: 'utf8' }).code;
+      writeFileSync(f, out); bytesOut += Buffer.byteLength(out);
+    } catch (e) { console.error(`✗ minify ${rel}: ${e.message}`); process.exit(1); }
+  }
+}
+const graph = new Set();
+const walkImports = f => {
+  if (graph.has(f)) return; graph.add(f);
+  const code = readFileSync(f, 'utf8');
+  for (const m of code.matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^'"()]*?from\s*)?['"](\.[^'"]+)['"]/g)) { const t = resolve(dirname(f), m[1]); if (existsSync(t) && t.endsWith('.js')) walkImports(t); }
+};
+walkImports(join(dist, 'js', 'main.js'));
+const preload = [...graph].map(f => `  <link rel="modulepreload" href="${relative(dist, f).split('\\').join('/')}">`).join('\n');
+const idx = join(dist, 'index.html');
+writeFileSync(idx, readFileSync(idx, 'utf8').replace(/  <link rel="modulepreload" href="js\/main\.js">/, preload));
+console.log(minify ? `Minified JS/CSS: ${Math.round(bytesIn / 1024)} KB → ${Math.round(bytesOut / 1024)} KB · modulepreload: ${graph.size} modules` : `Not minified (LUMALAB_NO_MINIFY=1) · modulepreload: ${graph.size} modules`);
 // public runtime config from the environment (CI repository variables); refuses anything that looks like a secret key
 const env = process.env, cfg = { SUPABASE_URL: env.SUPABASE_URL || '', SUPABASE_ANON_KEY: env.SUPABASE_ANON_KEY || '', AI_FUNCTION: env.AI_FUNCTION || 'ai-assistant', PUBLIC_URL: env.PUBLIC_URL || '' };
 if (cfg.SUPABASE_URL && !/^https:\/\//.test(cfg.SUPABASE_URL)) { console.error('✗ SUPABASE_URL must start with https://'); process.exit(1); }

@@ -7,6 +7,7 @@
 // Nothing about the picture is kept: LumaLab has no video editor.
 import { extractMp4Audio, blobReader, MediaError } from '../dsp/mp4demux.js';
 import { validateMedia, memoryLimits, checkDuration, pcmBytes } from '../model/media.js';
+import { ensureWorklets } from './effects.js';
 
 const fail = (code, msg) => new MediaError(code, msg);
 const copyBuf = u8 => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
@@ -73,10 +74,10 @@ export function captureWithMediaElement(file, ctx, { onProgress = () => { }, sig
     el.preload = 'auto'; el.playsInline = true; el.setAttribute('playsinline', ''); el.muted = false; el.volume = 1;
     el.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-10px;top:-10px';
     document.body.appendChild(el);
-    let src = null, proc = null, sink = null, finished = false, timer = 0, chunks = [[], []], frames = 0, heard = false;
+    let src = null, proc = null, sink = null, captureDone = false, captureDoneCb = null, finished = false, timer = 0, chunks = [[], []], frames = 0, heard = false;
     const cleanup = () => {
       clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
-      try { el.pause(); } catch { } try { proc && (proc.onaudioprocess = null); src?.disconnect(); proc?.disconnect(); sink?.disconnect(); } catch { }
+      try { el.pause(); } catch { } try { proc && (proc.port.onmessage = null); src?.disconnect(); proc?.disconnect(); sink?.disconnect(); } catch { }
       el.removeAttribute('src'); el.load?.(); el.remove(); URL.revokeObjectURL(url);
     };
     const done = (err, val) => { if (finished) return; finished = true; cleanup(); err ? reject(err) : resolve(val); };
@@ -91,16 +92,22 @@ export function captureWithMediaElement(file, ctx, { onProgress = () => { }, sig
       if (el.audioTracks && el.audioTracks.length === 0) return done(fail('no-audio', 'This video has no audio track'));
       if (el.mozHasAudio === false) return done(fail('no-audio', 'This video has no audio track'));
       try {
+        // 1.8.1: captured on the audio thread by the AudioWorklet recorder (no main-thread ScriptProcessor, which
+        // glitched playback and dropped blocks whenever the UI was busy)
+        await ensureWorklets(ctx);
         src = ctx.createMediaElementSource(el);
-        proc = ctx.createScriptProcessor(4096, 2, 2);
+        proc = new AudioWorkletNode(ctx, 'lumalab-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers', processorOptions: { channels: 2 } });
         sink = ctx.createGain(); sink.gain.value = 0; // runs the processor without making a sound
-        proc.onaudioprocess = e => {
-          if (el.paused && !el.ended) return;
-          for (let c = 0; c < 2; c++) chunks[c].push(new Float32Array(e.inputBuffer.getChannelData(Math.min(c, e.inputBuffer.numberOfChannels - 1))));
-          frames += e.inputBuffer.length;
-          if (!heard) { const d = chunks[0][chunks[0].length - 1]; for (let i = 0; i < d.length; i += 16) if (d[i] !== 0) { heard = true; break; } }
+        proc.port.onmessage = e => {
+          const d = e.data || {};
+          if (d.done) { captureDone = true; captureDoneCb?.(); return; }
+          if (!d.data) return;
+          for (let c = 0; c < 2; c++) chunks[c].push(d.data[Math.min(c, d.data.length - 1)].subarray(0, d.n));
+          frames += d.n;
+          if (!heard) { const x = d.data[0]; for (let i = 0; i < d.n; i += 16) if (x[i] !== 0) { heard = true; break; } }
           if (pcmBytes(frames / ctx.sampleRate, ctx.sampleRate, 2) > limits.wholeFileBytes * 4) done(fail('too-long', checkDuration(limits.maxMinutes * 60 + 1, limits)));
         };
+        proc.port.postMessage({ cmd: 'start', at: ctx.currentTime });
         src.connect(proc); proc.connect(sink); sink.connect(ctx.destination);
         if (ctx.state !== 'running') await ctx.resume().catch(() => { });
         await el.play();
@@ -108,14 +115,15 @@ export function captureWithMediaElement(file, ctx, { onProgress = () => { }, sig
       // no-audio check: after 3 s of playback, nothing decoded and the browser says no audio bytes
       setTimeout(() => { if (!finished && !heard && el.webkitAudioDecodedByteCount === 0) done(fail('no-audio', 'This video has no audio track')); }, 3000);
       el.ontimeupdate = () => { if (Number.isFinite(dur) && dur > 0) onProgress(Math.min(0.99, el.currentTime / dur), 'Reading audio (real time)'); };
-      el.onended = () => setTimeout(() => {
+      el.onended = () => { try { proc.port.postMessage({ cmd: 'stop', at: ctx.currentTime + 0.05 }); } catch { } let fin = false; const finish = () => { if (fin) return; fin = true; assemble(); }; captureDoneCb = finish; setTimeout(finish, 700); };
+      const assemble = () => {
         if (!frames) return done(fail('no-audio', 'This video has no audio track'));
         const n = Number.isFinite(dur) ? Math.min(frames, Math.ceil(dur * ctx.sampleRate)) : frames;
         const buf = ctx.createBuffer(2, n, ctx.sampleRate);
         for (let c = 0; c < 2; c++) { const out = buf.getChannelData(c); let o = 0; for (const ch of chunks[c]) { if (o >= n) break; out.set(ch.subarray(0, n - o), o); o += ch.length; } }
         chunks = [[], []];
         done(null, { buffer: buf });
-      }, 250);
+      };
     };
     el.src = url;
   });
