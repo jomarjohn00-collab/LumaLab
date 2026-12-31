@@ -41,7 +41,10 @@ let dock = null, stripOpen = null;
 const headPref = () => app.settings.trackHeader || (innerWidth < 700 ? 'compact' : 'wide');
 const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
-const padW = () => Math.max(0, Math.round((($('#st-main', root)?.clientWidth || innerWidth) / 2) - headW()));
+// 1.8.1: #st-main's width is cached (kept current by the studio ResizeObserver) so per-frame code never forces a layout
+let mainW = 0, renderGen = 0, tlInnerW = 0, tlPos = -1; // tlPos: last scrollLeft we wrote / saw (no read-after-write)
+const mainWidth = () => mainW || (mainW = $('#st-main', root)?.clientWidth || innerWidth);
+const padW = () => Math.max(0, Math.round((mainWidth() / 2) - headW()));
 const pps = () => app.settings.zoom;
 // 1.7.8: the timeline grows while playback / recording runs past its end, so the song keeps scrolling under the line
 let extraDur = 0, stRO = null;
@@ -56,7 +59,7 @@ const PROJECT_EDIT_ACTS = new Set(['rename', 'bpm', 'sig', 'key', 'masterfx', 'm
 const typeIcon = t => ({ audio: 'mic', drums: 'drums', synth: 'keys', bass: 'bass' }[t] || 'mic');
 
 export function mountStudio(container) {
-  root = container; extraDur = 0; headMode = headPref() === 'compact' ? 'compact' : 'wide';
+  root = container; extraDur = 0; mainW = 0; headMode = headPref() === 'compact' ? 'compact' : 'wide';
   initDock({ root, refresh: () => refreshStudio(), renderDock: () => renderDock(), setDock: id => setDock(id), repaintClip, openPianoRoll, openKeyboard, openDrumEditor, openFx: id => openPresets(id) });
   if (!app.project) {
     root.innerHTML = `<div class="empty-state glass"><div class="logo-mark big"></div><h2>No project open</h2><p class="muted">Start a new session or open one from Projects.</p><button class="btn primary" data-new>${icon('plus')} New project</button></div>`;
@@ -168,7 +171,7 @@ export function mountStudio(container) {
   const stMain = $('#st-main', root); let lastW = stMain?.clientWidth || 0, roT = 0;
   if (stMain && typeof ResizeObserver !== 'undefined') {
     stRO = new ResizeObserver(() => {
-      const w = stMain.clientWidth; if (!w || w === lastW) return; lastW = w;
+      const w = stMain.clientWidth; if (!w || w === lastW) return; lastW = w; mainW = w;
       const ph = $('#playhead', root); if (ph) pinLine(ph);
       clearTimeout(roT); roT = setTimeout(() => { if (mode === 'tracks' && root?.isConnected && $('#tl', root)) { renderMain(); placePlayhead(); } }, 60);
     });
@@ -253,6 +256,7 @@ export function refreshStudio() {
 
 function renderMain() {
   const main = $('#st-main', root);
+  renderGen++; mainW = main?.clientWidth || 0; pz = null; // 1.8.1: one layout read per render, cached for per-frame code
   main.classList.toggle('alt-view', mode === 'lyrics' || mode === 'project');
   $('.studio', root)?.classList.toggle('mode-lyrics', mode === 'lyrics');
   if (mode === 'mixer') return renderMixer(main);
@@ -262,8 +266,9 @@ function renderMain() {
   const dur = tlDur(p);
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
+  tlInnerW = HW + PW + W; tlPos = -1;
   main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
-    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px">${rulerHtml(p, dur)}${p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * pps()}px;width:${(p.loop.end - p.loop.start) * pps()}px"></div>` : ''}</div></div>
+    <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px;--bpx:${secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * pps()}px" data-dens="${rulerDensity(p, dur, pps())}">${rulerHtml(p, dur)}${loopHtml(p, pps())}</div></div>
     ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
   </div></div><div class="tl-playhead tl-line" id="playhead" aria-hidden="true"></div>`;
@@ -277,15 +282,24 @@ function renderMain() {
   if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+</b> to add a vocal, beat, instrument or imported song — or hit record.</div>`;
 }
 
+/** 1.8.1: the ruler's bars are placed with one CSS variable (--bpx, the bar width in px), so zooming only sets that
+ * variable — the ruler is rebuilt only when its density (labels every 1/2/4 bars, beat ticks) or length changes */
+const rulerDensity = (p, dur, z) => { const px = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * z; return `${px < 28 ? 4 : px < 56 ? 2 : 1}|${px > 90 ? 1 : 0}|${Math.ceil(dur)}|${p.beatsPerBar}`; };
 function rulerHtml(p, dur) {
   const bar = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit), px = bar * pps();
   const every = px < 28 ? 4 : px < 56 ? 2 : 1;
   let s = '';
-  for (let i = 0; i * bar < dur; i++) {
-    const beats = px > 90 ? Array.from({ length: p.beatsPerBar - 1 }, (_, b) => `<i style="left:${((b + 1) / p.beatsPerBar) * 100}%"></i>`).join('') : '';
-    s += `<div class="bar" style="left:${i * px}px;width:${px}px">${i % every === 0 ? `<span>${i + 1}</span>` : ''}${beats}</div>`;
-  }
+  const beats = px > 90 ? Array.from({ length: p.beatsPerBar - 1 }, (_, b) => `<i style="left:${((b + 1) / p.beatsPerBar) * 100}%"></i>`).join('') : '';
+  for (let i = 0; i * bar < dur; i++) s += `<div class="bar" style="left:calc(var(--bpx) * ${i});width:var(--bpx)">${i % every === 0 ? `<span>${i + 1}</span>` : ''}${beats}</div>`;
   return s;
+}
+const loopHtml = (p, z) => (p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * z}px;width:${(p.loop.end - p.loop.start) * z}px"></div>` : '');
+/** write the ruler for zoom z: only the bar-width variable when the density is unchanged */
+function paintRuler(ticks, p, dur, z) {
+  const d = rulerDensity(p, dur, z), bpx = secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * z;
+  ticks.style.setProperty('--bpx', bpx + 'px');
+  if (ticks.dataset.dens !== d) { ticks.dataset.dens = d; ticks.innerHTML = rulerHtml(p, dur) + loopHtml(p, z); return; }
+  const lr = ticks.querySelector('.loop-region'); if (lr && p.loop?.end > p.loop?.start) { lr.style.left = p.loop.start * z + 'px'; lr.style.width = (p.loop.end - p.loop.start) * z + 'px'; }
 }
 
 function rowHtml(t, W, idx = 0) {
@@ -370,30 +384,39 @@ function drawClipOverlay(cv, c) {
   g.restore();
 }
 
+const setTime = (() => { let last = ''; return v => { const s = fmtTime(v); if (s === last && s) return; const tm = $('#st-time', root); if (tm) { tm.textContent = s; last = s; } }; })();
 function placePlayhead() {
   if (mode === 'lyrics') { drawLyricsRuler(); lyricsAutoScroll(recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position, engine.playing || recorder.state === 'recording'); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(engine.position); }
   const ph = $('#playhead', root); if (!ph) return;
-  if (app.selectedClip) placeClipbar();
   const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
+  if (pz) { pinLine(ph); previewPaint(); setTime(engine.playing || recorder.state !== 'idle' ? t : (pz.s ?? 0) / pps()); return; } // 1.8.1 pinch preview
   const tl0 = $('#tl', root);
   if (!followScroll && tl0 && (engine.playing || recorder.state !== 'idle')) {
     // 1.7.6: the fingers are scrubbing during playback — the centre line never moves; it shows the time under it,
     // and playback seeks there when the swipe settles
-    const at = Math.max(0, tl0.scrollLeft / pps());
-    pinLine(ph); const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(at);
+    const at = Math.max(0, (tlPos >= 0 ? tlPos : tl0.scrollLeft) / pps());
+    pinLine(ph); setTime(at);
+    if (app.selectedClip) placeClipbar();
     return;
   }
   pinLine(ph);
-  const tm = $('#st-time', root); if (tm) tm.textContent = fmtTime(t);
+  // 1.8.1: the scroll is written first (while layout is still clean), then the time label and the clip bar — so a
+  // frame costs at most one layout instead of a forced layout after every text change
   if (followScroll) {
     // fixed centre playhead: once the playhead reaches the middle of the lanes it stays there and the timeline
     // scrolls underneath it (before that, near the start, it moves from the left edge as usual)
-    const tl = $('#tl', root); if (!tl) return;
-    // centre of the whole screen, not of the lanes beside the track headers
-    const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
-    if (target > tl.scrollWidth - tl.clientWidth - 2) { extraDur = t + 60; applyZoom(tl, pps(), target); return; } // past the end: grow the timeline
-    if (Math.abs(tl.scrollLeft - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; }
+    const tl = tl0;
+    if (tl) {
+      // centre of the whole screen, not of the lanes beside the track headers
+      const target = Math.max(0, t * pps()); // padding puts time t exactly under the centre when scrollLeft = t * pps
+      const maxScroll = tlInnerW ? tlInnerW - mainWidth() : tl.scrollWidth - tl.clientWidth; // 1.8.1: cached sizes, no forced layout per frame
+      if (target > maxScroll - 2) { extraDur = t + 60; setTime(t); applyZoom(tl, pps(), target); return; } // past the end: grow the timeline
+      if (tlPos < 0) tlPos = tl.scrollLeft;
+      if (Math.abs(tlPos - target) > 0.5) { autoScrolling = true; ignoreScrollUntil = performance.now() + 60; tl.scrollLeft = target; tlPos = target; }
+    }
   }
+  setTime(t);
+  if (app.selectedClip) placeClipbar();
 }
 
 /* ---------- timeline interaction ---------- */
@@ -407,7 +430,7 @@ function bindTimeline(tl) {
     ticks.addEventListener('pointerup', () => ticks.removeEventListener('pointermove', mv), { once: true });
   });
   tl.addEventListener('pointerdown', onClipPointer);
-  tl.addEventListener('scroll', () => placeClipbar(), { passive: true });
+  tl.addEventListener('scroll', () => { tlPos = tl.scrollLeft; placeClipbar(); }, { passive: true });
   bindPinch(tl);
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
@@ -470,7 +493,7 @@ function updateHeaderMode(tl) {
   headMode = m;
   const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
   inner.classList.toggle('compact-head', m === 'compact');
-  inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px';
+  inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
   placePlayhead(); placeClipbar();
 }
 
@@ -483,22 +506,24 @@ function updateHeaderMode(tl) {
 const laneOrigin = tl => tl.getBoundingClientRect().left + headW() + padW();
 function timelineWidth(z) {
   const p = app.project, dur = tlDur(p);
-  return { dur, W: Math.ceil(dur * z + ($('#st-main', root)?.clientWidth || innerWidth) / 2) };
+  return { dur, W: Math.ceil(dur * z + mainWidth() / 2) };
 }
 /** fast zoom: reposition everything for `z` and set the scroll; no rebuild */
 function applyZoom(tl, z, scrollLeft) {
   const p = app.project, inner = tl.firstElementChild; if (!p || !inner) return;
   app.settings.zoom = z = clampZoom(z);
   const { dur, W } = timelineWidth(z), HW = headW(), PW = padW();
-  inner.style.width = (HW + PW + W) + 'px';
+  inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
   const ticks = $('.tl-ticks', inner);
-  if (ticks) { ticks.style.width = W + 'px'; ticks.innerHTML = rulerHtml(p, dur) + (p.loop?.end > p.loop?.start ? `<div class="loop-region ${p.loop.on ? 'on' : ''}" style="left:${p.loop.start * z}px;width:${(p.loop.end - p.loop.start) * z}px"></div>` : ''); }
-  for (const lane of $$('.tl-lane', inner)) lane.style.width = W + 'px';
+  if (ticks) { ticks.style.width = W + 'px'; paintRuler(ticks, p, dur, z); }
+  // 1.8.1: write-only pass (no layout reads between writes); node lists cached per render
+  const cache = inner._zc && inner._zc.gen === renderGen ? inner._zc : (inner._zc = { gen: renderGen, lanes: $$('.tl-lane', inner), clips: $$('.clip[data-clip-id]', inner) });
+  const wpx = W + 'px'; for (const lane of cache.lanes) if (lane.style.width !== wpx) lane.style.width = wpx;
   const byId = new Map(p.clips.map(c => [c.id, c]));
-  for (const n of $$('.clip[data-clip-id]', inner)) { const c = byId.get(n.dataset.clipId); if (!c) continue; n.style.left = c.start * z + 'px'; n.style.width = Math.max(4, c.duration * z) + 'px'; }
+  for (const n of cache.clips) { const c = byId.get(n.dataset.clipId); if (!c) continue; n.style.left = c.start * z + 'px'; n.style.width = Math.max(4, c.duration * z) + 'px'; }
   if (live?.el) { live.el.style.left = live.from * z + 'px'; live.el.style.width = Math.max(2, (live.pos - live.from) * z) + 'px'; }
   ignoreScrollUntil = performance.now() + 80; autoScrolling = true;
-  tl.scrollLeft = scrollLeft;
+  tl.scrollLeft = scrollLeft; tlPos = Math.max(0, Math.min(scrollLeft, tlInnerW - mainWidth()));
   // stopped: the playhead line stays in the centre of the screen and its time is whatever is under it (the 1.6.2
   // scrub rule); playing / recording: the playhead keeps the song position and the view stays where the fingers put it
   if (!engine.playing && recorder.state === 'idle') { engine.pos = Math.max(0, tl.scrollLeft / z); engine.dispatchEvent(new Event('transport')); }
@@ -507,6 +532,32 @@ function applyZoom(tl, z, scrollLeft) {
 }
 let zoomRedrawT = 0;
 const settleZoom = (delay = 140) => { clearTimeout(zoomRedrawT); zoomRedrawT = setTimeout(() => { if (pinching) return; app.saveSettings({ zoom: app.settings.zoom }); if (mode === 'tracks' && $('#tl', root)) renderMain(); }, delay); };
+
+/* 1.8.1 pinch preview: while two fingers are down nothing is laid out again — the ruler and the lanes get one GPU
+ * transform (translate + scaleX around the lane origin) that shows exactly what the new zoom and scroll will be. The real
+ * layout happens once, when the fingers lift (then the waveforms are redrawn as before). The centre line is not in the
+ * scrolling content, so it cannot move. */
+let pz = null;
+function previewBegin(tl) {
+  const inner = tl.firstElementChild; if (!inner) return null;
+  pz = { tl, s0: tlPos >= 0 ? tlPos : tl.scrollLeft, z0: pps(), s: null, els: [$('.tl-ticks', inner), ...$$('.tl-lane', inner)].filter(Boolean) };
+  for (const e of pz.els) { e.style.transformOrigin = '0 0'; e.style.willChange = 'transform'; }
+  return pz;
+}
+function previewPaint() {
+  if (!pz) return; const z = pps(), r = z / pz.z0, busy = engine.playing || recorder.state === 'recording';
+  // playing / recording: the song keeps following the audio clock under the line; stopped: where the fingers put it
+  const t = recorder.state === 'recording' ? live?.pos ?? engine.position : engine.position;
+  const s = busy && followScroll ? Math.max(0, t * z) : (pz.s ?? pz.s0);
+  pz.s = s;
+  const tf = `translate3d(${(pz.s0 - s).toFixed(2)}px,0,0) scaleX(${r.toFixed(5)})`;
+  for (const e of pz.els) e.style.transform = tf;
+}
+function previewEnd() {
+  if (!pz) return; const { tl, els } = pz, z = pps(), s = pz.s ?? pz.s0; pz = null;
+  for (const e of els) { e.style.transform = ''; e.style.willChange = ''; e.style.transformOrigin = ''; }
+  applyZoom(tl, z, s);
+}
 
 function bindPinch(tl) {
   const touches = new Map(); let start = null, frame = 0, next = null;
@@ -520,6 +571,7 @@ function bindPinch(tl) {
     const rec = recorder.state === 'recording', at = engine.playing || rec ? (rec ? live?.pos ?? engine.position : engine.position) : Math.max(0, tl.scrollLeft / z);
     const anchorOnLine = { anchorX: origin, anchorTime: Math.max(0, at) };
     start = { dist: pinchDistance(a, b), zoom: z, ...anchorOnLine, origin, live: false };
+    previewBegin(tl);
   };
   tl.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
@@ -535,11 +587,11 @@ function bindPinch(tl) {
     if (!start.live && !isPinching(start.dist, dist)) return; // both fingers moving together = no pan, nothing happens
     start.live = true;
     next = pinchStep({ startZoom: start.zoom, startDist: start.dist, dist, anchorX: start.anchorX, anchorTime: start.anchorTime, laneOrigin: start.origin });
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (next) applyZoom(tl, next.zoom, next.scrollLeft); });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!next) return; if (pz) { app.settings.zoom = clampZoom(next.zoom); pz.s = next.scrollLeft; previewPaint(); } else applyZoom(tl, next.zoom, next.scrollLeft); });
   }, { capture: true, passive: false });
   const end = e => {
     if (!touches.delete(e.pointerId)) return;
-    if (touches.size < 2 && start) { start = null; tl.firstElementChild?.classList.remove('pinching'); setTimeout(() => { pinching = touches.size >= 2; settleZoom(0); }, 0); }
+    if (touches.size < 2 && start) { start = null; if (frame) { cancelAnimationFrame(frame); frame = 0; } if (next && pz) { app.settings.zoom = clampZoom(next.zoom); pz.s = next.scrollLeft; } next = null; if (pz) previewPaint(); previewEnd(); tl.firstElementChild?.classList.remove('pinching'); setTimeout(() => { pinching = touches.size >= 2; settleZoom(0); }, 0); }
     if (!touches.size) pinching = false;
   };
   tl.addEventListener('pointerup', end, true); tl.addEventListener('pointercancel', end, true);

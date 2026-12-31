@@ -1,0 +1,9 @@
+/* LumaLab 1.8.1 */
+
+/* ---------- speed: keep timeline layout / paint work inside the timeline ---------- */
+#tl { contain: layout paint; }
+.tl-row { contain: layout style; }
+.tl-lane { contain: layout style; }
+.clip { contain: layout paint style; }
+.tl-ticks .bar { contain: layout style; }
+.tl-inner.pinching .clip canvas { will-change: transform; }
