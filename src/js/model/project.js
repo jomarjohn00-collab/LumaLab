@@ -30,7 +30,8 @@ let trackAuthor = null;
 export const setTrackAuthor = id => { trackAuthor = id || null; };
 
 /** 1.7.2 studio look: vocals/audio lavender, beats teal, keys lilac, bass amber — a shade no other track uses yet */
-export const TYPE_COLORS = { audio: ['#a59bff', '#c4bcff', '#8f86f5', '#b8a8ff', '#9d8cff', '#7f74e8'], drums: ['#4fd8b4', '#3cc7c2', '#6fe3a7', '#2fb7a0'], synth: ['#d39bff', '#ff9bd6', '#c88bff', '#e7a6ff'], bass: ['#ffb86b', '#ffd36b', '#ff9b7a'] };
+// 1.7.8 studio palette: main vocal teal, layers violet, ad-libs lime; beats amber
+export const TYPE_COLORS = { audio: ['#2dd4bf', '#7c6cff', '#a3e635', '#5eead4', '#a59bff', '#bef264'], drums: ['#f5a524', '#fbbf24', '#f59e0b', '#fcd34d'], synth: ['#d39bff', '#ff9bd6', '#c88bff', '#e7a6ff'], bass: ['#ffb86b', '#ffd36b', '#ff9b7a'] };
 export function typeColor(project, type) {
   const used = new Set((project?.tracks || []).map(t => t.color));
   return [...(TYPE_COLORS[type] || TYPE_COLORS.audio), ...TRACK_COLORS].find(c => !used.has(c)) || null;
@@ -42,6 +43,8 @@ export function createTrack(project, type = 'audio', name) {
     color: typeColor(project, type) || TRACK_COLORS[n % TRACK_COLORS.length], volume: 0.8, pan: 0, mute: false, solo: false, fx: [], fxPreset: '',
     instrument: type === 'bass' ? 'sub' : type === 'synth' ? 'lead' : undefined,
   };
+  // 1.7.8: every new track starts with Tune in Classic (switched off until the AutoPitch dot / Tune panel turns it on)
+  t.tune = { enabled: false, mode: 'classic', style: null, strength: 0.85, key: Number(project.key) || 0, scale: project.scale && project.scale !== 'chromatic' ? project.scale : 'major', mask: null, detune: 0, range: 'auto' };
   if (trackAuthor) t.createdBy = trackAuthor;
   project.tracks.push(t);
   return t;

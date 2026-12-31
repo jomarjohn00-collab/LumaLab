@@ -65,7 +65,7 @@ async def main():
         more = page.locator('[data-clip=more]')
         if await more.count():
             await more.first.click(); await page.wait_for_selector('.clipmenu')
-            await page.click('.clipmenu [data-cm=stretch]'); await page.wait_for_selector('.cm-speed')
+            await page.click('.clipmenu [data-cm=speed]'); await page.wait_for_selector('.cm-speed')  # 1.7.8: Timestretch is the Speed row
             labels = await page.evaluate("[...document.querySelectorAll('.cm-speed .chip')].map(b=>b.textContent).join(',')"); assert labels == '0.5x,1x,2x', labels
             await page.screenshot(path=os.path.join(SHOTS, 'v176_stretch.png'))
             await page.click('.clipmenu [data-back]'); await page.click('.clipmenu [data-cm=split]')

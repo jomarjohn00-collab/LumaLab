@@ -219,3 +219,8 @@ export function autoMeasureMastering(project, onDone, delay = 600) {
 export async function clipOp(op, chans, sr, params = {}) {
   return workerCall(dspWorker(), { cmd: 'clipop', op, chans, sr, params }, chans.map(c => c.buffer));
 }
+
+/** 1.7.8: key + tempo of a clip region (Key / Speed rows) */
+export async function clipInfoOf(chans, sr) { return workerCall(dspWorker(), { cmd: 'clipinfo', chans, sr }); }
+/** 1.7.8 Edit pitch: pitch track + note blobs of a clip region (the channels are copied, not transferred) */
+export async function pitchAnalyzeOf(chans, sr, params = {}) { return workerCall(dspWorker(), { cmd: 'pitchanalyze', chans, sr, params }); }

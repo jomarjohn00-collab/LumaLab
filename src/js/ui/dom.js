@@ -7,6 +7,10 @@ export function h(html) { const t = document.createElement('template'); t.innerH
 
 const P = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 export const ICONS = {
+  // 1.7.8 clip edit sheet (Lucide-style, 24 px, 2 px stroke)
+  denoise: P('<path d="M9 3h6v5l3 3v2H6v-2l3-3z"/><path d="M6 13v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6"/><path d="M10 17v4M14 17v4"/>'),
+  shiftLR: P('<circle cx="12" cy="12" r="9"/><path d="M8 10h8l-2.5-2.5M16 14H8l2.5 2.5"/>'),
+  copyPlus: P('<path d="M7 6.5A7.5 7.5 0 0 0 7 17.5"/><circle cx="14" cy="12" r="6"/><path d="M14 9.5v5M11.5 12h5"/>'),
   // 1.7.2 studio icons
   arrowLeft: P('<path d="M19 12H5M11 18l-6-6 6-6"/>'),
   grid: P('<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/>'),

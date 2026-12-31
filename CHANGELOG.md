@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.7.8 — 2026-12-31
+
+LumaLab Studio 1.7.8 — **Edit pitch** (LumaLab Pitch): see every sung note as a blob on a piano roll and retune it note by note, a rebuilt **clip edit sheet** where every row works, Tune that starts in **Classic**, a centre line that **never moves**, an **effect rack** with live meters, and the new studio palette.
+
+### Added — Edit pitch (LumaLab Pitch)
+- Clip edit sheet → **Edit pitch** ("Open the piano roll for this clip"), also from **Clip AI** and **Track tools**.
+- The clip's original audio is pitch-tracked (YIN, 10 ms steps, octave-jump repair) and cut into **note blobs** wherever the voice settles on a new note. Blobs sit on a piano-roll grid with the key's scale lit and the root tinted; each blob shows its own pitch curve (and the original curve faintly once it is edited).
+- **Drag a blob up or down** to retune it — snap to the **Scale**, to **Semitones**, or **Free** (cents). **Centre** puts the middle of a note exactly on the note, **Flatten** (0–100 %) pulls drift and vibrato toward a steady line, **↑ / ↓** move a semitone, **Reset** / **Reset all**, **Centre all**, and its own **Undo / Redo**.
+- **Preview** plays the edited take; **Apply** renders it with real pitch shifting (pitch-synchronous PSOLA, run offline) into a **new take** — length and timing never change, unedited notes stay bit-for-bit, and the original recording is never written. Reopening Edit pitch renders again from the original with your edits; Reset all + Apply puts the original back. Every Apply is one project undo step, with the processing overlay and the Success bar.
+- Phone friendly: one finger on a blob moves it, one finger on empty space pans, two fingers pinch-zoom (time and rows); every control is at least 44 px; works at 360–430 px portrait.
+- **Coming soon:** moving notes in time (shown as a disabled "Note timing · Coming soon" button).
+
+### Changed — clip edit sheet (⋮ on the clip)
+- A list like a pro editor, each row with a LumaLab icon, a title and what it does: **Denoiser · Adjust precisely · Shift · Speed · Key · Edit pitch · Duplicate · Split · Rename · Reverse**. Every row works, is non-destructive and is one undo step.
+- **Denoiser**: hiss and room noise (spectral, amount set from the clip's measured noise floor), **hum** (50 / 60 Hz found automatically, notched with its harmonics), **wind and rumble** (80 Hz high-pass), **clicks and pops** (repaired) — each on its own switch.
+- **Adjust precisely**: gain (slider and ±0.5 dB), Normalize, fade in / out with **fade shapes Linear · S-curve · Fast · Slow** (heard in playback and exports, drawn on the clip), and the clip's exact start time.
+- **Shift**: Earlier / Later by 1/16, 1/8, a beat, a bar or 10 ms, or slide the audio inside the clip.
+- **Speed**: **Fit to the beat** (measures the clip's tempo and fits it to the project BPM), Fit to bars, or 0.5x–2x, without changing the pitch.
+- **Key**: **Fit to the song** (measures the clip's key and moves it the shortest way into the song key; relative major / minor count as a match) or ± semitones, same length.
+- **Duplicate** places a copy right after the clip.
+
+### Fixed — Tune, centre line, FX
+- **Tune defaults to Classic**: every new track starts with Tune in Classic (off until you switch it on), and a missing or unknown mode is Classic; the AutoPitch dot turns on Classic.
+- **The centre line never moves**: it is no longer part of the scrolling timeline — it is pinned to the centre of the studio and the song scrolls under it during playback, recording, scrubbing, zooming (buttons, ctrl-wheel, pinch) and when the screen size changes (the timeline grows if playback runs past its end). A browser test measures its x position across all of these: 0 px of movement.
+- **FX Blend no longer blends Tune**: the dry side of Blend is taken after Tune, so turning Blend down mixes the tuned voice with the effects, never the untuned recording.
+- **Effect rack**: tapping an effect's tile (or its expand arrow) now scrolls its card into view, so its knobs are on screen even when the rack is taller than the sheet.
+- **Mastering meters**: the L / R peak-hold markers reset every 1.5 s again.
+- Applying an **FX AI** suggestion keeps the track's pitch effects (Pitch correction, Pitch Shift, Harmony, Formant) and never adds a second tuner; Tune stays separate.
+
+### Changed — studio vibe
+- **Effect rack**: the Effects sheet shows every effect as a card in chain order with live **IN / OUT meters**, **Bypass** and **expand** for its knobs (the track plays through the live chain while the rack is open so the meters read real audio). Every effect has a family icon.
+- Studio palette: background #0C0E14, panels #161A23, raised #202532, text #F2F4F8, muted #8C93A5, accent violet #7C6CFF, record #FF5A4E; track colours beat amber, main vocal teal, layers violet, ad-libs lime. **Inter** and **Space Grotesk** are bundled (work offline).
+- The **light theme** now reaches the studio (timeline, tool row, transport, lyrics).
+- Lyrics keeps the studio tabs on screen and marks Lyrics as the open view; the Vocal Styles knob has its **Intensity** label underneath; the Mastering A/B preview shows its **timecode**; **true peak shows "—"** when there is nothing to measure.
+
+### Tests
+- `tests/v178.test.mjs` (pitch tracking and note blobs, a +2 st edit measured in the render, untouched notes bit-exact, Flatten, the edit session with snap / undo / redo, Denoiser stages, Key / Speed fit, fade shapes, Blend after Tune, Tune defaults, FX AI merge, centre-line wiring, palette, version) and `tests/e2e/v178.py` (390 px touch phone: every clip-sheet row, Edit pitch drag → render → reopen → reset, Clip AI / Track tools entry, centre line measured through playback / zoom / pinch / scrub / recording / resize, effect rack meters / bypass / expand, Blend rendered offline, Lyrics tabs, Intensity label, mastering timecode and "—", light theme). v130 / v166 / v171 / v176 browser and unit checks updated for the new clip sheet; v150 / v171 palette checks updated for the new studio palette.
+
 ## 1.7.7 — 2026-12-31
 
 LumaLab Studio 1.7.7 — **every effect and every style checked knob by knob**, a new **AutoPitch → Vocal Styles** panel like the reference, **Mastering Reference Matching**, a reference-style preset browser, chain editor, effects list and track menu, and tighter exports.

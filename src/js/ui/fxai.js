@@ -6,7 +6,7 @@ import { $, esc, icon, sheet, toast } from './dom.js';
 import { app, commit, track, undo } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { EFFECTS, newFx } from '../model/effects-def.js';
-import { generateChain, validateServerChain, FXAI_EXAMPLES, categoryFor, clampParams, INTENTS } from '../model/fxai.js';
+import { generateChain, validateServerChain, FXAI_EXAMPLES, categoryFor, clampParams, INTENTS, mergeKeepingPitch } from '../model/fxai.js';
 import { analyzeVoice } from '../dsp/analysis.js';
 
 const HKEY = 'lumalab.fxai.history.v1';
@@ -97,7 +97,9 @@ export function openFxAI(targetId = app.selectedTrack) {
     saveHist(hist); renderChat(); renderRack();
   };
 
-  const applyTo = (label) => { const sug = suggestions[cur]; commit(label, () => { const t = track(tgt.id); t.fx = sug.chain.map(f => newFx(f.type, f.params)); t.fxPreset = ''; t.style = null; }); };
+  // 1.7.8: applying a suggestion keeps the track's pitch effects (Pitch correction, Pitch Shift, Harmony, Formant …) where
+  // they were and never touches Tune (track.tune); a suggested pitch effect of a type the track already has is skipped
+  const applyTo = (label) => { const sug = suggestions[cur]; commit(label, () => { const t = track(tgt.id); t.fx = mergeKeepingPitch(t.fx, sug.chain.map(f => newFx(f.type, f.params))); t.fxPreset = ''; t.style = null; }); };
 
   s.body.addEventListener('submit', e => { e.preventDefault(); const q = $c('[data-q]'); ask(q.value); q.value = ''; });
   s.body.addEventListener('input', e => {
@@ -140,3 +142,4 @@ export function openFxAI(targetId = app.selectedTrack) {
   renderChat();
   return s;
 }
+

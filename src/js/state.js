@@ -7,7 +7,7 @@ import { separateTune } from './model/tune.js';
 
 const SETTINGS_KEY = 'lumalab.settings.v1';
 export const DEFAULT_SETTINGS = {
-  accent: '#a59bff', background: 'black', lowPower: 'auto', autosave: true,
+  accent: '#7c6cff', background: 'black', lowPower: 'auto', autosave: true,
   inputDeviceId: '', inputLabel: '', inputGain: 1, recordChannels: 1, countIn: 1, monitoring: false,
   latencyMs: null, sampleRate: 'auto', latencyHint: 'auto', monitorLowLatency: true,
   exportFormat: 'wav', bitDepth: 24, exportRate: 48000, mp3kbps: 192,
@@ -30,6 +30,8 @@ export const app = new (class extends EventTarget {
     if (!this.settings.v130) { if (this.settings.accent === '#8b5cff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v130 = true; }
     // 1.7.2: the studio look is lavender — the old default red becomes the new default (any other colour the user picked stays)
     if (!this.settings.v172) { if (this.settings.accent === '#f31b2c') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v172 = true; }
+    // 1.7.8: studio palette — the 1.7.2 lavender default becomes the new violet accent (a colour the user picked stays)
+    if (!this.settings.v178) { if (this.settings.accent === '#a59bff') this.settings.accent = DEFAULT_SETTINGS.accent; this.settings.v178 = true; }
     // 1.7.3: 'auto' buffer — stable playback buffer on the Android app, low latency only while live monitoring
     if (!this.settings.v173) { if (this.settings.latencyHint === 'balanced') this.settings.latencyHint = 'auto'; this.settings.v173 = true; }
     this._snapTimer = null; this._saveTimer = null;

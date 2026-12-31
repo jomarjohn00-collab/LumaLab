@@ -210,7 +210,7 @@ async def main():
         lufs = await ev("document.querySelector('[data-mm=m]').textContent"); await ev(f"{J}.engine.stop()"); ok(lufs not in ('—', ''), f'meters read the live master bus ({lufs} LUFS momentary)')
         await shot('mastering-412')
         await page.goto(f'http://127.0.0.1:{PORT}/#settings'); await page.wait_for_selector('.accent-presets')
-        d0 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(d0 == '#a59bff', f'1.7.2 default accent is LumaLab Lavender on black ({d0})')
+        d0 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(d0 == '#7c6cff', f'1.7.8 default accent is the studio violet on black ({d0})')
         await page.click('.acc-p >> text=Neon Purple'); a1 = await ev("({ a: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(), s: window.__lumalab.app.settings.accent })"); ok(a1['a'] == '#873bff' and a1['s'] == '#873bff', 'Neon Purple applies everywhere and is saved')
         await page.fill('[data-accent-hex]', '#14c8d8'); await page.dispatch_event('[data-accent-hex]', 'input'); a2 = await ev("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"); ok(a2 == '#14c8d8', 'any colour via hex / picker')
         await page.select_option('select[data-theme]', 'midnight'); await page.wait_for_timeout(100); th = await ev("document.documentElement.dataset.theme"); ok(th == 'midnight', 'Midnight theme')

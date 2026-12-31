@@ -33,7 +33,9 @@ export const FX_ICONS = {
   sliders: S('<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>'),
   left: S('<path d="M15 6l-6 6 6 6"/>'), right: S('<path d="M9 6l6 6-6 6"/>'), updown: S('<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>'),
 };
-export const fxIcon = type => FX_ICONS[EFFECTS[type]?.icon] || FX_ICONS.generic;
+// 1.7.8: every effect gets an icon from its family (reverb, delay, dynamics, EQ …) when it has none of its own
+const CAT_ICON = { reverb: 'reverb', space: 'reverb', delay: 'delay', dynamics: 'punch', drive: 'punch', eq: 'eq', tone: 'filter', modulation: 'chorus', pitch: 'tune', vocal: 'deess', polish: 'balancer', creative: 'generic' };
+export const fxIcon = type => FX_ICONS[EFFECTS[type]?.icon] || FX_ICONS[CAT_ICON[EFFECTS[type]?.category]] || FX_ICONS.generic;
 /** knobs shown for an effect: the rack effects declare theirs; any other effect shows its first three continuous params */
 export function knobsFor(type) {
   const d = EFFECTS[type]; if (!d) return [];
@@ -67,7 +69,7 @@ export function openFxSheet(trackId, { slot } = {}) {
   const el = document.createElement('section');
   el.className = 'fxs glass'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Track effects');
   host.appendChild(el);
-  let tid = trackId, sel = slot || null, raf = 0, taps = null, lastFrame = 0, gesture = null, hist = [], pitchInst = null, detected = -1;
+  let tid = trackId, sel = slot || null, shownSel = null, raf = 0, taps = null, lastFrame = 0, gesture = null, hist = [], pitchInst = null, detected = -1;
 
   const T = () => track(tid);
   const fxOf = () => T()?.fx || [];
@@ -88,9 +90,27 @@ export function openFxSheet(trackId, { slot } = {}) {
       <div class="fxs-pack"><button class="fxs-count" data-presets>${presetCount()} presets</button><button class="fxs-chip ${chip === 'No preset' ? 'none' : ''}" data-presets title="Presets">${esc(chip)}</button></div>
       <div class="fxs-slots" role="list">${fx.map((x, i) => `<button class="fxs-slot ${x.id === sel ? 'on' : ''} ${x.enabled ? '' : 'off'}" role="listitem" data-slot="${x.id}" aria-label="${i + 1}. ${esc(EFFECTS[x.type]?.name || x.type)}${x.enabled ? '' : ' (off)'}"><span class="ic">${fxIcon(x.type)}</span><small>${esc(EFFECTS[x.type]?.name || (x.type === 'custom' ? x.custom?.name || 'Custom FX' : x.type))}</small></button>`).join('')}
         <button class="fxs-slot add" data-addfx aria-label="Add an effect"><span class="ic">${icon('plus')}</span><small>Add</small></button></div>
-      <div class="fxs-body">${f ? panelHtml(t, f, fx.indexOf(f)) : `<p class="muted fxs-hint">${fx.length ? 'Tap an effect to open it — they run left to right.' : 'No effects on this track yet. Tap + to add one, or pick a preset.'}</p>`}</div>`;
+      <div class="fxs-body">${fx.length ? rackHtml(t, fx, f) : `<p class="muted fxs-hint">No effects on this track yet. Tap + to add one, or pick a preset.</p>`}</div>`;
     $('.fxs-slot.on', el)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    // 1.7.8: the rack can be taller than the sheet; when a different effect opens, bring its card (and its controls) into view
+    if (sel !== shownSel) { shownSel = sel; if (sel) $('.fxr-card.open', el)?.scrollIntoView({ block: 'nearest' }); }
     setupPitch();
+  }
+
+  /* 1.7.8 effect rack: one card per effect in chain order — live IN / OUT meters, Bypass, and expand for its controls */
+  function rackHtml(t, fx, f) {
+    return `<div class="fxr" role="list" aria-label="Effect rack">${fx.map((x, i) => {
+      const nm = EFFECTS[x.type]?.name || (x.type === 'custom' ? x.custom?.name || 'Custom FX' : x.type), open = f && x.id === f.id;
+      return `<div class="fxr-card ${open ? 'open' : ''} ${x.enabled ? '' : 'byp'}" role="listitem" data-card="${x.id}">
+        <div class="fxr-head">
+          <span class="fxr-ic">${fxIcon(x.type)}</span>
+          <span class="fxr-nm"><b>${esc(nm)}</b><small>${i + 1} · ${x.enabled ? esc(EFFECTS[x.type]?.tag || 'Effect') : 'Bypassed'}</small></span>
+          <span class="fxr-meters" aria-hidden="true"><span class="fxr-m"><i data-min="${x.id}"></i></span><span class="fxr-m out"><i data-mout="${x.id}"></i></span><small>IN</small><small>OUT</small></span>
+          <button class="fxr-byp ${x.enabled ? '' : 'on'}" data-byp="${x.id}" aria-pressed="${!x.enabled}" aria-label="Bypass ${esc(nm)}" title="Bypass">${icon('power')}</button>
+          <button class="fxr-exp" data-slot="${x.id}" aria-expanded="${!!open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(nm)}">${icon(open ? 'chevUp' : 'chevDown')}</button>
+        </div>
+        ${open ? panelHtml(t, x, i) : ''}</div>`;
+    }).join('')}</div>`;
   }
 
   function knobHtml(f, k, big = false) {
@@ -209,6 +229,7 @@ export function openFxSheet(trackId, { slot } = {}) {
     if (d.close !== undefined) return close();
     if (d.all !== undefined) { const id = tid; close(); return openFxPanel(id); }
     if (d.slot) { sel = sel === d.slot ? null : d.slot; hist = []; untap(); render(); return; }
+    if (d.byp) { const x = fxOf().find(q => q.id === d.byp); if (!x) return; commit(x.enabled ? 'Bypass effect' : 'Effect on', () => { x.enabled = !x.enabled; touched(t); }); return; }
     if (d.addfx !== undefined) return addSheet();
     if (d.presets !== undefined) return presetSheet();
     if (d.tsel !== undefined) return menu(b, app.project.tracks.map(x => ({ label: `${x.name}${x.fx.filter(q => q.enabled).length ? ` · FX ${x.fx.filter(q => q.enabled).length}` : ''}`, icon: x.id === tid ? 'check' : '', action: () => setTrack(x.id) })));
@@ -263,10 +284,36 @@ export function openFxSheet(trackId, { slot } = {}) {
     taps = { ...x, anIn, anOut, freq: new Uint8Array(anOut.frequencyBinCount), tIn: new Float32Array(1024), tOut: new Float32Array(1024) };
   }
   const rms = (an, buf) => { an.getFloatTimeDomainData(buf); let e = 0; for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i]; return Math.sqrt(e / buf.length); };
+  /* 1.7.8 rack meters: two small analysers per running effect (input and output), only while the sheet is open */
+  const rack = new Map();
+  function unrack() { for (const r of rack.values()) { try { r.outer.input.disconnect(r.anIn); } catch { /* */ } try { r.outer.output.disconnect(r.anOut); } catch { /* */ } } rack.clear(); }
+  function rackFrame() {
+    const ctx = engine.ctx; if (!ctx) return;
+    const live = new Set();
+    for (const f of fxOf()) {
+      const mi = $(`[data-min="${f.id}"]`, el), mo = $(`[data-mout="${f.id}"]`, el); if (!mi || !mo) continue;
+      const x = f.enabled ? instFor(f) : null;
+      if (!x) { mi.style.transform = mo.style.transform = 'scaleX(0)'; continue; }
+      let r = rack.get(f.id);
+      if (!r || r.outer !== x.outer) {
+        if (r) { try { r.outer.input.disconnect(r.anIn); r.outer.output.disconnect(r.anOut); } catch { /* */ } }
+        const anIn = ctx.createAnalyser(), anOut = ctx.createAnalyser(); anIn.fftSize = anOut.fftSize = 512;
+        try { x.outer.input.connect(anIn); x.outer.output.connect(anOut); } catch { continue; }
+        r = { outer: x.outer, anIn, anOut, buf: new Float32Array(512), vi: 0, vo: 0 }; rack.set(f.id, r);
+      }
+      live.add(f.id);
+      const lvl = an => { an.getFloatTimeDomainData(r.buf); let p = 0; for (let i = 0; i < r.buf.length; i++) { const a = Math.abs(r.buf[i]); if (a > p) p = a; } return p > 1e-5 ? Math.max(0, Math.min(1, (20 * Math.log10(p) + 60) / 60)) : 0; };
+      const i = lvl(r.anIn), o = lvl(r.anOut); r.vi = Math.max(i, r.vi * 0.86); r.vo = Math.max(o, r.vo * 0.86);
+      mi.style.transform = `scaleX(${r.vi.toFixed(3)})`; mo.style.transform = `scaleX(${r.vo.toFixed(3)})`;
+      mo.parentElement.classList.toggle('hot', r.vo > 0.97);
+    }
+    for (const [id, r] of rack) if (!live.has(id)) { try { r.outer.input.disconnect(r.anIn); r.outer.output.disconnect(r.anOut); } catch { /* */ } rack.delete(id); }
+  }
   function frame(now) {
     raf = requestAnimationFrame(frame);
     if (!el.isConnected) { close(); return; }
     if (now - lastFrame < 33) return; lastFrame = now;
+    rackFrame();
     const f = selFx(), vis = $('.fxs-vis', el); if (!f || !vis) { untap(); return; }
     const x = f.enabled ? instFor(f) : null;
     if (!x) { untap(); } else if (!taps || taps.outer !== x.outer) tap(x);
@@ -320,10 +367,12 @@ export function openFxSheet(trackId, { slot } = {}) {
   const onChange = () => { if (!drag) render(); };
   app.addEventListener('change', onChange);
 
-  function setTrack(id, slot) { tid = id; sel = slot || null; hist = []; untap(); render(); }
+  // 1.7.8: while the rack is open its track plays through the live chain (Smooth FX pre-render paused for it) so every meter reads real audio
+  const hold = id => { engine.liveHold = new Set(id ? [id] : []); engine.sync(); };
+  function setTrack(id, slot) { tid = id; sel = slot || null; hist = []; untap(); unrack(); hold(id); render(); }
   function close() {
     if (!cur) return; cur = null;
-    cancelAnimationFrame(raf); untap(); if (pitchInst) pitchInst.onPitch = null;
+    cancelAnimationFrame(raf); untap(); unrack(); hold(null); if (pitchInst) pitchInst.onPitch = null;
     app.removeEventListener('change', onChange);
     el.classList.remove('open'); setTimeout(() => el.remove(), 230);
     const i = sheetStack.indexOf(api); if (i >= 0) sheetStack.splice(i, 1);
@@ -332,6 +381,7 @@ export function openFxSheet(trackId, { slot } = {}) {
   }
   const api = { el, body: el, close, setTrack, get trackId() { return tid; }, get selected() { return sel; } };
   cur = api; sheetStack.push(api);
+  hold(tid);
   render();
   document.body.classList.add('fxs-on');
   requestAnimationFrame(() => el.classList.add('open'));

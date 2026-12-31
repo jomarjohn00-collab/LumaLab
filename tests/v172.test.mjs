@@ -67,10 +67,10 @@ test('track colours by type: vocals lavender, beats teal — always distinct', (
 });
 
 test('lavender accent: readable text on it, compact header fits a phone', () => {
-  assert.equal(DEFAULT_ACCENT, '#a59bff');
+  assert.equal(DEFAULT_ACCENT, '#7c6cff'); // 1.7.8 studio palette
   const v = appearanceVars(DEFAULT_ACCENT, 'amoled'); assert.ok(contrast(DEFAULT_ACCENT, v['--on-accent']) >= 4.5);
   assert.ok(headerWidth('compact', 360) <= 56);
-  assert.match(src('js/state.js'), /accent: '#a59bff'/);
+  assert.match(src('js/state.js'), /accent: '#7c6cff'/);
   assert.match(src('js/state.js'), /if \(this\.settings\.accent === '#f31b2c'\) this\.settings\.accent = DEFAULT_SETTINGS\.accent/);
 });
 

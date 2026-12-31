@@ -1,6 +1,6 @@
 {
   "name": "lumalab-studio",
-  "version": "1.7.7",
+  "version": "1.7.8",
   "private": true,
   "description": "LumaLab Studio — record, mix and master. A free multitrack music studio for Android, iOS browsers, tablets and desktop.",
   "type": "module",

@@ -215,7 +215,7 @@ function chainHtml(t) {
   const ch = chainOf(t), sel = ch.find(f => f.id === st.sel) || ch[0] || null, bl = Math.round((t.fxBlend ?? 1) * 100);
   if (sel && st.sel !== sel.id) st.sel = sel.id;
   return `<div class="ce-head"><button class="icon-btn sm" data-ptab="${st.back || 'mine'}" aria-label="Back to presets">${icon('arrowLeft')}</button>${presetHead(t)}<span class="spacer"></span>
-      <button class="link" data-rack title="Big-knob rack with live meters">${icon('gauge')} Knobs</button></div>
+      <button class="link" data-rack title="Effect rack: every effect as a card with live in / out meters, bypass and its knobs">${icon('gauge')} Rack</button></div>
     ${autoTuneCard(t)}
     <label class="ce-blend"><span>Blend</span><input type="range" class="ll-range" min="0" max="100" step="1" value="${bl}" data-pblend style="--v:${bl}%" aria-label="Blend"><output>${bl} %</output></label>
     <div class="pfx-chainhead"><b>Effect chain</b><span class="muted">${ch.length} / ${MAX_CHAIN}</span></div>

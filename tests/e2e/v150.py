@@ -39,7 +39,7 @@ async def main():
         await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
         # ---- solid identity
         st = await page.evaluate("""(() => { const c = document.querySelector('.qa'); const s = getComputedStyle(c); return [getComputedStyle(document.body).backgroundColor, s.backgroundColor, s.borderTopColor, s.backdropFilter || s.webkitBackdropFilter || 'none'] })()""")
-        ok(st[0] == 'rgb(11, 11, 14)' and st[1] == 'rgb(23, 23, 28)' and st[2] == 'rgb(42, 42, 49)' and st[3] in ('none', ''), f'1.7.2 studio palette: near-black UI, dark grey cards and borders, no blur {st}')
+        ok(st[0] == 'rgb(12, 14, 20)' and st[1] == 'rgb(22, 26, 35)' and st[2] == 'rgb(38, 44, 58)' and st[3] in ('none', ''), f'1.7.8 studio palette: #0C0E14 UI, #161A23 panels, #262C3A borders, no blur {st}')
         # ---- studio "+♪" import of an MP4 (Android picker must offer audio AND video)
         await page.click('[data-q=record]'); await page.wait_for_selector('.studio')
         tracks0 = await page.evaluate(f'{J}.app.project.tracks.length')
