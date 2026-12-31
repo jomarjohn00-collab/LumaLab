@@ -45,8 +45,11 @@ test('Loop Library: chords / bass / melodies follow the key and scale; drums ign
 });
 
 test('Loop Library: the tail wraps onto the start (seamless, click-free repeat) at a −6 dBFS peak', () => {
-  const n = 4800, sr = 48000, x = new Float32Array(n + 2400);
-  for (let i = 0; i < x.length; i++) x[i] = Math.sin(2 * Math.PI * 200 * i / sr) * Math.exp(-i / 4000) * 0.9; // a decaying tone that rings past the end
+  // a decaying tone that starts at zero and rings one loop past the end. 202.5 Hz = 20.25 cycles per loop, so the loop
+  // ends mid-wave (a 200 Hz tone ends on a zero crossing, which hid the hard cut from the detector); the ring-out decays
+  // to ~2 % so the end of the folded tail is not itself a step.
+  const n = 4800, sr = 48000, x = new Float32Array(2 * n);
+  for (let i = 0; i < x.length; i++) x[i] = Math.sin(2 * Math.PI * 202.5 * i / sr) * Math.exp(-i / 2500) * 0.9;
   const [o] = wrapLoop([x], n);
   assert.equal(o.length, n);
   let pk = 0; for (const v of o) pk = Math.max(pk, Math.abs(v)); assert.ok(Math.abs(pk - 0.5) < 1e-6, `peak ${pk} = −6 dBFS`);

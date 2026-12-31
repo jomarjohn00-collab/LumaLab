@@ -85,7 +85,7 @@
 .mx8 .add-track { justify-self: start; }
 
 /* ---------- 1.8.1 Loop Library ---------- */
-.lp { display: grid; gap: 10px; }
+.lp { display: grid; gap: 10px; --lc: var(--s-beat, #F5A524); } /* row colour fallback = beat track colour; each row sets its own --lc */
 .lp-note { margin: 0; }
 .lp-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .lp-tabs::-webkit-scrollbar { display: none; }
