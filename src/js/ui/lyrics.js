@@ -146,7 +146,7 @@ export function renderProjectPanel(main) {
     <button class="pj-row" data-go="mastering"><span>Mastering</span><b>${ms.enabled ? `On · ${esc(ms.preset)}` : 'Off'}</b>${icon('chevron')}</button>
     ${row('Lyrics', p.lyrics ? `${p.lyrics.split(/\s+/).filter(Boolean).length} words` : 'Empty', 'lyricstab')}
     ${row('Track height', `${Math.round((st.trackScale || 1) * 100)} %`, 'vzoom')}
-    ${row('Track headers', { auto: 'Auto (compact while scrolling on phones)', wide: 'Always full', compact: 'Always compact' }[st.trackHeader || 'wide'], 'headmode')}
+    ${row('Track headers', { auto: 'Auto (name + FX, folds while scrolling; tap for the Track mixer)', wide: 'Always full (M / S / volume in every lane)', compact: 'Always compact' }[st.trackHeader || 'auto'], 'headmode')}
     ${row('Export / share', 'WAV · MP3 · FLAC', 'export')}
     ${row('Publish music', 'Render → release on your profile', 'publish')}
     <p class="small muted">Tracks, lyrics and these settings are saved in the project automatically${p.cloud ? ' and synced to your cloud copy' : ''}.</p>

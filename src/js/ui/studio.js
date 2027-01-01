@@ -28,6 +28,7 @@ import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrumen
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
 import { trackChain, tuneCorrects, findTuneStyle, tuneStyleId } from '../model/tune.js';
 import { fadeCurve } from '../audio/graph.js';
+import { trackMixerHtml, bindTrackMixer } from './trackmixer.js';
 
 const rowBase = () => ({ compact: 56, standard: 76, large: 96 }[app.settings.layout] || 76);
 const rowH = t => (t?.collapsed ? 40 : Math.round(rowBase() * (app.settings.trackScale || 1)));
@@ -39,7 +40,12 @@ let headMode = 'wide', pinching = false, activeDrag = null;
 let dock = null, stripOpen = null;
 // 1.8.3 multitrack view: phones keep the full lane header too (colour, name, M / S, volume beside every lane);
 // 'compact' (icon + number) is still there as a choice in Project settings
-const headPref = () => app.settings.trackHeader || 'wide';
+// 1.8.4: phones default to 'auto' again, like the reference: name + FX beside each lane at 0:00, the column folds to an
+// icon + Fx badge once the song scrolls, and a tap on a header opens the Track mixer panel (M / S / volume / pan)
+const headPref = () => app.settings.trackHeader || 'auto';
+/** 1.8.4: phone headers keep just the name + FX (M / S / volume / pan live in the Track mixer panel) unless 'wide' was chosen */
+const phoneHead = () => innerWidth < 640 && headPref() !== 'wide';
+let tmixOpen = false, tmixDispose = null;
 const headW = () => headerWidth(headMode, innerWidth);
 // timeline is padded on the left so time 0 can sit under the playhead, which always stays at the centre of the screen
 // 1.8.1: #st-main's width is cached (kept current by the studio ResizeObserver) so per-frame code never forces a layout
@@ -247,6 +253,21 @@ function toggleSession(force, { remember = true } = {}) {
   if (remember) sessionPref = on;
 }
 /** close the mini strip without rebuilding the timeline */
+/** 1.8.4 Track mixer panel (phones): opened by a tap on a track header, closed by a tap on the lanes or the header again */
+function toggleTrackMixer(on = !tmixOpen) {
+  tmixOpen = on; if (on) { app.selectedClip = null; updateClipbar(); }
+  const main = $('#st-main', root); if (!main) return;
+  if (on) mountTrackMixer(main); else { tmixDispose?.(); tmixDispose = null; $('#tmix', main)?.remove(); $$('.tl-head', main).forEach(h => h.setAttribute('aria-expanded', 'false')); }
+}
+function mountTrackMixer(main) {
+  tmixDispose?.(); $('#tmix', main)?.remove();
+  main.insertAdjacentHTML('beforeend', trackMixerHtml(app.project));
+  const box = $('#tmix', main); tmixDispose = bindTrackMixer(box, { onClose: () => toggleTrackMixer(false) });
+  if (!main._tmixOutside) {
+    main._tmixOutside = true;
+    main.addEventListener('pointerdown', e => { if (tmixOpen && !e.target.closest('#tmix') && !e.target.closest('.tl-head')) toggleTrackMixer(false); }, true);
+  }
+}
 function closeStrip() { if (!stripOpen) return; stripOpen = null; $$('.trk-strip', root).forEach(n => n.remove()); $$('.tl-row.strip-on', root).forEach(n => n.classList.remove('strip-on')); }
 /** repaint one clip's canvas (Beat Maker edits a pattern without rebuilding the timeline) */
 export function repaintClip(id) { const el = root && $(`.clip[data-clip-id="${id}"]`, root), c = app.project?.clips.find(x => x.id === id); if (el && c) paintClip(el, c); }
@@ -277,7 +298,7 @@ function renderMain() {
   const PW = padW(), W = Math.ceil(dur * pps() + ($('#st-main', root)?.clientWidth || innerWidth) / 2); // + half a view so the end can scroll under the centre playhead
   const prevScroll = $('#tl', main) ? [$('#tl', main).scrollLeft, $('#tl', main).scrollTop] : null;
   tlInnerW = HW + PW + W; tlPos = -1;
-  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner mt ${headMode === 'compact' ? 'compact-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
+  main.innerHTML = `<div class="tl-scroll" id="tl"><div class="tl-inner mt ${headMode === 'compact' ? 'compact-head' : ''} ${phoneHead() ? 'phone-head' : ''}" style="width:${HW + PW + W}px;--hw:${HW}px;--pad:${PW}px">
     <div class="tl-ruler"><div class="tl-corner"><span class="muted small">${p.tracks.length} track${p.tracks.length === 1 ? '' : 's'}</span></div><div class="tl-pad"></div><div class="tl-ticks" style="width:${W}px;--bpx:${secPerBar(p.bpm, p.beatsPerBar, p.beatUnit) * pps()}px" data-dens="${rulerDensity(p, dur, pps())}">${rulerHtml(p, dur)}${loopHtml(p, pps())}</div></div>
     ${p.tracks.map((t, i) => rowHtml(t, W, i)).join('')}
     <div class="tl-row add-row"><div class="tl-head"><button class="add-track" data-act="addtrack" aria-label="Add track" title="Add track">${icon('plus')}</button>${headMode !== 'compact' ? `<button class="icon-btn sm import-btn" data-act="import" title="Import audio or video" aria-label="Import audio or video">${icon('importAudio')}</button>` : ''}</div><div class="tl-pad"></div><div class="tl-lane empty-lane" style="width:${W}px"></div></div>
@@ -289,6 +310,7 @@ function renderMain() {
   bindTimeline(tl);
   updateHeaderMode(tl);
   placePlayhead();
+  if (tmixOpen) mountTrackMixer(main);
   if (!p.tracks.length) $('.add-row .tl-lane', main).innerHTML = `<div class="lane-hint">Tap <b>+</b> to add a vocal, beat, instrument or imported song — or hit record.</div>`;
 }
 
@@ -318,13 +340,13 @@ function rowHtml(t, W, idx = 0) {
   const sel = app.selectedTrack === t.id, wide = headMode !== 'compact';
   return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''} ${stripOpen === t.id ? 'strip-on' : ''}" data-track="${t.id}" data-type="${t.type}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
-      <button class="trk-icon" data-act="strip" title="${esc(t.name)}" aria-label="Track ${idx + 1}: ${esc(t.name)}${fxCount ? ` · FX ${fxCount}` : ''}" aria-expanded="${stripOpen === t.id}">${icon(typeIcon(t.type))}<small class="trk-n">${idx + 1}</small></button>
+      <button class="trk-icon" data-act="strip" title="${esc(t.name)}" aria-label="Track ${idx + 1}: ${esc(t.name)}${fxCount ? ` · FX ${fxCount}` : ''}" aria-expanded="${stripOpen === t.id}">${icon(typeIcon(t.type))}<small class="trk-n">${idx + 1}</small>${fxCount || t.tune?.enabled ? '<i class="trk-fxb" aria-hidden="true">Fx</i>' : ''}</button>
       ${wide ? `<div class="trk-meta">
-        <button class="trk-name" data-act="trackmenu">${esc(t.name)}</button>
+        <button class="trk-name" data-act="${phoneHead() ? 'strip' : 'trackmenu'}">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
       </div>
-      <div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute ${esc(t.name)}" aria-pressed="${!!t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo ${esc(t.name)}" aria-pressed="${!!t.solo}">S</button></div>
-      <input type="range" class="ll-range mt-vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-tvol aria-label="${esc(t.name)} volume" title="Volume ${Math.round(t.volume * 100)}%" style="--v:${(t.volume / 1.5) * 100}%">` : `${t.autoLane ? `<span class="auto-ctl mini"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Vol'}</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : ''}${t.frozen ? '<i class="trk-flag frz" title="Frozen">❄</i>' : t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : ''}`}
+      ${phoneHead() ? (t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : '') : `<div class="ms"><button class="m ${t.mute ? 'on' : ''}" data-act="mute" aria-label="Mute ${esc(t.name)}" aria-pressed="${!!t.mute}">M</button><button class="s ${t.solo ? 'on' : ''}" data-act="solo" aria-label="Solo ${esc(t.name)}" aria-pressed="${!!t.solo}">S</button></div>
+      <input type="range" class="ll-range mt-vol" min="0" max="1.5" step="0.01" value="${t.volume}" data-tvol aria-label="${esc(t.name)} volume" title="Volume ${Math.round(t.volume * 100)}%" style="--v:${(t.volume / 1.5) * 100}%">`}` : `${t.autoLane ? `<span class="auto-ctl mini"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Vol'}</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : ''}${t.frozen ? '<i class="trk-flag frz" title="Frozen">❄</i>' : t.mute || t.solo ? `<i class="trk-flag">${t.solo ? 'S' : 'M'}</i>` : ''}`}
       ${stripOpen === t.id ? stripHtml(t) : ''}
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
@@ -446,7 +468,7 @@ function bindTimeline(tl) {
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
   tl.addEventListener('scroll', () => {
-    updateHeaderMode(tl);
+    updateHeaderMode(tl, { fromScroll: true });
     if (pinching) return; // a pinch sets the scroll itself (and syncs the playhead) — never treat it as a scrub
     if (autoScrolling || performance.now() < ignoreScrollUntil) { autoScrolling = false; return; }
     if (recorder.state !== 'idle') return;
@@ -497,7 +519,7 @@ function onAutoPointer(e, svg) {
 let lastPtTap = {};
 
 /* ---------- 1.6.9 header column: wide ↔ compact (phones), fixed while the lanes scroll ---------- */
-function updateHeaderMode(tl) {
+function updateHeaderMode(tl, { fromScroll = false } = {}) {
   const main = $('#st-main', root), inner = tl?.firstElementChild; if (!main || !inner) return;
   const m = headerMode({ viewWidth: main.clientWidth, scrollLeft: tl.scrollLeft, prev: headMode, pref: headPref() });
   if (m === headMode) return;
@@ -505,7 +527,10 @@ function updateHeaderMode(tl) {
   const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
   inner.classList.toggle('compact-head', m === 'compact');
   inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
-  placePlayhead(); placeClipbar();
+  // 1.8.4: when the user's own drag folds / unfolds the column, only the line is re-pinned — placePlayhead() would
+  // scroll the timeline back to the old song position and undo the scrub (the first drag on a phone snapped back to 0:00)
+  if (fromScroll) { const ph = $('#playhead', root); if (ph) pinLine(ph); } else placePlayhead();
+  placeClipbar();
 }
 
 /* ---------- 1.6.9 pinch-to-zoom: two fingers, time axis only, anchored between the fingers ---------- */
@@ -724,9 +749,14 @@ function placeClipbar() {
   const bw = bar.offsetWidth || 280, bh = bar.offsetHeight || 48;
   const visL = Math.max(r.left, box.left), visR = Math.min(r.right, box.right);
   let x = (visL < visR ? (visL + visR) / 2 : r.left + r.width / 2) - bw / 2;
-  const lanesL = box.left + Math.min(headW(), Math.max(0, box.width - bw - 8)); // keep clear of the track headers
-  x = Math.max(lanesL + 4, Math.min(box.right - bw - 4, x));
-  let y = r.top - bh - 8; if (y < box.top + 2) y = Math.min(r.bottom + 8, box.bottom - bh - 4);
+  // 1.8.4: the pill never covers the track headers (it used to slide over them whenever it was wider than the lanes —
+  // every phone — hiding the top track's name, M / S and volume). Where it does not fit beside the headers it docks
+  // at the bottom of the timeline, full width, under the last track.
+  const lanesL = box.left + headW(), fits = box.right - lanesL >= bw + 8;
+  bar.classList.toggle('docked', !fits);
+  let y;
+  if (fits) { x = Math.max(lanesL + 4, Math.min(box.right - bw - 4, x)); y = r.top - bh - 8; if (y < box.top + 2) y = Math.min(r.bottom + 8, box.bottom - bh - 4); }
+  else { const w = bar.offsetWidth || bw; x = box.left + Math.max(4, (box.width - w) / 2); y = box.bottom - bh - 8; }
   bar.style.left = x + 'px'; bar.style.top = y + 'px'; // position: fixed (viewport coordinates)
 }
 
@@ -736,6 +766,8 @@ async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
   if (Date.now() - longPressAt < 700 && b.closest('.tl-head')) return; // the click that ends a long-press
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
+  // 1.8.4: a Track mixer button that opens something else (effects, track menu, mastering) closes the panel behind it
+  if (tmixOpen && b.closest('#tmix') && ['fx', 'trackmenu', 'mastering'].includes(act)) setTimeout(() => toggleTrackMixer(false), 0);
   if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
   if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar') && !wideStudio()) toggleSession(false, { remember: false }); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
@@ -747,7 +779,7 @@ async function onClick(e) {
   switch (act) {
     case 'session': return toggleSession();
     case 'back': if (recorder.state !== 'idle') return toast('Stop recording first'); return leaveStudio(); // 1.7.5: Save / Discard / Cancel
-    case 'strip': { stripOpen = stripOpen === t.id ? null : t.id; if (stripOpen) app.selectedClip = null; selectTrack(t.id, false); renderMain(); updateClipbar(); return; } // the clip toolbar would cover the strip
+    case 'strip': if (phoneHead()) { selectTrack(t.id, false); return toggleTrackMixer(); } { stripOpen = stripOpen === t.id ? null : t.id; if (stripOpen) app.selectedClip = null; selectTrack(t.id, false); renderMain(); updateClipbar(); return; } // the clip toolbar would cover the strip
     case 'renametrack': { const n = await prompt('Rename track', t.name); if (n) commit('Rename track', () => (t.name = n)); return; }
     case 'play': return togglePlay();
     case 'rec': return toggleRecord();
@@ -779,7 +811,7 @@ async function onClick(e) {
     case 'monitor': { await setMonitoring(!app.settings.monitoring); renderHeader(); return; }
     case 'transport': return transportSheet();
     case 'keyboard': return openKeyboard();
-    case 'headmode': { const order = ['wide', 'auto', 'compact'], cur = app.settings.trackHeader || 'wide'; app.saveSettings({ trackHeader: order[(order.indexOf(cur) + 1) % 3] }); headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide'; renderMain(); return; }
+    case 'headmode': { const order = ['wide', 'auto', 'compact'], cur = app.settings.trackHeader || 'auto'; app.saveSettings({ trackHeader: order[(order.indexOf(cur) + 1) % 3] }); headMode = app.settings.trackHeader === 'compact' ? 'compact' : 'wide'; renderMain(); return; }
     case 'publish': { if (app.dirty) await saveProject({ quiet: true }); return import('./publish.js').then(m => m.openPublish({ projectId: app.project.id })); }
     case 'vzoom': { const steps = [0.6, 1, 1.6, 2.6, 4], cur = app.settings.trackScale || 1, i = steps.findIndex(x => x > cur + 0.01); app.saveSettings({ trackScale: steps[i < 0 ? 0 : i] }); renderMain(); toast(`Track height ${Math.round((app.settings.trackScale) * 100)}%`); return; }
     case 'maximize': return toggleMaximize();

@@ -72,7 +72,7 @@ test('smooth FX: no live → pre-rendered swap and no offline render while playi
   const e = read('src/js/audio/engine.js'), g = read('src/js/audio/graph.js');
   assert.match(e, /if \(playing && !was\.has\(t\.id\)\) continue;/);
   assert.match(e, /this\.holdPre \|\| this\.playing \|\| \(this\.starting && !force\)/);
-  assert.match(e, /_fadeTracks\(ids\)/); assert.match(e, /_restartTracks\(ids\)/); assert.match(e, /await this\._awaitPre\(1200\)/);
+  assert.match(e, /_handover\(ids\)/); assert.match(e, /await this\._awaitPre\(1200\)/); // 1.8.4: pre → live (and every live chain change) hands just that track over
   assert.match(e, /when - \(s\.lat \|\| 0\)/, 'resync fades each source at its own heard time');
   assert.match(g, /this\.rebuildAt \|\| 0/); assert.match(g, /src\.trackId = c\.trackId/);
 });

@@ -15,6 +15,10 @@
 //    the grain size changes smoothly when the voice comes back.
 
 const nextPow2 = n => { let p = 1; while (p < n) p <<= 1; return p; };
+/** 1.8.4: below this Hann window sum the raw (latency-aligned) input fills in continuously */
+export const W_FILL = 0.35;
+/** 1.8.4: samples over which the output glides from the grains to the plain input when the voice turns unvoiced */
+export const UNV_FADE = 256;
 
 export class Psola {
   constructor(sampleRate, { minFreq = 60 } = {}) {
@@ -31,9 +35,10 @@ export class Psola {
     this.anaMark = -1;   // current analysis mark (input time), -1 = none (unvoiced)
     this.nextMark = -1;  // the following analysis mark
     this.lastT = 0;      // grain half-size of the previous voiced grain
+    this.unvN = 0;       // 1.8.4: samples since the voice turned unvoiced (grain → input glide)
   }
   get latency() { return this.D; }
-  reset() { this.inBuf.fill(0); this.outBuf.fill(0); this.wBuf.fill(0); this.tIn = 0; this.nextOut = 0; this.anaMark = -1; this.lastT = 0; }
+  reset() { this.inBuf.fill(0); this.outBuf.fill(0); this.wBuf.fill(0); this.tIn = 0; this.nextOut = 0; this.anaMark = -1; this.lastT = 0; this.unvN = 0; }
 
   _read(pos) { // linear interpolation on the input ring
     const i = Math.floor(pos), f = pos - i, m = this.mask, b = this.inBuf;
@@ -77,8 +82,11 @@ export class Psola {
       this.anaMark = -1;
       for (let i = 0; i < n; i++) {
         const idx = (outStart + i) & m, w = this.wBuf[idx], x = this.inBuf[idx];
-        const g = w > 1e-4 ? Math.min(1, w) : 0; // a grain tail from the last voiced block fades into the dry signal
-        output[i] = g > 0 ? (this.outBuf[idx] / w) * g + x * (1 - g) : x;
+        // a grain tail from the last voiced block fades into the dry signal. 1.8.4: the same continuous fill as the
+        // voiced path — before, (grains/w)·min(1,w) + x·(1−min(1,w)) mixed raw input in at once when a note change read
+        // as unvoiced (a ~0.04 step at the block edge = a click)
+        const fill = w < W_FILL ? W_FILL - w : 0, lam = Math.min(1, ++this.unvN / UNV_FADE);
+        output[i] = (1 - lam) * ((this.outBuf[idx] + x * fill) / (w + fill)) + lam * x; // …over UNV_FADE samples, not just the tail
         this.outBuf[idx] = 0; this.wBuf[idx] = 0;
       }
       this.nextOut = Math.max(this.nextOut, outEnd);
@@ -86,6 +94,7 @@ export class Psola {
       return;
     }
 
+    this.unvN = 0;
     let T = voiced ? Math.min(this.Tmax, Math.max(16, period)) : (this.lastT || Math.round(this.sr * 0.008));
     if (this.lastT && voiced) T = this.lastT + (T - this.lastT) * 0.5; // grain size follows the voice smoothly
     this.lastT = T;
@@ -97,6 +106,12 @@ export class Psola {
     // spacing (half-size T / r), so the overlap-add stays smooth; capped so a grain never reads past the latency.
     const Tg = r < 1 ? Math.max(T, Math.min(T / r, (this.D - 16 - T) / fm)) : T;
     const step = a => (voiced ? this._refine(a + T, a, Ti) : a + Ti);
+    // 1.8.4 (crack fix): a grain must not start inside output that was already sent (its first half would be lost and it
+    // would jump in at full weight — a step). That happened at every restart after an unvoiced stretch (the first grain
+    // was centred ON the block start) and whenever the grains grew. The first grain now starts at the block start with
+    // zero weight; the latency-aligned input fills the thin spot continuously (W_FILL). A cut of the outermost ~15 % of
+    // a window (weight < 5 %) is left alone, so steady singing keeps its exact analysis = synthesis marks (transparent).
+    if (outStart - (this.nextOut - Tg) > 0.15 * Tg) { this.nextOut = outStart + Math.ceil(Tg); this.anaMark = -1; } // re-anchored marks: with ratio 1 still sample-exact
     while (this.nextOut < outEnd + Tg) {
       const c = this.nextOut;
       // analysis marks a < b, pitch-synchronous; use the one nearest to c. Synthesis marks advance by the local
@@ -114,12 +129,20 @@ export class Psola {
       }
       // with ratio 1 follow the analysis marks exactly (transparent); when shifting, space grains at the TARGET period
       // (detected period / ratio) so the new pitch is exact even while the voice wobbles underneath
-      this.nextOut += Math.abs(r - 1) < 1e-6 ? Math.max(8, this.nextMark - a) : T / r;
+      // 1.8.4: up to ±0.6 % (≈ 10 cents: Tune holding a note that is already in tune) the grains follow the analysis marks
+      // too, scaled by the ratio — a stale smoothed T there let the grains drift up to half a period away from where they
+      // were taken, so every switch to the plain input (a consonant, a breath) met the voice out of phase (a kink)
+      this.nextOut += Math.abs(r - 1) < 1e-6 ? Math.max(8, this.nextMark - a) : Math.abs(r - 1) < 0.006 ? Math.max(8, (this.nextMark - a) / r) : T / r;
     }
+    // 1.8.4 (AutoPitch crack fix): where the grains thin out (a big note jump, a mark reset, the first grain after Tune is
+    // switched on while playing) the window sum w dips. Before, w < 1e-4 switched hard to the raw input — a different
+    // phase than the grains, so a step in the waveform (a click) — and just above it the output was grains / tiny w.
+    // Now the raw input fills in continuously as w falls below W_FILL: out = (grains + x·max(0, W_FILL − w)) / max(w, W_FILL),
+    // which is exactly the grains while w ≥ W_FILL and slides smoothly to the input as w → 0 (no step anywhere).
     for (let i = 0; i < n; i++) {
       const idx = (outStart + i) & m;
-      const w = this.wBuf[idx];
-      output[i] = w > 1e-4 ? this.outBuf[idx] / w : this.inBuf[idx];
+      const w = this.wBuf[idx], fill = w < W_FILL ? W_FILL - w : 0;
+      output[i] = (this.outBuf[idx] + this.inBuf[idx] * fill) / (w + fill);
       this.outBuf[idx] = 0; this.wBuf[idx] = 0;
     }
   }

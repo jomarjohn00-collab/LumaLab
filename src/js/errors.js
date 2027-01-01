@@ -45,3 +45,7 @@ export function installErrorCapture(opts = {}) {
   const ce = console.error.bind(console);
   console.error = (...a) => { try { recordError('console.error', a.map(x => (x instanceof Error ? x.message : typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })())).join(' '), a.find(x => x instanceof Error)?.stack || ''); } catch { /* */ } ce(...a); };
 }
+
+/** 1.8.4: a network failure ("TypeError: Failed to fetch") in plain words instead of the raw browser error */
+export const isNetworkError = e => /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|ERR_INTERNET|ERR_NAME_NOT_RESOLVED/i.test(String(e?.message || e || ''));
+export const friendlyError = (e, what = 'LumaLab Cloud') => (isNetworkError(e) ? `Can't reach ${what} right now — check your internet connection, then tap Refresh.` : String(e?.message || e || 'Something went wrong'));

@@ -15,13 +15,8 @@ import { autoSyncMode } from '../src/js/model/sync-queue.js';
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const song = () => { const p = createProject('T'); createTrack(p, 'audio', 'Vocals'); createTrack(p, 'drums', 'Drums'); return p; };
 
-test('version 1.8.3 / 10803 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.8.3');
-  assert.equal(JSON.parse(read('package-lock.json')).version, '1.8.3');
-  assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.3'/);
-  assert.match(read('android/app/build.gradle'), /versionCode 10803/); assert.match(read('android/app/build.gradle'), /versionName "1\.8\.3"/);
+test('1.8.3 release notes stay (the version itself is checked by v184.test.mjs)', () => {
   assert.match(read('CHANGELOG.md'), /^## 1\.8\.3 — 2026-12-31/m);
-  assert.match(read('README.md'), /Version \*\*1\.8\.3\*\*/);
   assert.match(read('INSTALLATION.md'), /20261231200000_v183_device_ban\.sql/);
 });
 
@@ -31,7 +26,9 @@ test('multitrack lanes: header beside each lane with colour, name, M / S and a v
   assert.match(st, /class="tl-inner mt /);
   assert.match(st, /class="ll-range mt-vol" min="0" max="1\.5" step="0\.01" value="\$\{t\.volume\}" data-tvol/);
   assert.match(st, /data-act="mute" aria-label="Mute \$\{esc\(t\.name\)\}" aria-pressed/);
-  assert.match(st, /const headPref = \(\) => app\.settings\.trackHeader \|\| 'wide';/, 'phones show the full lane header by default');
+  // 1.8.4: phones default to 'auto' (reference layout: name + FX, fold on scroll, M / S / volume / pan in the Track mixer);
+  // 'wide' (this 1.8.3 full header) stays one tap away in the header-mode setting
+  assert.match(st, /const headPref = \(\) => app\.settings\.trackHeader \|\| 'auto';/);
   assert.match(st, /e\.target\.closest\('input'\)\) return; \/\/ 1\.8\.3/, 'no long-press menu from the volume slider');
   assert.match(st, /drawPeaks\(cv, peaksFor\(c\.audioId, buf\)/, 'clips use the existing waveform renderer');
   for (const s of ['grid-template-areas: "ic nm nm fx" "ms ms vol vol"', 'box-shadow: inset 4px 0 0 var(--c)', '.mt-vol { display: block; grid-area: vol']) assert.ok(css.includes(s), s);
@@ -65,8 +62,8 @@ test('Blend: track.tune.blend 0–1 (default 1), Classic always 100 %, never add
   setTuneStyle(t, 'classic', p); t.tune.blend = 0.2; assert.ok(tuneCorrects(t.tune)); assert.equal(tuneBlend(t.tune), 1, 'Classic plays at 100 %');
   assert.equal(tuneBlend({ enabled: false, blend: 0.1 }), 1, 'off = no blend');
   const g = read('src/js/audio/graph.js');
-  assert.match(g, /a = buildChain\(this\.ctx, tunePart, gate, tw\); tw\.connect\(mid\);/);
-  assert.match(g, /if \(bl < 1\) \{ tdd = this\.ctx\.createDelay\(1\); tdd\.delayTime\.value = a\.latency; gate\.connect\(tdd\)\.connect\(td\)\.connect\(mid\); \}/, 'dry side latency-matched, only below 100 %');
+  assert.match(g, /a = buildChain\(this\.ctx, tunePart, head, tw\); tw\.connect\(mid\);/);
+  assert.match(g, /if \(bl < 1\) \{ tdd = this\.ctx\.createDelay\(1\); tdd\.delayTime\.value = a\.latency; head\.connect\(tdd\)\.connect\(td\)\.connect\(mid\); \}/, 'dry side latency-matched, only below 100 %');
   assert.match(g, /\(tb < 1\) !== !!s\.chain\?\.tdd\) this\._rebuild\(s, fx\)/, 'crossing 100 % rebuilds (crossfaded)');
   assert.match(g, /if \(s\.chain\?\.tw\) \{ set\(s\.chain\.tw\.gain, s\.chain\.tdd \? tb : 1\); set\(s\.chain\.td\.gain, s\.chain\.tdd \? 1 - tb : 0\); \}/, 'smoothed gain change below 100 %');
   assert.ok(g.includes('mid.connect(dd).connect(obj.dryDelay)'), '1.8.2 FX dry path untouched');

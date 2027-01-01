@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.8.4 — 2027-01-01
+
+LumaLab Studio 1.8.4 — fixes the **speed-up and crackle when an effect or AutoPitch / Tune is changed while the song plays**, smooths **AutoPitch on big note jumps**, and makes the phone studio work like the reference: **track headers that fold while you scroll**, a **Track mixer panel** with pan knobs, clip tools that never cover the headers, and an Account page that stays put. No database update.
+
+### Fixed — "it gets sped up and cracks when adding FX or autotune"
+Measured on the live engine (a melody of exact notes played through the real mixer at 44.1 and 48 kHz and recorded after the safety limiter, while an effect is added and Tune is switched on, off and on again):
+- **Root cause 1 — the chain swap moved the audio in time.** Every clip source fed the track's shared input, and a rebuilt effect chain was crossfaded in at that input. Audio already inside the old chain came out with the old latency and everything after it with the new one: adding Tune (~55 ms) or a look-ahead compressor left a gap of silence followed by a hard restart (a crack); removing one overlapped two song positions (the "sped up" jump). The engine then re-scheduled every track with new sources starting early enough to overlap the old ones — doubled audio (+6 dB) for up to the longest latency. Before: 9 clicks at 48 kHz / 6 at 44.1 kHz in one run, steps up to 0.77 (full scale 1).
+- **Fix:** sources now play into the chain they were timed for. On any live chain change only that track is handed over: each old source fades out (6 ms) exactly where its own chain's output reaches the hand-over point, each new source starts exactly its new latency earlier and fades in over the same 6 ms. Both play the same song position at the same output instant, so the crossfade sums to the original level; the song clock is never moved. A master-chain latency change hands over every track the same way. Old chains stay alive until their sources have handed over.
+- **Root cause 2 — AutoPitch grain joins.** The pitch shifter switched hard between its grains and the plain input when the grains thinned out (a big note jump, a note that read as unvoiced for a moment, the first grain after Tune went on mid-song), and restarted grains centred on audio it had already sent. **Fix:** the input fills in continuously as the grain window thins, a grain never starts inside audio already sent, the switch to unvoiced glides over 256 samples, and near-unity correction follows the analysis marks (no half-period drift). Offline sweep of a melody with big jumps, Tune switched on at 24 places, 4 scale/algorithm combinations: 52 clicks → 1 (chromatic + major at 44.1 / 48 kHz: 0).
+- **Result (live engine, both rates, two scenarios):** 0 clicks; tempo 0.999–1.002 (within 0.5 %); capture length within 0.3 %; untuned notes within 7 cents (0.4 %) and on time within 5 ms; a track that started on its pre-rendered "smooth FX" copy goes live with no click. Pure-strength-0 AutoPitch is still sample-exact.
+
+### Changed — phone studio like the reference
+- **Track headers (phones, new default "auto"):** the icon, the track name and **+ FX / FX n** beside each lane at the start of the song; M / S and the volume slider are no longer squeezed into the header. Once the song scrolls away from 0:00 the column folds to the input icon with an **Fx** badge on tracks with effects or Tune. The full 1.8.3 header (M / S / volume in every lane) is still there — Project settings → Track headers → Always full.
+- **Track mixer panel:** tap a track header (icon or name) to open every track's controls over the timeline — number, name, **+ FX**, **M / S**, **⋮** menu, **volume** and a **pan knob** (drag; double-tap = centre) with a **value bubble** (100% R · C · 6% L) — plus **AutoMix**, the **Mastering** switch and the **master volume** with a live meter. Tap the timeline to close it. Every button is the same action as on the lane header (undo, Viewer / Contributor rules).
+- **Scrubbing on a phone:** the first drag that folds the header column no longer snaps the timeline back to where it was.
+- **Clip tools never cover the track headers:** where the pill does not fit beside the headers (every phone) it sits under the lanes, full width. Before, it slid over the first track's name, M / S and volume.
+
+### Fixed — Account
+- A long project name in **Upload "…"** is ellipsized; the Account page can no longer be dragged sideways.
+- Network failures show "Can't reach LumaLab Cloud right now — check your internet connection, then tap Refresh." instead of **TypeError: Failed to fetch** (Cloud projects, Invitations, account service, upload).
+
+### Tests
+- `tests/v184.test.mjs`: version; hand-over wiring; AutoPitch click sweep at 44.1 / 48 kHz (0 clicks); PSOLA transparency; pan knob maths; phone header / Track mixer / clip pill / Account rules.
+- `tests/e2e/v184.py` (in CI): the live-engine speed / crackle test above (44.1 + 48 kHz: baseline, FX + Tune changes, pre-rendered track going live) and the 360 px phone UI checks (headers, folding, Track mixer, pan bubble, clip pill, Account width).
+- 1.8.0 / 1.8.3 source checks updated for the hand-over and the new header default; `v183.py` pins the Wide header it checks.
+
 ## 1.8.3 — 2026-12-31
 
 LumaLab Studio 1.8.3 — a **multitrack view** with a header beside every lane, **Vocal Styles preset cards** with a **Blend** slider, **device bans that survive clearing app data**, new projects that **sync to the cloud right away**, a **LumaLab AI** that changes your project itself, and **Clip AI panels** that fit the phone.
