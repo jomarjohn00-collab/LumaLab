@@ -2,8 +2,8 @@
 
 ## Android (APK)
 
-1. Open the repository's **Releases** page (`https://github.com/jomarjohn00-collab/LumaLab/releases`) and download `LumaLab-1.8.3.apk`
-   (the installable APK of each release, e.g. 1.8.3). Every run of the **Android** workflow also has the files under *Artifacts*.
+1. Open the repository's **Releases** page (`https://github.com/jomarjohn00-collab/LumaLab/releases`) and download `LumaLab-1.8.4.apk`
+   (the installable APK of each release, e.g. 1.8.4). Every run of the **Android** workflow also has the files under *Artifacts*.
 2. On the phone, open the APK. Android will ask you to allow installs from your browser/file manager: **Settings → Apps → Special access → Install unknown apps → allow** for that app.
 3. Tap **Install**, then **Open**.
 4. The first time you press record, LumaLab explains why it needs the microphone and Android asks for permission. Audio stays on the phone.
@@ -16,7 +16,7 @@ Notes
 ## Android via adb
 
 ```bash
-adb install -r LumaLab-1.8.3.apk
+adb install -r LumaLab-1.8.4.apk
 ```
 
 ## Web

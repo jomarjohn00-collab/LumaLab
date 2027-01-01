@@ -5,6 +5,7 @@ import { store } from '../store/db.js';
 import { EFFECTS } from '../model/effects-def.js';
 import { cloudConfigured, auth, profiles, projects as cloudProjects, shares, aiStatus } from '../cloud.js';
 import { usernameError, normalizeUsername, ROLE_LABEL } from '../model/social-rules.js';
+import { friendlyError, isNetworkError } from '../errors.js';
 
 const go = v => app.emit('navigate', v);
 let recovery = false, authSub = null, providersP = null;
@@ -51,7 +52,7 @@ export async function mountAccount(el) {
     return;
   }
   let user = null;
-  try { user = await auth.user(); rememberUser(user); } catch (e) { body.innerHTML = `<section class="card glass"><h2>Can't reach the account service</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-retry>Try again</button></section>`; $('[data-retry]', body).onclick = () => mountAccount(el); return; }
+  try { user = await auth.user(); rememberUser(user); } catch (e) { body.innerHTML = `<section class="card glass"><h2>Can't reach the account service</h2><p class="muted">${esc(friendlyError(e, 'the account service'))}</p><button class="btn" data-retry>Try again</button></section>`; $('[data-retry]', body).onclick = () => mountAccount(el); return; }
   if (recovery && user) return renderRecovery(el, body);
   if (!user) return renderSignedOut(el, body);
   return renderSignedIn(el, body, user);
@@ -148,7 +149,7 @@ async function renderSignedIn(el, body, user, opts = {}) {
         : '<p class="small muted">Bio, profile visibility and invitation settings appear once the LumaLab 1.5 database update has been run on this Supabase project.</p>'}
         <div class="row-end"><button class="btn primary sm">Save profile</button></div></form></section>
     <section class="card glass"><h2>${icon('cloud')} Cloud projects</h2><p class="small muted">Upload a project to open it on other devices or share it. Audio uploads once; later syncs only send changes.</p>
-      <div class="row-gap">${app.project ? `<button class="btn primary sm" data-upload>${icon('upload')} Upload “${esc(app.project.name)}”</button>` : ''}<button class="btn ghost sm" data-refresh>Refresh</button><button class="btn ghost sm" data-cleanup title="Delete cloud audio that no project uses any more">Free up cloud space</button></div>
+      <div class="row-gap">${app.project ? `<button class="btn primary sm up-btn" data-upload title="Upload “${esc(app.project.name)}”">${icon('upload')}<span class="up-lbl">Upload “${esc(app.project.name)}”</span></button>` : ''}<button class="btn ghost sm" data-refresh>Refresh</button><button class="btn ghost sm" data-cleanup title="Delete cloud audio that no project uses any more">Free up cloud space</button></div>
       <div class="cloud-list" data-cloud><p class="muted small">Loading…</p></div><div class="progress" hidden><i></i><span></span></div></section>
     <section class="card glass"><h2>Invitations</h2><div data-inv><p class="muted small">Loading…</p></div></section>
     <section class="card glass acc-badges"><h2>${icon('star')} Badges</h2><p class="small muted">Accept badges you're offered, apply for Verified, Beta Tester, Community or Platform Authority.</p>
@@ -165,7 +166,7 @@ async function renderSignedIn(el, body, user, opts = {}) {
       const list = await cloudProjects.list();
       box.innerHTML = list.length ? list.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${r.owner === user.id ? 'Yours' : `Shared with you · ${esc(ROLE_LABEL[r.role] || 'Collaborator')}`} · ${fmtDate(new Date(r.updated_at).getTime())}</small></div>
         <button class="btn ghost sm" data-dl="${esc(r.id)}">Open</button>${r.owner === user.id ? `<button class="icon-btn sm danger" data-rm="${esc(r.id)}" aria-label="Delete from cloud">${icon('trash')}</button>` : ''}</div>`).join('') : '<p class="muted small">No cloud projects yet.</p>';
-    } catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}${/relation|schema/i.test(e.message) ? ' — run supabase/schema.sql on the project.' : ''}</p>`; }
+    } catch (e) { box.innerHTML = `<p class="warn small">${esc(friendlyError(e))}${/relation|schema/i.test(e.message) ? ' — run supabase/schema.sql on the project.' : ''}</p>`; }
   };
   const loadInv = async () => {
     const box = $('[data-inv]', body);
@@ -173,7 +174,7 @@ async function renderSignedIn(el, body, user, opts = {}) {
       let l; try { const { collab } = await import('../social.js'); l = (await collab.received()).map(r => ({ ...r, name: r.project_name, from: r.inviter_username })); } catch { l = await shares.mine(); } // 1.3 database: e-mail invitations only
       box.innerHTML = l.length ? l.map(r => `<div class="vrow glass"><div><b>${esc(r.name)}</b><small class="muted">${esc(ROLE_LABEL[r.role] || r.role)} invite${r.from ? ` from @${esc(r.from)}` : ''} · ${fmtDate(new Date(r.created_at).getTime())}</small></div><button class="btn ghost sm" data-dec="${r.id}">Decline</button><button class="btn primary sm" data-acc="${r.id}">Accept</button></div>`).join('') : '<p class="muted small">No pending invitations.</p>';
     }
-    catch (e) { box.innerHTML = `<p class="warn small">${esc(e.message)}</p>`; }
+    catch (e) { box.innerHTML = `<p class="warn small">${esc(friendlyError(e))}</p>`; }
   };
   loadCloud(); loadInv();
   // 1.7.6: badges are one tap from Account (before they were only in the profile's ⋯ menu)
@@ -215,7 +216,7 @@ async function renderSignedIn(el, body, user, opts = {}) {
       if (d.upload !== undefined) {
         b.disabled = true;
         try { await saveProject({ quiet: true }); await cloudProjects.upload(app.project, step); }
-        catch (er) { prog.hidden = true; if (er.code === 'conflict') return (await import('./social.js')).conflictSheet(app.project); return toast(er.message || 'Upload failed'); } // 1.7.6: no unhandled rejection, progress bar hidden
+        catch (er) { prog.hidden = true; if (er.code === 'conflict') return (await import('./social.js')).conflictSheet(app.project); return toast(isNetworkError(er) ? friendlyError(er) : er.message || 'Upload failed'); } // 1.7.6: no unhandled rejection, progress bar hidden
         finally { b.disabled = false; }
         await store.saveProject(app.project); prog.hidden = true; toast('Uploaded to the cloud'); loadCloud();
       }

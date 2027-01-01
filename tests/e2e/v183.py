@@ -102,7 +102,8 @@ async def phone(b, w, h, full):
     page = await ctx.new_page(); errs = []; page.on('pageerror', lambda e: errs.append(str(e)))
     await page.goto(f'http://127.0.0.1:{PORT}/#home'); await page.wait_for_selector('.hero')
     tag = f'{w}px'
-    ok(await page.evaluate("window.__lumalabVersion") == '1.8.3', f'{tag}: app reports version 1.8.3')
+    ok(str(await page.evaluate("window.__lumalabVersion")).startswith('1.8.'), f'{tag}: app reports version 1.8.x')  # 1.8.4: not pinned
+    await page.evaluate(f"{J}.app.saveSettings({{ trackHeader: 'wide' }})")  # 1.8.4: phones default to 'auto'; this suite checks the 1.8.3 full header
     await record(page)
 
     if full:

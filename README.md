@@ -4,10 +4,18 @@
 
 LumaLab Studio is a free, private music production studio for **Android phones and tablets, iPhone/iPad (browser), Windows, macOS, Linux and any modern web browser**. Record vocals with your phone mic, a USB microphone or an audio interface, import the sound of any audio file or video (MP4, MOV, WebM), tune it with AutoPitch, stack 71 real-time effects or build your own custom effects, split songs into vocals and instrumental, build beats and keys, mix, master and export WAV, MP3 or FLAC — all on your device. An account is optional (cloud projects, @usernames and profiles, collaboration invites, notifications, project chat, AI assistant).
 
-Version **1.8.3** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
+Version **1.8.4** · package `com.lumalab.studio` · Android 8.0+ (API 26) · targets Android 16 (API 36)
 
 - Web app: https://jomarjohn00-collab.github.io/LumaLab/ (installable PWA; requires GitHub Pages — see [BUILD_WEB.md](BUILD_WEB.md))
 - Android APK/AAB: [GitHub Releases](https://github.com/jomarjohn00-collab/LumaLab/releases) and the artifacts of the **Android** workflow
+
+## What's new in 1.8.4
+
+- **No more speed-up or crackle when you add an effect or switch AutoPitch / Tune while the song plays.** Only that track is handed over to its new effect chain, at the exact moment the old and new sound line up — no gap, no doubled audio, no jump ahead.
+- **AutoPitch is smoother on big note jumps** (no clicks where the voice changes note or goes quiet), at 44.1 and 48 kHz.
+- **Phone track headers:** name + FX beside each lane; they fold to an icon column (with an **Fx** badge) while the song scrolls. **Tap a header** for the **Track mixer** — M / S, FX, volume, a **pan knob with a value bubble**, AutoMix, the Mastering switch and the master volume. The full 1.8.3 header is still available (Project settings → Track headers → Always full).
+- **The clip tools never cover the track headers** (they sit under the lanes on phones).
+- **Account:** long project names no longer push the page sideways; "Failed to fetch" now reads as a plain connection message.
 
 ## What's new in 1.8.3
 
