@@ -15,7 +15,9 @@ import { VOCAL_STYLES, setTuneStyle, normTune } from '../model/tune.js';
 import { VOICE_GROUPS, voicePresetChain } from '../model/voice-presets.js';
 import { MASTERING_PRESETS } from '../model/mastering-def.js';
 import { LEVELS, styleTrimDb, presetTrimDb } from '../model/preset-levels.js';
-import { refVocal, REF_SECONDS } from '../dsp/refvocal.js';
+import { refVocal, REF_SECONDS, REF_NOTES } from '../dsp/refvocal.js';
+import { yin } from '../dsp/yin.js';
+import { SCALES } from '../dsp/scales.js';
 import { integratedLoudness, truePeak, samplePeak } from '../dsp/loudness.js';
 import { detectClicks } from '../dsp/clickdetect.js';
 
@@ -24,13 +26,13 @@ const STEPPY = new Set(['bitcrusher', 'glitch', 'stutter', 'tapestop', 'lofi', '
 const db = v => 20 * Math.log10(Math.max(1e-9, v));
 const SINE_S = 1.0, GAP_S = 0.2; export const VOC_AT = SINE_S + GAP_S;
 
-function project(sr, lufs = -18) {
+function project(sr, lufs = -18, detune = 0) {
   const p = createProject('QA185'), t = createTrack(p, 'audio', 'Vocal'); t.volume = 1; t.pan = 0;
-  const id = `qa185_${sr}_${lufs}`;
+  const id = `qa185_${sr}_${lufs}_${detune}`;
   if (!engine._qa185?.[id]) {
     // [0 – 1 s: a 330 Hz sine at −20 dBFS, the click probe] [0.2 s gap] [the reference vocal]: the sine comes first so no
     // echo / reverb tail lands on it; loudness is measured from the vocal on (tails included)
-    const v = refVocal(sr, { lufs }), s0 = Math.round(SINE_S * sr), g = Math.round(GAP_S * sr), x = new Float32Array(s0 + g + v.length);
+    const v = refVocal(sr, { lufs, detune }), s0 = Math.round(SINE_S * sr), g = Math.round(GAP_S * sr), x = new Float32Array(s0 + g + v.length);
     for (let i = 0; i < s0; i++) x[i] = 0.1 * Math.sin(2 * Math.PI * 330 * i / sr) * Math.min(1, i / (0.01 * sr), (s0 - i) / (0.01 * sr));
     x.set(v, s0 + g);
     const b = new AudioBuffer({ numberOfChannels: 2, length: x.length, sampleRate: sr }); b.copyToChannel(x, 0); b.copyToChannel(x, 1); engine.cacheBuffer(id, b); (engine._qa185 ||= {})[id] = true;
@@ -53,8 +55,8 @@ export function allPresets({ amounts = [0.4, 0.7, 1] } = {}) {
 }
 
 /** render one setup and measure it */
-export async function measure(fn, { sr = 48000, lufs = -18, mastering = 'off', withMaster = null } = {}) {
-  const { p, t } = project(sr, lufs); fn?.(p, t);
+export async function measure(fn, { sr = 48000, lufs = -18, mastering = 'off', withMaster = null, detune = 0 } = {}) {
+  const { p, t } = project(sr, lufs, detune); fn?.(p, t);
   if (withMaster) p.mastering = { ...p.mastering, ...withMaster };
   const out = await renderMix(p, { sampleRate: sr, tail: 1.2, mastering });
   const L = out.getChannelData(0), R = out.getChannelData(1), chans = [L, R], v0 = Math.round(VOC_AT * sr), voc = [L.subarray(v0), R.subarray(v0)];
@@ -125,7 +127,7 @@ export async function masteringReport({ sr = 48000 } = {}) {
     const live = await renderMix(p, { sampleRate: sr, mastering: 'live', tail: 0.6 });
     const Lc = [live.getChannelData(0), live.getChannelData(1)];
     rows.push({ name, target, exportLufs: Math.round(integratedLoudness(E, sr) * 100) / 100, exportTp: Math.round(db(truePeak(E)) * 100) / 100,
-      liveLufs: Math.round(integratedLoudness(Lc, sr) * 100) / 100, liveTp: Math.round(db(truePeak(Lc)) * 100) / 100, clicks: detectClicks(E).clicks });
+      liveLufs: Math.round(integratedLoudness(Lc, sr) * 100) / 100, liveTp: Math.round(db(truePeak(Lc)) * 100) / 100 });
   }
   return { sr, rows };
 }
@@ -139,4 +141,74 @@ export async function rateParity({ only = null } = {}) {
     rows.push({ name: x.name, d44: Math.round((a.lufs - d44) * 100) / 100, d48: Math.round((b.lufs - d48) * 100) / 100 });
   }
   return rows;
+}
+
+/* ---------------- AutoPitch / autotune quality ---------------- */
+const cents = (f, ref) => 1200 * Math.log2(f / ref);
+/** pitch track (Hz, 0 = unvoiced) of a mono signal every 10 ms */
+export function pitchTrack(x, sr, { from = 0, to = x.length } = {}) {
+  const W = Math.round(0.04 * sr), hop = Math.round(0.01 * sr), out = [], sc = new Float32Array(Math.floor(sr / 60) + 2);
+  for (let i = from; i + W <= to; i += hop) out.push({ t: i / sr, f: yin(x.subarray(i, i + W), sr, { minFreq: 80, maxFreq: 900, scratch: sc }).freq });
+  return out;
+}
+/**
+ * Classic AutoPitch on the reference vocal (four sung notes, each starting ~15 cents sharp with vibrato): on the
+ * sustained part of every note (150 ms after its start to 100 ms before its end) the corrected pitch must sit on the
+ * scale note (mean error) without warble (spread), and the output must keep the voice's formants (spectral envelope
+ * within a few dB of the input in the 300 Hz – 4 kHz band).
+ */
+export async function autopitchReport({ sr = 48000, strength = 1, algorithm = 'original', key = 0, scale = 'major', detune = 0 } = {}) {
+  const apply = (p, t) => { t.tune = normTune({ ...t.tune, enabled: true, mode: 'classic', style: null, strength, algorithm, key, scale }, p); };
+  const wet = await measure(apply, { sr, detune }), dry = await measure(null, { sr, detune });
+  const pcs = (SCALES[scale] || SCALES.chromatic).map(x => (x + key) % 12);
+  // where the tuner should put each sung note: the nearest note of the key / scale (cents from the written note)
+  const expect = f0 => { const m = 69 + 12 * Math.log2(f0 * Math.pow(2, detune / 1200) / 440); let best = 0, bd = 1e9; for (let n = Math.floor(m) - 2; n <= Math.ceil(m) + 2; n++) if (pcs.includes(((n % 12) + 12) % 12) && Math.abs(n - m) < bd) { bd = Math.abs(n - m); best = n; } return Math.round((best - (69 + 12 * Math.log2(f0 / 440))) * 100); };
+  const W = wet.L.getChannelData(0), D = dry.L.getChannelData(0), v0 = Math.round(VOC_AT * sr);
+  const notes = [];
+  for (const [t0, d, f0] of REF_NOTES) {
+    const a = v0 + Math.round((t0 + 0.15) * sr), b = v0 + Math.round((t0 + d - 0.1) * sr);
+    const pw = pitchTrack(W, sr, { from: a, to: b }).filter(p => p.f > 0).map(p => cents(p.f, f0));
+    const pd = pitchTrack(D, sr, { from: a, to: b }).filter(p => p.f > 0).map(p => cents(p.f, f0));
+    const mean = v => v.reduce((s, x) => s + x, 0) / Math.max(1, v.length), sd = v => { const m = mean(v); return Math.sqrt(mean(v.map(x => (x - m) ** 2))); };
+    notes.push({ f0, expectCents: expect(f0), voiced: pw.length, meanCents: Math.round(mean(pw) * 10) / 10, spreadCents: Math.round(sd(pw) * 10) / 10, dryMeanCents: Math.round(mean(pd) * 10) / 10, drySpreadCents: Math.round(sd(pd) * 10) / 10 });
+  }
+  // formants: 1/3-octave band levels 300 Hz – 4 kHz of the vocal part, output vs input (dB, mean absolute difference)
+  const spec = x => { const N = 8192, seg = x.subarray(v0 + Math.round(0.2 * sr)), out = new Float64Array(24); let frames = 0;
+    for (let o = 0; o + N <= Math.min(seg.length, Math.round(3.6 * sr)); o += N) { const re = new Float64Array(N), im = new Float64Array(N); for (let i = 0; i < N; i++) re[i] = seg[o + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); fftIn(re, im);
+      for (let k = 1; k < N / 2; k++) { const f = k * sr / N; if (f < 300 || f >= 4000) continue; const j = Math.floor(Math.log2(f / 300) * 3); out[j] += re[k] * re[k] + im[k] * im[k]; } frames++; }
+    return Array.from(out.slice(0, 12), v => 10 * Math.log10(v / Math.max(1, frames) + 1e-12)); };
+  const sw = spec(W), sd2 = spec(D), gain = sw.reduce((s, v, i) => s + v - sd2[i], 0) / sw.length;
+  const formantDb = Math.round(sw.reduce((s, v, i) => s + Math.abs(v - sd2[i] - gain), 0) / sw.length * 100) / 100;
+  return { sr, strength, algorithm, notes, formantDb, clicks: wet.clicks, tpDb: wet.tpDb, finite: wet.finite };
+}
+function fftIn(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a); for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++) { const ur = re[i + k], ui = im[i + k], vr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci, vi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr; re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } } }
+}
+
+/* ---------------- live (real-time engine) vs export parity ---------------- */
+/**
+ * Play the reference vocal through a preset in the REAL live engine (running AudioContext, engine.js + MixGraph), record
+ * what reaches the speakers, and compare its loudness with the offline export render of the same project.
+ */
+export async function liveParity({ sr = 48000, preset = 'style Ocean 70%' } = {}) {
+  const { captureNode } = await import('./livetest184.js');
+  const x = allPresets().find(q => q.name === preset); if (!x) throw new Error('no preset ' + preset);
+  if (engine.ctx && engine.ctx.sampleRate !== sr) await engine.restart({ latencyHint: 'playback', sampleRate: sr });
+  if (!engine.ctx) await engine.init({ latencyHint: 'playback', sampleRate: sr });
+  await engine.resume();
+  const { p, t } = project(sr); x.apply(p, t);
+  const off = await renderMix(p, { sampleRate: sr, tail: 0.8, mastering: 'off' });
+  const offL = integratedLoudness([off.getChannelData(0), off.getChannelData(1)], sr);
+  const { app } = await import('../state.js'); app.project = p; engine.setProject(p);
+  const cap = await captureNode(engine.ctx); engine.graph.master.safety.connect(cap);
+  await engine.play(0); cap.port.postMessage({ on: true });
+  const got = new Promise(res => { cap.port.onmessage = e => res(e.data); });
+  await new Promise(r => setTimeout(r, (VOC_AT + REF_SECONDS + 1.0) * 1000));
+  cap.port.postMessage({ on: false }); const d = await got; engine.stop();
+  try { engine.graph.master.safety.disconnect(cap); } catch { /* */ }
+  const n = d.chunks.reduce((a, c) => a + c.length, 0), y = new Float32Array(n); let o = 0; for (const c of d.chunks) { y.set(c, o); o += c.length; }
+  const liveL = integratedLoudness([y, y], sr), offMono = integratedLoudness([off.getChannelData(0), off.getChannelData(0)], sr);
+  return { preset, sr, liveLufs: Math.round(liveL * 100) / 100, exportLufs: Math.round(offMono * 100) / 100, exportStereoLufs: Math.round(offL * 100) / 100, diff: Math.round((liveL - offMono) * 100) / 100, seconds: n / sr };
 }

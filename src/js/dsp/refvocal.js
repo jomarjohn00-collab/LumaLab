@@ -11,7 +11,8 @@ export const REF_NOTES = [[0.10, 0.80, 220.0, 'a'], [1.10, 0.80, 261.63, 'e'], [
 const VOWELS = { a: [[730, 90, 1], [1090, 110, 0.5], [2440, 160, 0.25], [3400, 250, 0.08]], e: [[530, 80, 1], [1840, 120, 0.45], [2480, 160, 0.3], [3500, 250, 0.08]], o: [[570, 80, 1], [840, 100, 0.55], [2410, 160, 0.18], [3300, 250, 0.06]] };
 const env = (f, v) => { let a = 0.02; for (const [fc, bw, g] of VOWELS[v]) a += g / (1 + ((f - fc) / bw) ** 2); return a; };
 
-export function refVocal(sr, { lufs = REF_LUFS, seconds = REF_SECONDS, seed = 11 } = {}) {
+export function refVocal(sr, { lufs = REF_LUFS, seconds = REF_SECONDS, seed = 11, detune = 0 } = {}) {
+  const dk = Math.pow(2, detune / 1200); // sing every note `detune` cents off (AutoPitch tests)
   const n = Math.round(seconds * sr), x = new Float32Array(n);
   let s = seed >>> 0; const rnd = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296) * 2 - 1;
   for (const [t0, d, f0, v] of REF_NOTES) {
@@ -20,7 +21,7 @@ export function refVocal(sr, { lufs = REF_LUFS, seconds = REF_SECONDS, seed = 11
     let ph = 0;
     for (let i = 0; i < m && a + i < n; i++) {
       const t = i / sr, sharp = 1 + 0.009 * Math.exp(-t / 0.12), vib = 1 + 0.006 * Math.min(1, Math.max(0, (t - 0.18) / 0.15)) * Math.sin(2 * Math.PI * 5.5 * t);
-      ph += 2 * Math.PI * f0 * sharp * vib / sr;
+      ph += 2 * Math.PI * f0 * dk * sharp * vib / sr;
       let y = 0; for (let k = 0; k < K; k++) y += amps[k] * Math.sin((k + 1) * ph);
       const e = Math.min(1, t / 0.04) * Math.min(1, (d - t) / 0.08) * (0.85 + 0.15 * Math.sin(2 * Math.PI * 1.1 * t));
       x[a + i] += y * e + 0.012 * rnd() * e; // breath in the tone
