@@ -14,6 +14,7 @@ Measured on the live engine (a melody of exact notes played through the real mix
 ### Changed — phone studio like the reference
 - **Track headers (phones, new default "auto"):** the icon, the track name and **+ FX / FX n** beside each lane at the start of the song; M / S and the volume slider are no longer squeezed into the header. Once the song scrolls away from 0:00 the column folds to the input icon with an **Fx** badge on tracks with effects or Tune. The full 1.8.3 header (M / S / volume in every lane) is still there — Project settings → Track headers → Always full.
 - **Track mixer panel:** tap a track header (icon or name) to open every track's controls over the timeline — number, name, **+ FX**, **M / S**, **⋮** menu, **volume** and a **pan knob** (drag; double-tap = centre) with a **value bubble** (100% R · C · 6% L) — plus **AutoMix**, the **Mastering** switch and the **master volume** with a live meter. Tap the timeline to close it. Every button is the same action as on the lane header (undo, Viewer / Contributor rules).
+- **Scrubbing on a phone:** the first drag that folds the header column no longer snaps the timeline back to where it was.
 - **Clip tools never cover the track headers:** where the pill does not fit beside the headers (every phone) it sits under the lanes, full width. Before, it slid over the first track's name, M / S and volume.
 
 ### Fixed — Account

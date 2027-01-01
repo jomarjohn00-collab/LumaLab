@@ -468,7 +468,7 @@ function bindTimeline(tl) {
   // dragging the timeline moves the song under the fixed centre line (scrub); during playback it seeks when you let go
   let scrubT = 0;
   tl.addEventListener('scroll', () => {
-    updateHeaderMode(tl);
+    updateHeaderMode(tl, { fromScroll: true });
     if (pinching) return; // a pinch sets the scroll itself (and syncs the playhead) — never treat it as a scrub
     if (autoScrolling || performance.now() < ignoreScrollUntil) { autoScrolling = false; return; }
     if (recorder.state !== 'idle') return;
@@ -519,7 +519,7 @@ function onAutoPointer(e, svg) {
 let lastPtTap = {};
 
 /* ---------- 1.6.9 header column: wide ↔ compact (phones), fixed while the lanes scroll ---------- */
-function updateHeaderMode(tl) {
+function updateHeaderMode(tl, { fromScroll = false } = {}) {
   const main = $('#st-main', root), inner = tl?.firstElementChild; if (!main || !inner) return;
   const m = headerMode({ viewWidth: main.clientWidth, scrollLeft: tl.scrollLeft, prev: headMode, pref: headPref() });
   if (m === headMode) return;
@@ -527,7 +527,10 @@ function updateHeaderMode(tl) {
   const HW = headW(), PW = padW(), W = parseFloat($('.tl-ticks', inner)?.style.width) || 0;
   inner.classList.toggle('compact-head', m === 'compact');
   inner.style.setProperty('--hw', HW + 'px'); inner.style.setProperty('--pad', PW + 'px'); inner.style.width = (HW + PW + W) + 'px'; tlInnerW = HW + PW + W;
-  placePlayhead(); placeClipbar();
+  // 1.8.4: when the user's own drag folds / unfolds the column, only the line is re-pinned — placePlayhead() would
+  // scroll the timeline back to the old song position and undo the scrub (the first drag on a phone snapped back to 0:00)
+  if (fromScroll) { const ph = $('#playhead', root); if (ph) pinLine(ph); } else placePlayhead();
+  placeClipbar();
 }
 
 /* ---------- 1.6.9 pinch-to-zoom: two fingers, time axis only, anchored between the fingers ---------- */
