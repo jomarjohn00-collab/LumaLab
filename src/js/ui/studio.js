@@ -763,6 +763,8 @@ async function onClick(e) {
   const b = e.target.closest('button'); if (!b || !root.contains(b)) return;
   if (Date.now() - longPressAt < 700 && b.closest('.tl-head')) return; // the click that ends a long-press
   const act = b.dataset.act, row = b.closest('[data-track]'), t = row ? track(row.dataset.track) : null;
+  // 1.8.4: a Track mixer button that opens something else (effects, track menu, mastering) closes the panel behind it
+  if (tmixOpen && b.closest('#tmix') && ['fx', 'trackmenu', 'mastering'].includes(act)) setTimeout(() => toggleTrackMixer(false), 0);
   if (b.dataset.dock) return setDock(dock === b.dataset.dock ? null : b.dataset.dock);
   if (b.dataset.mode) { mode = b.dataset.mode; if (mode === 'tracks' || mode === 'lyrics') dock = null; if (b.closest('.st-bar') && !wideStudio()) toggleSession(false, { remember: false }); renderHeader(); renderMain(); renderDock(); updateClipbar(); return; }
   if (b.dataset.clip) return clipAction(b.dataset.clip);
