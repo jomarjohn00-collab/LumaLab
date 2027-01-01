@@ -65,8 +65,8 @@ test('Blend: track.tune.blend 0–1 (default 1), Classic always 100 %, never add
   setTuneStyle(t, 'classic', p); t.tune.blend = 0.2; assert.ok(tuneCorrects(t.tune)); assert.equal(tuneBlend(t.tune), 1, 'Classic plays at 100 %');
   assert.equal(tuneBlend({ enabled: false, blend: 0.1 }), 1, 'off = no blend');
   const g = read('src/js/audio/graph.js');
-  assert.match(g, /a = buildChain\(this\.ctx, tunePart, gate, tw\); tw\.connect\(mid\);/);
-  assert.match(g, /if \(bl < 1\) \{ tdd = this\.ctx\.createDelay\(1\); tdd\.delayTime\.value = a\.latency; gate\.connect\(tdd\)\.connect\(td\)\.connect\(mid\); \}/, 'dry side latency-matched, only below 100 %');
+  assert.match(g, /a = buildChain\(this\.ctx, tunePart, head, tw\); tw\.connect\(mid\);/);
+  assert.match(g, /if \(bl < 1\) \{ tdd = this\.ctx\.createDelay\(1\); tdd\.delayTime\.value = a\.latency; head\.connect\(tdd\)\.connect\(td\)\.connect\(mid\); \}/, 'dry side latency-matched, only below 100 %');
   assert.match(g, /\(tb < 1\) !== !!s\.chain\?\.tdd\) this\._rebuild\(s, fx\)/, 'crossing 100 % rebuilds (crossfaded)');
   assert.match(g, /if \(s\.chain\?\.tw\) \{ set\(s\.chain\.tw\.gain, s\.chain\.tdd \? tb : 1\); set\(s\.chain\.td\.gain, s\.chain\.tdd \? 1 - tb : 0\); \}/, 'smoothed gain change below 100 %');
   assert.ok(g.includes('mid.connect(dd).connect(obj.dryDelay)'), '1.8.2 FX dry path untouched');

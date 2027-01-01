@@ -7,6 +7,9 @@ import { store } from '../store/db.js';
 import { atRate } from './rate.js';
 import { trackChain } from '../model/tune.js';
 
+/** 1.8.4: crossfade length when a track's sources move to a rebuilt chain — the same 6 ms as a clip-edge fade */
+export const HANDOVER_X = 0.006;
+
 export class Engine extends EventTarget {
   constructor() {
     super();
@@ -166,48 +169,70 @@ export class Engine extends EventTarget {
    */
   sync({ fromPre = false } = {}) {
     if (!this.graph || !this.project) return;
-    const playing = this.playing, wasPre = playing ? new Map(this.graph.pre || new Map()) : null;
-    const before = playing ? this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join() : null;
+    const playing = this.playing, g = this.graph;
+    const latBefore = playing ? this._latMap() : null;
     this._applyPre();
-    // 1.8.0: a track that leaves its pre-rendered audio while playing (you moved a knob / picked a style) fades its own
-    // sources out, its live chain is switched in after the fade, and it restarts at the same song position — the other
-    // tracks keep playing untouched (no doubled audio through two chains, no raw voice, no timing jump)
-    const dropped = wasPre ? [...wasPre.keys()].filter(id => !this.graph.pre.has(id)) : [];
-    if (dropped.length) this.graph.rebuildAt = this._fadeTracks(dropped);
-    try { this.graph.sync(this.project); } finally { this.graph.rebuildAt = 0; }
-    if (dropped.length) {
-      const others = s => s.split('#')[0].split('|').filter(x => !dropped.includes(x.split(':')[0])).join('|');
-      if (others(before) !== others(this._latSig())) this._resync(); else this._restartTracks(dropped);
-    } else if (playing && before !== null && before !== this._latSig() + '#' + [...(this.graph.pre || new Map()).values()].join()) this._resync();
+    // 1.8.4 (speed-up + crack fix): every chain rebuilt while playing (an effect added / removed / bypassed, Tune or
+    // AutoPitch switched, a style with other voices, a pre-rendered track going live) is reported by the graph, and only
+    // THAT track's sources are handed over to the new chain at a point where old and new output line up. Before, the
+    // input was switched at once (a latency-sized hole or overlap) and then every track was re-scheduled with new sources
+    // starting early enough to overlap the old ones (+6 dB doubled audio), which is what cracked and "sped up".
+    g.rebuilt = new Set(); g.retireAfter = playing ? this.lead() + Math.min(2, g.maxLatency(this.project)) + 0.6 : 0.3;
+    try { g.sync(this.project); } finally { g.retireAfter = undefined; }
+    const rebuilt = g.rebuilt; g.rebuilt = null;
+    if (playing) {
+      const latAfter = this._latMap(), ids = new Set();
+      for (const [id, l] of latAfter) if (rebuilt.has(id) || Math.abs(l - (latBefore.get(id) ?? l)) > 1e-6) ids.add(id);
+      // a master-chain change moves every track (their latency includes the master chain's)
+      if (rebuilt.has('master') && [...latAfter].some(([id, l]) => Math.abs(l - (latBefore.get(id) ?? l)) > 1e-6)) this._handover(null);
+      else if (ids.size) this._handover(ids);
+    }
     if (!fromPre) this._queuePre();
   }
-  /** fade out (10 ms) and stop every source of these tracks; returns the context time the fade is over */
-  _fadeTracks(ids) {
-    const set = new Set(ids), t = this.ctx.currentTime + this.lead() + 0.003, end = t + 0.01;
-    const fade = list => list.filter(s => { if (!set.has(s.trackId)) return true; try { const g = s.fadeGain?.gain; if (g) { if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else { g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); } g.linearRampToValueAtTime(0, end); } s.stop(end + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } return false; });
-    this.sources = fade(this.sources); if (this.nextLoop) this.nextLoop.sources = fade(this.nextLoop.sources);
-    return end + 0.002;
-  }
-  /** schedule these tracks again at the current song position (after their chain switch) */
-  _restartTracks(ids) {
-    const ctx = this.ctx, f = new Set(ids), earliest = ctx.currentTime + this.lead() + 0.03;
-    this.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.t0, this.from, { rate: this.rate, earliest, trackFilter: f }));
+  /** per-track total latency (seconds) */
+  _latMap() { return new Map((this.project?.tracks || []).map(t => [t.id, this.graph.trackLatency(t.id)])); }
+  /**
+   * 1.8.4 hand-over: the sources of these tracks (null = every track) are replaced at ONE output moment `when` without
+   * touching the song clock (t0 / from stay): each old source fades out over HANDOVER_X where its own chain's output
+   * reaches `when`, each new source starts exactly its new latency before `when` and fades in over the same HANDOVER_X
+   * (the clip-edge fade). Both play the same song position at the same output instant, so the linear crossfade sums to
+   * the original level — no gap, no doubled audio, no jump in time.
+   */
+  _handover(ids) {
+    const ctx = this.ctx, g = this.graph, p = this.project, X = HANDOVER_X;
+    const when = ctx.currentTime + this.lead() + Math.max(0.03, g.maxLatency(p) + 0.012);
+    const pos = this.from + (when - this.t0) * this.rate;
+    const take = s => !ids || ids.has(s.trackId);
+    const fadeOut = list => list.filter(s => {
+      if (!take(s)) return true;
+      try {
+        const e = Math.max(ctx.currentTime + this.lead() + 0.003, when - (s.lat || 0)), gn = s.fadeGain?.gain;
+        if (gn) { if (gn.cancelAndHoldAtTime) gn.cancelAndHoldAtTime(e); else { gn.cancelScheduledValues(e); gn.setValueAtTime(gn.value, e); } gn.linearRampToValueAtTime(0, e + X); }
+        s.stop(e + X + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } };
+      } catch { /* */ }
+      return false;
+    });
+    const fresh = [];
+    for (const t of p.tracks) {
+      if (ids && !ids.has(t.id)) continue;
+      const lat = g.trackLatency(t.id);
+      fresh.push(...scheduleClips(ctx, g, p, this.buffers, when, pos, { rate: this.rate, earliest: when - lat, trackFilter: new Set([t.id]) }));
+    }
+    this.sources = [...fadeOut(this.sources), ...fresh];
     const L = this.loop;
-    if (this.nextLoop && L) this.nextLoop.sources.push(...scheduleClips(ctx, this.graph, this.project, this.buffers, this.nextLoop.when, L.start, { rate: this.rate, earliest: Math.max(earliest, this.nextLoop.when - 2), trackFilter: f }));
-    this.restarts = (this.restarts || 0) + 1; this.resyncs = (this.resyncs || 0) + 1; // counted as a re-schedule too
+    if (this.nextLoop && L) {
+      // the next loop pass was scheduled for the old chains: reschedule these tracks' part of it the same way
+      this.nextLoop.sources = this.nextLoop.sources.filter(s => { if (!take(s)) return true; try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } return false; });
+      for (const t of p.tracks) { if (ids && !ids.has(t.id)) continue; const lat = g.trackLatency(t.id); this.nextLoop.sources.push(...scheduleClips(ctx, g, p, this.buffers, this.nextLoop.when, L.start, { rate: this.rate, earliest: Math.max(ctx.currentTime + this.lead() + 0.005, this.nextLoop.when - lat), trackFilter: new Set([t.id]) })); }
+    }
+    this.resyncs = (this.resyncs || 0) + 1; this.handovers = (this.handovers || 0) + 1;
+    this.lastHandover = { when, pos, tracks: ids ? [...ids] : 'all' };
   }
-  /** 1.8.2: seconds ahead of currentTime that a live start / fade / stop must be scheduled (follows the output buffer) */
+  /** 1.8.0: seconds ahead of currentTime that a live start / fade / stop must be scheduled (follows the output buffer) */
   lead() { return this.ctx ? leadOf(this.ctx) : 0; }
   _latSig() { const sr = this.ctx?.sampleRate || 48000; return (this.project?.tracks || []).map(t => `${t.id}:${Math.round(this.graph.trackLatency(t.id) * sr)}`).join('|'); }
-  _resync() {
-    const ctx = this.ctx, ld = this.lead(), when = ctx.currentTime + ld + Math.max(0.03, this.graph.maxLatency(this.project) + 0.01), pos = this.from + (when - this.t0) * this.rate;
-    // 1.8.0: each old source is faded at the moment ITS audio reaches `when` (it runs its own latency early); fading them
-    // all at `when` let a live-chain source overlap the new one by its latency (a doubled, flammed "crack")
-    for (const s of this.sources) { try { const e = Math.max(ctx.currentTime + ld + 0.006, when - (s.lat || 0)), g = s.fadeGain?.gain; if (g) { g.cancelScheduledValues(e - 0.004); g.setValueAtTime(g.value, e - 0.004); g.linearRampToValueAtTime(0, e); } s.stop(e + 0.002); s.onended = () => { try { s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } }; } catch { /* */ } }
-    if (this.nextLoop) { for (const s of this.nextLoop.sources) { try { s.stop(); s.disconnect(); s.fadeGain?.disconnect(); } catch { /* */ } } this.nextLoop = null; }
-    this.sources = scheduleClips(ctx, this.graph, this.project, this.buffers, when, pos, { rate: this.rate, earliest: ctx.currentTime + ld + 0.01 });
-    this.t0 = when; this.from = pos; this.resyncs = (this.resyncs || 0) + 1;
-  }
+  /** re-schedule every track at the current song position (used after new audio was loaded while playing) */
+  _resync() { if (this.playing) this._handover(null); }
 
   /** load audio buffers for clips + render pattern clips */
   async prepare(project = this.project) {

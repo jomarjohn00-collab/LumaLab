@@ -125,7 +125,15 @@ export class MixGraph {
 
   /** every chain hangs off its own input gate: obj.input -> gate -> [effects] -> obj.wet */
   _newChain(obj, fx) {
-    const gate = this.ctx.createGain(); obj.input.connect(gate);
+    // 1.8.4 (speed-up + crack root cause): clip sources no longer enter through obj.input (shared by every chain), they
+    // connect straight to the chain they were scheduled for (chain.head). Before, a chain swap while playing crossfaded
+    // the INPUT from the old chain to the new one at one instant: audio already inside the old chain came out with the
+    // old latency and everything after it with the new latency, so adding a 55 ms Tune or a look-ahead compressor left a
+    // hole (silence, then a hard restart = crack) and removing one overlapped two song positions (the "sped up" jump),
+    // before the engine's re-schedule jumped again. Now old sources finish in the old chain, new sources start in the new
+    // chain exactly one latency earlier, and the engine crossfades the two where their OUTPUTS line up (engine._handover).
+    // obj.input (live monitor, instrument notes, drum hits) still crossfades through the gates.
+    const gate = this.ctx.createGain(), head = this.ctx.createGain(); obj.input.connect(gate).connect(head);
     // 1.7.8: Tune is not part of the FX Blend. gate -> [Tune] -> mid -> [FX] -> wet, and mid -> dry delay (latency of the
     // FX part only), so turning Blend down mixes the TUNED dry voice with the effects — never the untuned recording.
     const { tunePart, fxPart } = splitTune(fx);
@@ -136,9 +144,9 @@ export class MixGraph {
     let a, tw = null, td = null, tdd = null;
     if (tunePart.some(f => f.enabled)) {
       tw = this.ctx.createGain(); td = this.ctx.createGain(); const bl = obj.tuneBlend ?? 1; tw.gain.value = bl; td.gain.value = 1 - bl;
-      a = buildChain(this.ctx, tunePart, gate, tw); tw.connect(mid);
-      if (bl < 1) { tdd = this.ctx.createDelay(1); tdd.delayTime.value = a.latency; gate.connect(tdd).connect(td).connect(mid); }
-    } else a = buildChain(this.ctx, tunePart, gate, mid);
+      a = buildChain(this.ctx, tunePart, head, tw); tw.connect(mid);
+      if (bl < 1) { tdd = this.ctx.createDelay(1); tdd.delayTime.value = a.latency; head.connect(tdd).connect(td).connect(mid); }
+    } else a = buildChain(this.ctx, tunePart, head, mid);
     const b = buildChain(this.ctx, fxPart, mid, obj.wet);
     // 1.8.2 (crackle root cause): each chain has its OWN latency-matched dry delay (mid -> dd -> obj.dryDelay, now a
     // plain sum point). Before, a rebuild during playback set the shared dryDelay.delayTime to the new latency in one step —
@@ -146,7 +154,7 @@ export class MixGraph {
     // part fades out with its gate and the new one fades in with its own delay, like the wet side.
     const dd = this.ctx.createDelay(1); dd.delayTime.value = b.latency;
     mid.connect(dd).connect(obj.dryDelay);
-    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, mid, dd, tw, td, tdd, fx };
+    obj.chain = { instances: [...a.instances, ...b.instances], latency: a.latency + b.latency, fxLatency: b.latency, gate, head, mid, dd, tw, td, tdd, fx };
     return obj.chain;
   }
 
@@ -157,17 +165,20 @@ export class MixGraph {
    */
   _rebuild(obj, fx) {
     const old = obj.chain, ctx = this.ctx;
+    this.rebuilt?.add(obj === this.master ? 'master' : obj.id); // 1.8.4: the engine hands this strip's sources over
     if (!this.smooth || !old?.gate) {
-      disposeChain(old); try { old?.gate?.disconnect(); old?.mid?.disconnect(); old?.dd?.disconnect(); old?.tw?.disconnect(); old?.tdd?.disconnect(); old?.td?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
+      disposeChain(old); try { old?.gate?.disconnect(); old?.head?.disconnect(); old?.mid?.disconnect(); old?.dd?.disconnect(); old?.tw?.disconnect(); old?.tdd?.disconnect(); old?.td?.disconnect(); obj.input.disconnect(old?.gate); } catch { /* */ }
       this._newChain(obj, fx); obj.sig = fxSignature(fx); return;
     }
     const t = Math.max(when(ctx), this.rebuildAt || 0), nu = this._newChain(obj, fx); // 1.8.0: a pre-render → live swap switches after its sources have faded
     nu.gate.gain.setValueAtTime(0, t); nu.gate.gain.linearRampToValueAtTime(1, t + XFADE);
     old.gate.gain.cancelScheduledValues(t); old.gate.gain.setValueAtTime(old.gate.gain.value, t); old.gate.gain.linearRampToValueAtTime(0, t + XFADE);
     obj.sig = fxSignature(fx); // the dry delay belongs to each chain (no delay-time jump)
-    const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0);
+    // 1.8.4: the old chain keeps playing its own sources until the engine's hand-over point (up to lead + the longest
+    // latency ahead), so it is kept at least `retireAfter` seconds before it is disposed
+    const tail = Math.max(0.05, ...(old.fx || []).filter(f => f.enabled).map(fxTailSeconds)) + XFADE + (old.latency || 0) + (this.retireAfter ?? 0.6);
     (obj.retired ??= []).push(old);
-    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.mid?.disconnect(); old.dd?.disconnect(); old.tw?.disconnect(); old.tdd?.disconnect(); old.td?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
+    old.timer = setTimeout(() => { disposeChain(old); try { old.gate.disconnect(); old.head?.disconnect(); old.mid?.disconnect(); old.dd?.disconnect(); old.tw?.disconnect(); old.tdd?.disconnect(); old.td?.disconnect(); obj.input.disconnect(old.gate); } catch { /* */ } obj.retired = obj.retired.filter(c => c !== old); }, tail * 1000 + 50);
   }
 
   _updateParams(obj, fx) {
@@ -342,9 +353,9 @@ export function scheduleClips(ctx, graph, project, buffers, when, fromSec, { tra
       for (const [at, v] of clipGainPoints(c, seg.t0 + skip, seg.t0 + skip + dur, f * rate)) {
         if (at <= 0) g.gain.setValueAtTime(v, start); else g.gain.linearRampToValueAtTime(v, start + at / rate);
       }
-      src.connect(g).connect(s.input);
+      src.connect(g).connect(s.chain?.head || s.input); // 1.8.4: into the chain it was timed for (see _newChain)
       src.start(start, offset, dur);
-      src.fadeGain = g; src.lat = lat; src.trackId = c.trackId; sources.push(src);
+      src.fadeGain = g; src.lat = lat; src.trackId = c.trackId; src.chain = s.chain; sources.push(src);
     }
   }
   return sources;
