@@ -16,7 +16,7 @@ export function ensureWorklets(ctx) {
 
 const latencyCache = {};
 const autotuneLatency = sr => (latencyCache['a' + sr] ??= new Psola(sr, { minFreq: 60 }).latency / sr);
-export const limiterLatency = sr => Math.max(4, Math.round(sr * 1.5 / 1000)) / sr;
+export const limiterLatency = sr => (Math.max(4, Math.round(sr * 1.5 / 1000)) + 4) / sr; // + the true-peak detector (1.8.5)
 const pitchLatency = sr => (latencyCache['p' + sr] ??= new DelayLinePitchShifter(sr, 50).latency / sr);
 
 const irCache = new Map();
@@ -979,11 +979,28 @@ export function buildChain(ctx, fxList, input, output) {
     try {
       const inst = buildEffect(ctx, fx);
       inst.id = fx.id;
+      if ('trim' in fx) withTrim(ctx, inst, fx.trim); // 1.8.5 preset level match: a make-up / trim gain after this effect
       node.connect(inst.input); node = inst.output; latency += inst.latency; instances.push(inst);
     } catch (e) { console.warn('effect failed', fx.type, e); }
   }
   node.connect(output);
   return { instances, latency };
+}
+
+/**
+ * 1.8.5 loudness-matched presets: an effect item can carry `trim` (dB, ±24) — a gain right after the effect, set by the
+ * preset / Vocal Style level table (model/preset-levels.js) so every preset plays at the same loudness as your dry
+ * voice. It is part of the chain data, so live monitoring, playback, freeze and export all apply the same number.
+ * Knob moves (Vocal Style Intensity) update it in place with a short ramp — no rebuild, no zipper noise.
+ */
+export const trimLin = db => Math.pow(10, Math.max(-24, Math.min(24, Number.isFinite(+db) ? +db : 0)) / 20);
+function withTrim(ctx, inst, db) {
+  const g = ctx.createGain(); g.gain.value = trimLin(db);
+  inst.output.connect(g); inst.output = g; inst.trimNode = g;
+  const up = inst.update;
+  inst.update = (q, item) => { const r = up(q, item); if (r === false) return false; if (item && 'trim' in item) set(g.gain, trimLin(item.trim), ctx); return r; };
+  const dis = inst.dispose; inst.dispose = () => { dis?.(); try { g.disconnect(); } catch { /* */ } };
+  return inst;
 }
 
 export function disposeChain(chain) {

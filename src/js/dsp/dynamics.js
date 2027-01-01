@@ -90,19 +90,27 @@ export function limit(chans, sampleRate, o = {}) {
  * Same proof as `limit()` above, one sample at a time: required gain req = ceiling / peak, m = min(req over the last
  * L+1 samples), r = min(m, release recovery), g = mean(r over the last L samples), out = input delayed by L samples * g.
  * Every r averaged into the gain of a sample was computed over a window containing that sample, so |out| <= ceiling
- * (sample peak) without a hard clip; the 4-point midpoint estimate also catches most inter-sample (true) peaks.
+ * (sample peak) without a hard clip. 1.8.5: detection runs on 4x-interpolated points too (true peak, dBTP).
  * Stereo-linked, allocation-free in process(), latency = L samples.
  */
+/** 1.8.5 true-peak detector: 3 polyphase 8-tap windowed-sinc interpolators (¼, ½, ¾ between x[t-4] and x[t-3]) */
+export const TP_DELAY = 4;
+const TPH = [0.25, 0.5, 0.75].map(f => {
+  const h = new Float64Array(8); let s = 0;
+  for (let k = 0; k < 8; k++) { const u = k - 3 - f, sinc = u === 0 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u), w = 0.5 + 0.5 * Math.cos(Math.PI * u / 4.5); h[k] = sinc * w; s += h[k]; }
+  for (let k = 0; k < 8; k++) h[k] /= s; return h;
+});
 export class StreamLimiter {
   constructor(sr, p = {}) {
     this.sr = sr; this.L = Math.max(4, Math.round(sr * (p.lookaheadMs ?? 1.5) / 1000));
-    let P = 1; while (P < this.L * 2 + 8) P <<= 1; this.P = P; this.M = P - 1;
+    let P = 1; while (P < this.L * 2 + 16) P <<= 1; this.P = P; this.M = P - 1;
     this.xl = new Float32Array(P); this.xr = new Float32Array(P); this.req = new Float32Array(P).fill(1);
     this.rr = new Float32Array(P).fill(1); this.dq = new Float64Array(P); this.h = 0; this.tl = 0; this.t = 0;
     this.prev = 1; this.acc = this.L; this.gr = 0; this.n4 = 0;
     this.set({ ceilingDb: -1, releaseMs: 80, gainDb: 0, ...p });
   }
-  get latency() { return this.L; }
+  /** 1.8.5: L look-ahead samples + the true-peak detector's 4 samples */
+  get latency() { return this.L + TP_DELAY; }
   set(p) {
     Object.assign(this, p);
     this.ceil = dbToLin(this.ceilingDb); this.pre = dbToLin(this.gainDb || 0);
@@ -110,15 +118,17 @@ export class StreamLimiter {
   }
   process(ins, outs) {
     const n = outs[0].length, L = ins[0], R = ins[1] || ins[0], oL = outs[0], oR = outs[1], M = this.M, D = this.L, c = this.ceil, pre = this.pre;
+    const h0 = TPH[0], h1 = TPH[1], h2 = TPH[2], xl = this.xl, xr = this.xr;
     let minG = 1;
     for (let i = 0; i < n; i++) {
       const t = this.t, a = L[i] * pre, b = R[i] * pre;
-      this.xl[t & M] = a; this.xr[t & M] = b;
-      let pk = Math.max(Math.abs(a), Math.abs(b));
-      // inter-sample peak between t-2 and t-1 (4-point midpoint): catches most true peaks above the sample peaks
-      const ml = (9 * (this.xl[(t - 1) & M] + this.xl[(t - 2) & M]) - this.xl[t & M] - this.xl[(t - 3) & M]) * 0.0625;
-      const mr = (9 * (this.xr[(t - 1) & M] + this.xr[(t - 2) & M]) - this.xr[t & M] - this.xr[(t - 3) & M]) * 0.0625;
-      const mp = Math.max(Math.abs(ml), Math.abs(mr)); if (mp > pk) pk = mp;
+      xl[t & M] = a; xr[t & M] = b;
+      // 1.8.5 true peak: the sample under test is s = t-4; its own peak and the three inter-sample points between s and
+      // s+1 (4x oversampled, BS.1770 style) — so the ceiling holds in dBTP, not only in sample peak
+      let pk = Math.max(Math.abs(xl[(t - TP_DELAY) & M]), Math.abs(xr[(t - TP_DELAY) & M]));
+      let i0 = 0, i1 = 0, i2 = 0, j0 = 0, j1 = 0, j2 = 0;
+      for (let k = 0; k < 8; k++) { const vl = xl[(t - 7 + k) & M], vr = xr[(t - 7 + k) & M]; i0 += h0[k] * vl; i1 += h1[k] * vl; i2 += h2[k] * vl; j0 += h0[k] * vr; j1 += h1[k] * vr; j2 += h2[k] * vr; }
+      const ip = Math.max(Math.abs(i0), Math.abs(i1), Math.abs(i2), Math.abs(j0), Math.abs(j1), Math.abs(j2)); if (ip > pk) pk = ip;
       const q = pk > c ? c / pk : 1; this.req[t & M] = q;
       // monotonic deque: minimum of req[t-D .. t]
       while (this.tl > this.h && this.req[this.dq[(this.tl - 1) & M] & M] >= q) this.tl--;
@@ -130,9 +140,11 @@ export class StreamLimiter {
       if (++this.n4 >= 8192) { this.n4 = 0; let s = 0; for (let k = 0; k < D; k++) s += this.rr[(t - k) & M]; this.acc = s; } // no drift
       let g = this.acc / D; if (g > 1) g = 1;
       if (g < minG) minG = g;
-      let yl = this.xl[(t - D) & M] * g, yr = this.xr[(t - D) & M] * g;
+      let yl = xl[(t - D - TP_DELAY) & M] * g, yr = xr[(t - D - TP_DELAY) & M] * g;
       // float rounding guard only (the gain already keeps the peak <= ceiling)
       if (yl > c) yl = c; else if (yl < -c) yl = -c; if (yr > c) yr = c; else if (yr < -c) yr = -c;
+      // denormal guard: the recursion of the release and near-silent tails never leave sub-normal numbers
+      if (yl < 1e-30 && yl > -1e-30) yl = 0; if (yr < 1e-30 && yr > -1e-30) yr = 0;
       oL[i] = yl; if (oR) oR[i] = yr;
       this.t = t + 1;
     }

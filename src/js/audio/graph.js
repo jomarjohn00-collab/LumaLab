@@ -15,7 +15,7 @@ const fxSignature = fx => JSON.stringify((fx || []).map(f => [f.id, f.type, f.en
 export const XFADE = 0.012;
 /** 1.6.6: the safety limiter's ceiling — nothing that leaves LumaLab goes over this (sample peak) */
 export const SAFETY_CEILING_DB = -0.3;
-export const safetyLatency = sr => Math.max(4, Math.round(sr * 0.001)) / sr;
+export const safetyLatency = sr => (Math.max(4, Math.round(sr * 0.001)) + 4) / sr; // + the true-peak detector (1.8.5)
 export { fxSignature };
 
 /** 1.7.0 ducking amount 0..1 -> sidechain compressor settings (deeper and faster to react as the amount rises) */
@@ -117,6 +117,12 @@ export class MixGraph {
     s.input = ctx.createGain(); s.post = ctx.createGain(); s.volume = ctx.createGain(); s.pan = ctx.createStereoPanner(); s.mute = ctx.createGain();
     // 1.7.0: post -> direct -> volume; a ducker (sidechain worklet keyed by another track) is crossfaded in beside `direct`
     s.direct = ctx.createGain(); s.post.connect(s.direct).connect(s.volume); s.volume.connect(s.pan).connect(s.mute).connect(this.master.input);
+    // 1.8.5 consistent level: the pan stage always gets stereo. A StereoPannerNode lowers a MONO input by 3 dB at centre
+    // (equal-power law) but passes stereo unchanged, so a mono take played 3 dB quieter than it was recorded and
+    // monitored, and any effect with a mono output (AutoPitch / Pitch Shift worklets) dropped a stereo track by 3 dB
+    // while reverbs / wideners (stereo out) did not — switching presets jumped in level. Up-mixing here (mono → the same
+    // signal left and right) makes every source and every chain reach the panner the same way.
+    s.volume.channelCount = 2; s.volume.channelCountMode = 'explicit'; s.volume.channelInterpretation = 'speakers';
     if (this.meters) this._attachMeters(s, s.mute);
     const fx = this.isFrozen(track) ? [] : trackChain(track); s.tuneBlend = tuneBlend(track.tune); this._blendNodes(s); this._newChain(s, fx); s.sig = fxSignature(fx);
     this.strips.set(track.id, s);

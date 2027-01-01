@@ -6,6 +6,7 @@
 // nothing in the FX rack ever writes track.tune. Duet / Choir / Third voices are made INSIDE Tune (its own harmony
 // voice), not with chorus or reverb. Pure data + functions (no browser APIs): used by the graph, the UI and unit tests.
 import { SCALES, maskPcs, pcsMask, tunerScale } from '../dsp/scales.js';
+import { leveled, styleTrimDb } from './preset-levels.js';
 
 export const TUNE_MODES = [
   { id: 'classic', name: 'Classic', desc: 'Tight, quick retune — the signature tuned pop vocal.' },
@@ -52,6 +53,9 @@ const S = (id, cat, name, icon, desc, tune, color = []) => ({ id, cat, name, ico
 const HH_EQ = q => ['parametric', { lowCut: 100, f1: 300, g1: -3, q1: 1.1, f2: 800, g2: 0, q2: 1, f3: 4000, g3: 3, q3: 0.9, f4: 11000, g4: 2.5, q4: 0.7, highCut: 20000, ...q }];
 const HH_DE = (threshold, amount) => ['deesser', { frequency: 6500, threshold, amount }];
 const HH_LIM = ['limiter', { gain: 0, ceiling: -1, release: 60 }];
+// 1.8.5: the bright Hyperpop / Sci-Fi styles (voice pitched / formant-shifted up, shimmer) get a de-esser tuned higher
+// (sibilance moves up with the formant) and every style ends on the same −1 dBFS limiter as the Hip Hop styles
+const HI_DE = ['deesser', { frequency: 7500, threshold: -30, amount: 7 }];
 /** 1.7.9: the Hip Hop styles, in the order of the panel */
 export const HIPHOP_STYLE_IDS = ['modernRap', 'stone', 'yummy', 'playCard', 'ocean', 'stacked', 'adlib'];
 export const VOCAL_STYLES = [
@@ -87,25 +91,25 @@ export const VOCAL_STYLES = [
     [HH_EQ({ lowCut: 180, g1: -3, f3: 3500, g3: 5, g4: 2, highCut: 14000 }), HH_DE(-28, 8), ['compressor', { threshold: -28, ratio: 8, attack: 1.5, release: 60, knee: 4, makeup: 6 }],
       ['saturation', { autoGain: 1, drive: 0.4, mix: 0.45 }], ['widener', { width: 1.4, haas: 8 }], ['slapback', { time: 0.12, tone: 4500, mix: 0.22 }], ['pingpong', { time: 0.3, feedback: 0.3, mix: 0.16 }], HH_LIM]),
   S('simulacrum', 'hyperpop', 'Simulacrum', 'vsSim', 'A copy of you a fifth up: bright formant, glassy chorus.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2, shift: 7, formant: 3 },
-    [['chorus', { mix: 0.38, depth: 0.5 }], ['reverb', { mix: 0.25, decay: 2.4 }]]),
+    [HI_DE, ['chorus', { mix: 0.38, depth: 0.5 }], ['reverb', { mix: 0.25, decay: 2.4 }], HH_LIM]),
   S('ultrashift', 'hyperpop', 'Ultrashift', 'vsShift', 'Full octave up, chipmunk formant and a hot, wide top.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2, shift: 12, formant: 4 },
-    [['saturation', { drive: 0.45, mix: 0.45 }], ['widener', { width: 1.7, haas: 9 }]]),
+    [HI_DE, ['saturation', { autoGain: 1, drive: 0.45, mix: 0.45 }], ['widener', { width: 1.7, haas: 9 }], HH_LIM]),
   S('hyper', 'hyperpop', 'Hyper', 'vsHyper', 'Robotic lead with an octave-up stack and crunchy drive.', { speed: 0, soft: 15, flex: 0, softFlex: 0.15, harmony: { octaveUp: 0.6, fifthUp: 0.3, width: 1 } },
-    [['distortion', { drive: 0.25, type: 'tube', output: -4, mix: 0.6 }], ['plateReverb', { mix: 0.22 }]]),
+    [HI_DE, ['distortion', { drive: 0.25, type: 'tube', output: -4, mix: 0.6 }], ['plateReverb', { mix: 0.22 }], HH_LIM]),
   S('bitz', 'hyperpop', 'Bitz', 'vsBitz', 'Bit-crushed digital voice with a stereo ping-pong.', { speed: 0, soft: 20, flex: 0, softFlex: 0.2, shift: 3, formant: 1 },
-    [['bitcrusher', { bits: 6, downsample: 4, mix: 0.55 }], ['pingpong', { time: 0.18, feedback: 0.35, mix: 0.2 }]]),
+    [['bitcrusher', { bits: 6, downsample: 4, mix: 0.55 }], ['pingpong', { time: 0.18, feedback: 0.35, mix: 0.2 }], HH_LIM]),
   S('amped', 'hyperpop', 'Amped', 'vsAmped', 'Driven through an amp with a fifth above — loud and in your face.', { speed: 2, soft: 25, flex: 0, softFlex: 0.2, formant: 1, harmony: { fifthUp: 0.35, width: 0.6 } },
-    [['overdrive', { drive: 0.6, mix: 0.75 }], ['plateReverb', { mix: 0.16 }]]),
+    [['overdrive', { drive: 0.6, mix: 0.75 }], ['plateReverb', { mix: 0.16 }], HH_LIM]),
   S('robot', 'scifi', 'Robot', 'vsRobot', 'Metallic robot: every note snapped, ring-modulated and flanged.', { speed: 0, soft: 0, flex: 0, softFlex: 0, formant: -1.5, scale: 'chromatic' },
-    [['robot', { freq: 60, metal: 0.45, mix: 0.5 }], ['flanger', { mix: 0.3 }]]),
+    [['robot', { freq: 60, metal: 0.45, mix: 0.5 }], ['flanger', { mix: 0.3 }], HH_LIM]),
   S('futurescape', 'scifi', 'Futurescape', 'vsFuture', 'Phased, shadowed by an octave below and lifted by a shimmer.', { speed: 0, soft: 25, flex: 0, softFlex: 0.2, harmony: { octaveDown: 0.3, width: 0.8 } },
-    [['phaser', { mix: 0.45 }], ['shimmer', { mix: 0.25 }]]),
+    [HI_DE, ['phaser', { mix: 0.45 }], ['shimmer', { mix: 0.25 }], HH_LIM]),
   S('krafty', 'scifi', 'Krafty', 'vsKraft', 'Synth-pop machine voice: hard chromatic tune, high ring mod and grit.', { speed: 0, soft: 0, flex: 0, softFlex: 0, scale: 'chromatic' },
-    [['robot', { freq: 110, metal: 0.7, mix: 0.7 }], ['bitcrusher', { bits: 10, downsample: 2, mix: 0.3 }]]),
+    [['robot', { freq: 110, metal: 0.7, mix: 0.7 }], ['bitcrusher', { bits: 10, downsample: 2, mix: 0.3 }], HH_LIM]),
   S('gorgon', 'scifi', 'Gorgon', 'vsGorgon', 'A monster a fifth down: dark formant, distortion and a cave.', { speed: 5, soft: 40, flex: 0.1, softFlex: 0.3, shift: -7, formant: -4 },
-    [['distortion', { drive: 0.35, output: -4, mix: 0.55 }], ['hallReverb', { mix: 0.22 }]]),
+    [['distortion', { drive: 0.35, output: -4, mix: 0.55 }], ['hallReverb', { mix: 0.22 }], HH_LIM]),
   S('halo', 'scifi', 'Halo', 'vsHalo', 'Angelic: octave and fifth above in a shimmering space.', { speed: 4, soft: 35, flex: 0.05, softFlex: 0.3, harmony: { octaveUp: 0.5, fifthUp: 0.3, width: 1 } },
-    [['shimmer', { mix: 0.35 }], ['chorus', { mix: 0.22 }]]),
+    [HI_DE, ['shimmer', { mix: 0.35 }], ['chorus', { mix: 0.22 }], HH_LIM]),
 ];
 export const STYLE_IDS = VOCAL_STYLES.map(x => x.id);
 export const findTuneStyle = id => VOCAL_STYLES.find(x => x.id === id) || null;
@@ -224,7 +228,8 @@ export function tuneChain(track) {
   }
   // a Vocal Style's own chain (inside Tune, not the FX rack), scaled by its Intensity (1.8.0: every parameter, not only wet)
   if (!corrects) (st?.color || []).forEach(([type, q], i) => out.push({ id: `tune_${track.id}_c${i}`, type, enabled: true, tune: true, params: scaleStyleParams(type, q, k) }));
-  return out;
+  // 1.8.5 loudness match: the style's measured trim at this Intensity (model/preset-levels.js), before its limiter
+  return leveled(out, styleTrimDb(st?.id || t.mode, k));
 }
 
 /**
