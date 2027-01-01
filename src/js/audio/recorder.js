@@ -47,7 +47,7 @@ export class Recorder extends EventTarget {
   get isOpen() { return !!this.stream; }
 
   /** serialised: a second call waits for the first, so two streams are never opened at once */
-  open(opts = {}) { const run = () => this._open(opts); this._opening = (this._opening || Promise.resolve()).then(run, run); return this._opening; }
+  open(opts = {}) { this.lastOpenOpts = opts; const run = () => this._open(opts); this._opening = (this._opening || Promise.resolve()).then(run, run); return this._opening; }
 
   async _open({ deviceId = '', channels = 1, gain = 1, bluetoothMic = false, processing = {}, peakProtect = false } = {}) {
     await engine.init(); await engine.resume();
@@ -235,6 +235,31 @@ export class Recorder extends EventTarget {
     if (countInBars) this._countTimer = setTimeout(() => { if (this.state === 'counting') { this.state = 'recording'; this.dispatchEvent(new Event('state')); } }, (startAt - ctx.currentTime) * 1000);
     this.dispatchEvent(new Event('state'));
     return startAt;
+  }
+
+  /**
+   * 1.8.5 latency calibration: play `probe` (AudioBuffer) through the speaker and capture the microphone from the very
+   * same context time, through the same capture path a take uses — so the delay found in the capture is exactly the
+   * delay a take has. Nothing is saved (no take, no crash backup). Returns the mono capture (Float32Array).
+   */
+  async probe(probe, { tail = 0.9, gain = 1 } = {}) {
+    if (!this.capture) throw new Error('Input not open');
+    if (this.state !== 'idle') throw new Error('Busy recording');
+    const wait = SETTLE_MS - (performance.now() - (this.openedAt || 0)); if (wait > 0) await sleep(wait);
+    const ctx = engine.ctx, keepTake = this.takeId; this.takeId = null; this.chunks = []; this.frames = 0; this._expect = null; this._pending = []; this._pendingFrames = 0;
+    const src = ctx.createBufferSource(), g = ctx.createGain(); src.buffer = probe; g.gain.value = gain; src.connect(g).connect(ctx.destination);
+    const at = ctx.currentTime + Math.max(0.15, (ctx.baseLatency || 0) + 0.05);
+    this.state = 'probing';
+    try {
+      this.capture.port.postMessage({ cmd: 'start', at }); src.start(at);
+      await sleep((probe.duration + tail + (at - ctx.currentTime)) * 1000);
+      const done = new Promise(r => (this._resolveStop = r));
+      this.capture.port.postMessage({ cmd: 'stop', at: ctx.currentTime });
+      await Promise.race([done, sleep(1500)]);
+    } finally { try { src.stop(); src.disconnect(); g.disconnect(); } catch { /* */ } this.state = 'idle'; this.takeId = keepTake; }
+    const out = new Float32Array(this.frames); let o = 0; for (const ch of this.chunks) { out.set(ch[0], o); o += ch[0].length; }
+    this.chunks = []; this.frames = 0; this._pending = []; this._pendingFrames = 0;
+    return out;
   }
 
   /** seconds captured so far */

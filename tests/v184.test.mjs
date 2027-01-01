@@ -12,13 +12,8 @@ import { friendlyError, isNetworkError } from '../src/js/errors.js';
 
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-test('version 1.8.4 / 10804 everywhere', () => {
-  assert.equal(JSON.parse(read('package.json')).version, '1.8.4');
-  const lock = JSON.parse(read('package-lock.json')); assert.equal(lock.version, '1.8.4'); assert.equal(lock.packages[''].version, '1.8.4');
-  assert.match(read('src/js/theme.js'), /VERSION = '1\.8\.4'/);
-  assert.match(read('android/app/build.gradle'), /versionCode 10804/); assert.match(read('android/app/build.gradle'), /versionName "1\.8\.4"/);
+test('1.8.4 release notes + CI step stay (the version itself is checked by v185.test.mjs)', () => {
   assert.match(read('CHANGELOG.md'), /^## 1\.8\.4 — 2027-01-01/m);
-  assert.match(read('README.md'), /Version \*\*1\.8\.4\*\*/);
   assert.match(read('src/index.html'), /href="css\/v184\.css"/);
   assert.match(read('.github/workflows/web.yml'), /python tests\/e2e\/v184\.py/);
 });
@@ -90,7 +85,7 @@ test('phones: reference headers (name + FX, fold to icon + Fx badge on scroll), 
   assert.match(st, /const headPref = \(\) => app\.settings\.trackHeader \|\| 'auto';/);
   assert.match(st, /const phoneHead = \(\) => innerWidth < 640 && headPref\(\) !== 'wide';/);
   assert.match(st, /case 'strip': if \(phoneHead\(\)\) \{ selectTrack\(t\.id, false\); return toggleTrackMixer\(\); \}/);
-  assert.match(st, /<i class="trk-fxb" aria-hidden="true">Fx<\/i>/);
+  assert.match(st, /class="trk-fxp \$\{on \? 'has' : 'none'\}" data-act="fx"/, '1.8.5: the Fx badge is its own corner pill (v185)');
   for (const k of ['data-act="mute"', 'data-act="solo"', 'data-act="fx"', 'data-act="trackmenu"', 'data-tvol', 'data-pan', 'data-tmx="automix"', 'data-tmx="mastering"', 'data-mvol']) assert.ok(tm.includes(k), k);
   assert.ok(!/BandLab/i.test(tm + css + st), 'no other app named in the UI');
   assert.ok(css.includes('grid-template-areas: "ic nm" "ic fx"'));

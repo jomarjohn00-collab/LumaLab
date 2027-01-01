@@ -81,7 +81,7 @@ async def ui(b):
     await page.screenshot(path=f'{SHOTS}/v184-360-headers.png')
     # folds to the icon column once the song scrolls away from the start
     await page.evaluate(f"{J}.engine.seek(6)"); await page.wait_for_timeout(700)  # the song moves under the fixed centre line
-    fold = await page.evaluate("(()=>{const i=document.querySelector('.tl-inner'); return [i.classList.contains('compact-head'), Math.round(document.querySelector('.tl-row[data-track] .tl-head').getBoundingClientRect().width), !!document.querySelector('.tl-row[data-track]:nth-of-type(4) .trk-fxb, .trk-fxb')];})()")
+    fold = await page.evaluate("(()=>{const i=document.querySelector('.tl-inner'); return [i.classList.contains('compact-head'), Math.round(document.querySelector('.tl-row[data-track] .tl-head').getBoundingClientRect().width), !!document.querySelector('.trk-fxp.has')];})()")
     ok(fold[0] and fold[1] <= 60 and fold[2], f'scrolled: headers fold to an icon column with an Fx badge on the track with effects {fold}')
     await page.screenshot(path=f'{SHOTS}/v184-360-folded.png')
     await page.evaluate(f"{J}.engine.seek(0)"); await page.wait_for_timeout(600)

@@ -106,6 +106,8 @@ async function boot() {
   engine.addEventListener('transport', () => updateTransport());
   // 1.6.7 Bluetooth: fade around route changes; switch to a larger buffer while Bluetooth is the output (fewer dropouts)
   watchBluetooth();
+  // 1.8.5: follow the output that plays (speaker / wired / USB / a Bluetooth headset): its own calibrated recording delay is used again automatically
+  import('./audio/latency.js').then(L => { L.watchRoute(); L.onRouteChange(r => { const c = L.calibrationFor(r); if (c && app.view === 'studio') import('./model/latency.js').then(M => toast(`${M.routeLabel(r)} — recording delay ${Math.round(c.ms)} ms (auto-detected)`, 2600)); }); }).catch(e => console.warn('latency route', e));
   let lastHint = engineOpts().latencyHint;
   onBluetoothChange(() => {
     engine.duck(400);

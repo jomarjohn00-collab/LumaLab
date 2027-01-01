@@ -9,9 +9,11 @@ import { MASTERING_PRESETS, LUFS_TARGETS, MASTER_QUICK } from '../model/masterin
 import { addEffect, applyPreset, applyStyle, applyUserPreset, previewChain, editUserPreset, addCustom } from './fxpanel.js';
 import { exportCustomFx, importCustomFx } from '../model/custom-fx.js';
 import { engine as engine181 } from '../audio/engine.js';
+import { estimateNow } from '../audio/latency.js';
+import { latencyBoxHtml, bindLatencyBox } from './latencybox.js';
 // 1.8.1: the studio module (and its effect editors) loads when the studio opens — not with Home
 const importAudioFile = (...a) => import('./studio.js').then(m => m.importAudioFile(...a));
-const autoLatencyMs = () => Math.round(((engine181.ctx?.baseLatency || 0) + (engine181.ctx?.outputLatency || 0)) * 1000 + 10);
+const autoLatencyMs = () => estimateNow(); // 1.8.5: base + output + input latency (+ Android's figure / Bluetooth)
 import { MEDIA_ACCEPT } from '../model/media.js';
 import { renderMix, master, encode, suggestMastering, autoMeasureMastering } from '../audio/render.js';
 import { shareOrDownload, isNative, micPermission, requestMic, openAppSettings, nativeInputs, nativeAudioInfo } from '../audio/native.js';
@@ -565,7 +567,8 @@ export async function mountSettings(el) {
       <label class="ctl"><span>Count-in</span><select class="field" data-countin>${[0, 1, 2].map(v => `<option value="${v}" ${st.countIn === v ? 'selected' : ''}>${v ? v + ' bar' + (v > 1 ? 's' : '') : 'Off'}</option>`).join('')}</select></label></div>
       <label class="ctl"><span>Latency compensation <b id="lat-v">${st.latencyMs ?? autoLatencyMs()} ms${st.latencyMs == null ? ' (auto)' : ''}</b></span><input type="range" min="0" max="400" step="1" value="${st.latencyMs ?? autoLatencyMs()}" data-lat></label>
       <div class="row-gap"><button class="btn ghost sm" data-latauto>Use auto estimate</button></div>
-      <p class="small muted">Recorded takes are shifted earlier by this amount so they line up with the beat. If your vocals sound late against the track, increase it.</p>
+      <p class="small muted">Recorded takes are shifted earlier by this amount so they line up with the beat. If your vocals sound late against the track, increase it. Leave it on auto to use the delay detected for each output (below).</p>
+      ${latencyBoxHtml()}
       <label class="switch"><input type="checkbox" role="switch" data-mon ${st.monitoring ? 'checked' : ''}><span></span>Monitor input while recording (headphones recommended)</label>
     </section>
     <section class="glass pad-box"><h2>${t('Audio engine')}</h2>
@@ -602,6 +605,7 @@ export async function mountSettings(el) {
   const info = $('#eng-info', el);
   if (engine.ctx) info.textContent = `Running at ${engine.ctx.sampleRate} Hz · output latency ≈ ${Math.round(((engine.ctx.baseLatency || 0) + (engine.ctx.outputLatency || 0)) * 1000)} ms. Changes apply after restarting the app.`;
   nativeAudioInfo().then(a => { if (a) info.textContent += ` Device native rate ${a.outputSampleRate} Hz, ${a.framesPerBuffer} frames/buffer${a.lowLatency ? ', low-latency audio supported' : ''}${a.proAudio ? ', pro-audio' : ''}.`; });
+  bindLatencyBox(el); // 1.8.5 Auto-detect delay + fine-tune
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.accent) { app.saveSettings({ accent: b.dataset.accent, appearanceSetAt: Date.now() }); applyTheme(); import('../fxsync.js').then(m => m.saveAppearanceToProfile()).catch(() => { }); mountSettings(el); }

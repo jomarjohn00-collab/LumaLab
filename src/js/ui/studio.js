@@ -26,7 +26,11 @@ import { clampZoom, pinchDistance, pinchMidX, isPinching, pinchStep, timeAtX, an
 import { logoMark } from './brand.js';
 import { renderDockInto, initDock, ensureBeat, beatTick, colorFor, openInstrument } from './dock.js';
 import { MEDIA_ACCEPT, classifyMedia, validateMedia, baseName, formatBytes, formatDuration, importErrorText } from '../model/media.js';
-import { trackChain, tuneCorrects, findTuneStyle, tuneStyleId } from '../model/tune.js';
+import { trackChain, tuneCorrects, findTuneStyle, tuneStyleId, STYLE_CATEGORIES } from '../model/tune.js';
+import { styleArt } from '../model/style-art.js';
+import { takeLatency, estimateNow, watchRoute } from '../audio/latency.js';
+import { applyTakeLatency } from '../model/latency.js';
+import { latencyBoxHtml, bindLatencyBox } from './latencybox.js';
 import { fadeCurve } from '../audio/graph.js';
 import { trackMixerHtml, bindTrackMixer } from './trackmixer.js';
 
@@ -128,7 +132,7 @@ export function mountStudio(container) {
     <div class="st-tools" role="toolbar" aria-label="Track tools">
       <div class="tl-grp">
         <button class="tool" data-act="input" title="Input, gain & monitoring" aria-label="Input">${icon('mic')}</button>
-        <button class="tool" data-act="selfx" title="Presets & effects on the selected track"><span>+ FX</span></button>
+        <button class="tool fx-thumb" data-act="selfx" data-fxthumb title="Presets & effects on the selected track" aria-label="Effects on the selected track"><span class="fxt-art" aria-hidden="true">${icon('fx')}</span><i class="fxt-badge" aria-hidden="true">Fx</i></button>
         <span class="tool pill ap-pill" data-ap-pill><button class="ap-dot" data-act="aptoggle" role="switch" aria-checked="false" aria-label="AutoPitch on / off" title="AutoPitch on / off"><i class="tune-badge">On</i></button><button class="ap-open" data-act="autopitch" title="AutoPitch Vocal Styles on the selected track (separate from its effects)">${icon('tune')}<span>AutoPitch</span></button></span>
       </div>
       <span class="spacer"></span>
@@ -204,6 +208,28 @@ function apPill(st = track(app.selectedTrack)) {
   pill.dataset.apState = state; if (badge) badge.textContent = AP_PILL_LABEL[state];
   dot.setAttribute('aria-label', state === 'style' ? `AutoPitch: vocal style on (${apStyleName(st.tune)}, no pitch correction) — tap to switch off` : state === 'on' ? 'AutoPitch on (Classic pitch correction) — tap to switch off' : 'AutoPitch off — tap to switch on');
   $$('button', pill).forEach(b => (b.disabled = off));
+  fxThumb(st);
+}
+/**
+ * 1.8.5 the bottom bar FX button like the reference: a round thumbnail of the selected track's active Vocal Style art
+ * (the 1.8.3 preset card art) with a small "Fx" badge on its top-right; the FX icon when no style is on (tinted when the
+ * track has effects, dimmed when it has none).
+ */
+export function fxThumbState(t) {
+  if (!t) return { kind: 'icon', on: false };
+  if (t.tune?.enabled) { const sid = tuneStyleId(t.tune), st = findTuneStyle(sid); if (st) return { kind: 'art', on: true, id: st.id, name: st.name, cat: st.cat }; }
+  return { kind: 'icon', on: trackHasFx(t) };
+}
+function fxThumb(t = track(app.selectedTrack)) {
+  const b = root && $('[data-fxthumb]', root); if (!b) return;
+  const s = fxThumbState(t), key = JSON.stringify(s); if (b.dataset.k === key) return; b.dataset.k = key;
+  const art = $('.fxt-art', b);
+  b.classList.toggle('has', s.on); b.classList.toggle('art', s.kind === 'art');
+  if (s.kind === 'art') {
+    const a = styleArt(findTuneStyle(s.id), STYLE_CATEGORIES.find(c => c.id === s.cat));
+    art.style.cssText = `--a:${a.a};--b:${a.b};--ang:${a.angle}deg`; art.innerHTML = a.svg;
+    b.setAttribute('aria-label', `Effects on the selected track — ${s.name} style`);
+  } else { art.style.cssText = ''; art.innerHTML = icon('fx'); b.setAttribute('aria-label', s.on ? 'Effects on the selected track' : 'Add effects to the selected track'); }
 }
 app.addEventListener('audiochange', () => { if (root?.isConnected) apPill(); });
 function renderHeader() {
@@ -336,11 +362,14 @@ function paintRuler(ticks, p, dur, z) {
 
 function rowHtml(t, W, idx = 0) {
   const fxCount = t.fx.filter(f => f.enabled).length;
-  const fxLabel = fxCount ? `FX ${fxCount}` : '+ FX'; // 1.7.0: count chip; opens the track effects
+  // 1.7.0: count chip; opens the track effects. 1.8.5: like the reference, a track whose only processing is a Vocal Style
+  // shows the style's name (the Fx pill in the corner already says it has effects)
+  const fxLabel = fxCount ? `FX ${fxCount}` : t.tune?.enabled ? esc(findTuneStyle(tuneStyleId(t.tune))?.name || 'Style') : '+ FX';
   const sel = app.selectedTrack === t.id, wide = headMode !== 'compact';
-  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''} ${stripOpen === t.id ? 'strip-on' : ''}" data-track="${t.id}" data-type="${t.type}" style="--c:${t.color};height:${rowH(t)}px">
+  return `<div class="tl-row ${sel ? 'sel' : ''} ${t.frozen ? 'frozen' : ''} ${t.collapsed ? 'collapsed' : ''} ${t.autoLane ? 'auto-on' : ''} ${stripOpen === t.id ? 'strip-on' : ''} ${rowH(t) < 64 ? 'short' : ''}" data-track="${t.id}" data-type="${t.type}" style="--c:${t.color};height:${rowH(t)}px">
     <div class="tl-head">
-      <button class="trk-icon" data-act="strip" title="${esc(t.name)}" aria-label="Track ${idx + 1}: ${esc(t.name)}${fxCount ? ` · FX ${fxCount}` : ''}" aria-expanded="${stripOpen === t.id}">${icon(typeIcon(t.type))}<small class="trk-n">${idx + 1}</small>${fxCount || t.tune?.enabled ? '<i class="trk-fxb" aria-hidden="true">Fx</i>' : ''}</button>
+      <button class="trk-icon" data-act="strip" title="${esc(t.name)}" aria-label="Track ${idx + 1}: ${esc(t.name)}${fxCount ? ` · FX ${fxCount}` : ''}" aria-expanded="${stripOpen === t.id}">${icon(typeIcon(t.type))}<small class="trk-n">${idx + 1}</small></button>
+      ${fxPillHtml(t, fxCount)}
       ${wide ? `<div class="trk-meta">
         <button class="trk-name" data-act="${phoneHead() ? 'strip' : 'trackmenu'}">${esc(t.name)}</button>
         ${t.autoLane ? `<span class="auto-ctl"><button class="auto-chip" data-act="autolane" title="Switch lane">${t.autoLane === 'pan' ? 'Pan' : 'Volume'} ▾</button><button class="auto-x" data-act="autoclose" aria-label="Hide automation">✕</button></span>` : t.frozen ? `<button class="fx-chip frozen" data-act="fx" title="Frozen: effects are rendered into audio. Tap to unfreeze.">${icon('snow')} Frozen</button>` : `<button class="fx-chip ${fxCount ? 'has' : ''}" data-act="fx">${fxLabel}</button>`}
@@ -351,6 +380,16 @@ function rowHtml(t, W, idx = 0) {
     </div>
     <div class="tl-pad"></div><div class="tl-lane" style="width:${W}px"></div>
   </div>`;
+}
+/**
+ * 1.8.5 Fx badge like the reference: a small pill in the track's colour at the bottom-left corner of the header (never on
+ * the input icon or the track number). Lit when the track has effects, Tune or a frozen FX render; dimmed when it has
+ * none. A tap opens the track's effects.
+ */
+export const trackHasFx = (t, fxCount = (t?.fx || []).filter(f => f.enabled).length) => !!(fxCount || t?.tune?.enabled || t?.frozen);
+function fxPillHtml(t, fxCount) {
+  const on = trackHasFx(t, fxCount);
+  return `<button class="trk-fxp ${on ? 'has' : 'none'}" data-act="fx" aria-label="${on ? `Effects on ${esc(t.name)}${fxCount ? ` (${fxCount})` : ''}` : `Add effects to ${esc(t.name)}`}" title="${on ? 'Effects' : 'No effects yet — tap to add'}">Fx</button>`;
 }
 /** 1.7.2 mini strip beside a tapped track header: name, M, S, FX, volume, … menu */
 function stripHtml(t) {
@@ -1372,8 +1411,9 @@ async function finishRecording() {
   updateTransport();
   renderRecPanel(false);
   if (!res || !L) return;
-  const latency = recordLatencyMs() / 1000;
-  const skip = Math.min(Math.max(0, latency), res.channels[0].length / res.sampleRate - 0.05);
+  // 1.8.5: the delay for the output that played this take (calibrated per output, else the system's estimate; the
+  // manual value in Settings overrides) — applied by skipping it inside the clip, never by cutting the recording
+  const lat = takeLatency();
   const id = uid('aud');
   // 1.8.2 "save quickly": the take is already safe on the device — its chunks were written to IndexedDB while it
   // recorded (crash backup). So the clip appears at once (playable from memory) and the full copy is written right
@@ -1391,7 +1431,7 @@ async function finishRecording() {
   })();
   persisted.catch(e => { console.warn('take save failed — kept in the recording backup', e); toast("Couldn't save the take to storage — it is kept as a recovered take", 5000); });
   const takeNo = app.project.clips.filter(c => c.trackId === L.trackId).length + 1;
-  const clip = commit('Record take', p => { const c = addAudioClip(p, L.trackId, id, res.timelineStart, dur, `Take ${takeNo}`); c.offset = skip; c.duration = dur - skip; return c; });
+  const clip = commit('Record take', p => applyTakeLatency(addAudioClip(p, L.trackId, id, res.timelineStart, dur, `Take ${takeNo}`), lat, dur));
   app.selectedClip = clip.id;
   engine.pos = res.timelineStart + clip.duration;
   refreshStudio();
@@ -1402,9 +1442,10 @@ async function finishRecording() {
   import('../sync.js').then(m => m.queueSync(app.project?.id, { soon: true })).catch(() => { }); // 1.8.2: background cloud sync when signed in
 }
 
-export const autoLatencyMs = () => Math.round(((engine.ctx?.baseLatency || 0) + (engine.ctx?.outputLatency || 0)) * 1000 + 10);
-/** 1.6.7: latency compensation for a take, including Bluetooth headphones (see audio/bluetooth.js) */
-export const recordLatencyMs = () => compensationMs({ manualMs: app.settings.latencyMs, measuredMs: autoLatencyMs(), outputLatencyMs: (engine.ctx?.outputLatency || 0) * 1000, btOutput: bt.output && bt.source === 'native', btLatencyMs: app.settings.btLatencyMs ?? BT_DEFAULT_LATENCY_MS });
+/** 1.8.5: the system's estimate for the current output (base + output + input latency, Android's figure, Bluetooth) */
+export const autoLatencyMs = () => estimateNow();
+/** 1.6.7 / 1.8.5: latency compensation for a take — manual override, else calibrated for this output, else the estimate (+ fine-tune) */
+export const recordLatencyMs = () => takeLatency().ms;
 const btNote = () => (bt.output ? `<p class="small bt-warn" data-btwarn>${icon('headphones')} Bluetooth headphones${bt.outputName ? ` (${esc(bt.outputName)})` : ''}${bt.source === 'web' ? ' (probably)' : ''}: they add delay. Takes are shifted ≈ ${recordLatencyMs()} ms to line up${bt.source === 'native' ? '' : ' (set the exact value in Input)'}; wired headphones are tighter.</p>` : '');
 
 function renderRecPanel(force) {
@@ -1510,7 +1551,8 @@ export async function openInputSheet() {
       <label class="switch"><input type="checkbox" role="switch" id="in-protect" ${st.peakProtect ? 'checked' : ''}><span></span>Peak protection — a limiter just below 0 dBFS before recording (changes the take only on peaks that would clip)</label>
     </div>
     <p class="small muted" id="in-info"></p>
-    <p class="small muted">Use headphones while monitoring to avoid feedback (LumaLab turns monitoring off if it hears a feedback howl). Latency compensation: ${st.latencyMs ?? autoLatencyMs()} ms (change in Settings).</p>
+    <p class="small muted">Use headphones while monitoring to avoid feedback (LumaLab turns monitoring off if it hears a feedback howl).</p>
+    ${latencyBoxHtml()}
     <div class="row-end"><button class="btn ghost sm" id="in-diag">${icon('gauge')} Diagnostics</button></div>
   </div>`, { title: 'Input & recording', onClose: () => { cancelAnimationFrame(loop); if (recorder.state === 'idle' && !app.settings.monitoring) recorder.close(); } }); // 1.7.3: monitoring stays on after closing
   const fill = async () => {
@@ -1521,6 +1563,7 @@ export async function openInputSheet() {
     $('#in-native', s.body).innerHTML = nat.length ? `${icon('usb')} Android sees ${nat.length} input${nat.length > 1 ? 's' : ''}: ${nat.map(d => `${esc(d.name)} <span class="tag">${esc(d.typeName)}</span>`).join(', ')}${usb.length ? '' : ' — plug in a USB mic (USB-C / OTG) and it appears here.'}` : '';
   };
   await fill();
+  bindLatencyBox(s.body);
   const onDev = () => fill(); recorder.addEventListener('devices', onDev);
   $('#in-dev', s.body).onchange = async e => {
     const id = e.target.value, label = e.target.selectedOptions[0]?.textContent.replace(/^USB · /, '') || '';

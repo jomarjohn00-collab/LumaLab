@@ -1,0 +1,101 @@
+/* LumaLab 1.8.5 — Fx badge like the reference (small pill in the track colour at the bottom-left corner of the track
+   header, never over the input icon or the track number), the bottom bar FX button as a round Vocal Style thumbnail
+   with an "Fx" badge, latency calibration, Share FX and Audio Stretch.
+   Studio palette kept: #0C0E14 #161A23 #202532 #F2F4F8 #8C93A5 #7C6CFF #F5A524. */
+
+/* ---------- track header Fx pill ---------- */
+/* 1.8.4 drew its badge with `font: 700 9px/1 var(--font, inherit)` — `inherit` is not allowed inside the font shorthand,
+   so the browser dropped the whole declaration and the badge took the header's big font, covering the icon and the
+   number. Every size below is a plain length. */
+.studio.ll .trk-fxb { display: none !important; }
+.studio.ll .tl-row[data-track] .tl-head { position: sticky; }
+.studio.ll .trk-fxp { display: none; }
+.studio.ll .tl-inner.mt.phone-head .tl-row[data-track]:not(.collapsed) .trk-fxp,
+.studio.ll .tl-inner.compact-head .tl-row[data-track]:not(.collapsed) .trk-fxp {
+  display: inline-flex; align-items: center; justify-content: center; position: absolute; left: 5px; bottom: 5px; z-index: 2;
+  height: 16px; min-width: 22px; padding: 0 5px; margin: 0; border-radius: 8px; box-sizing: border-box;
+  font-family: inherit; font-size: 10px; line-height: 16px; font-weight: 700; font-style: italic; letter-spacing: 0;
+  border: 1px solid transparent; transition: background .15s, opacity .15s; }
+.studio.ll .trk-fxp.has { background: color-mix(in srgb, var(--c) 42%, #161A23); border-color: color-mix(in srgb, var(--c) 75%, #161A23); color: #F2F4F8; }
+.studio.ll .trk-fxp.none { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.08); color: #8C93A5; opacity: .6; }
+.studio.ll .trk-fxp:active { transform: scale(.94); }
+/* folded column: icon + number sit at the top, the pill gets its own row at the bottom */
+.studio.ll .tl-inner.compact-head .tl-row[data-track]:not(.collapsed) .trk-icon { justify-content: flex-start; padding: 8px 0 24px; box-sizing: border-box; }
+.studio.ll .tl-inner.compact-head .tl-row[data-track]:not(.collapsed) .trk-fxp,
+.studio.ll .tl-inner.mt.phone-head.compact-head .tl-row[data-track]:not(.collapsed) .trk-fxp { left: 50%; transform: translateX(-50%); }
+.studio.ll .tl-inner.mt.phone-head.compact-head .tl-row[data-track]:not(.collapsed) .trk-fxp:active { transform: translateX(-50%) scale(.94); }
+/* short rows (Compact layout / small track height): the number gives way to the pill */
+.studio.ll .tl-inner.compact-head .tl-row[data-track].short .trk-n { display: none; }
+/* full phone header: icon at the top of its column, the pill under it */
+.studio.ll .tl-inner.mt.phone-head:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-icon { align-self: start; margin-top: 6px; }
+.studio.ll .tl-inner.mt.phone-head:not(.compact-head) .tl-row[data-track]:not(.collapsed) .trk-meta > .fx-chip { margin-bottom: 0; }
+
+/* ---------- bottom bar: round Vocal Style thumbnail with an Fx badge ---------- */
+.studio.ll .st-tools .tool.fx-thumb { position: relative; width: 38px; height: 38px; min-width: 38px; padding: 0; border-radius: 50%; overflow: visible; background: none; }
+.studio.ll .st-tools .fx-thumb .fxt-art { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; overflow: hidden;
+  background: #202532; color: #8C93A5; box-shadow: 0 0 0 1px rgba(255,255,255,.1); }
+.studio.ll .st-tools .fx-thumb.has .fxt-art { color: #F2F4F8; background: color-mix(in srgb, #7C6CFF 45%, #202532); }
+.studio.ll .st-tools .fx-thumb.art .fxt-art { background: linear-gradient(var(--ang, 135deg), var(--a, #7C6CFF), var(--b, #202532)); box-shadow: 0 0 0 1.5px rgba(255,255,255,.35); }
+.studio.ll .st-tools .fx-thumb .fxt-art svg { width: 18px; height: 18px; }
+.studio.ll .st-tools .fx-thumb.art .fxt-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.studio.ll .st-tools .fx-thumb .fxt-badge { position: absolute; top: -3px; right: -5px; height: 15px; min-width: 20px; padding: 0 4px; border-radius: 8px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; font-family: inherit; font-size: 9.5px; line-height: 15px; font-weight: 700; font-style: italic;
+  background: #F2F4F8; color: #0C0E14; box-shadow: 0 0 0 2px #0C0E14; pointer-events: none; }
+.studio.ll .st-tools .fx-thumb:not(.has) .fxt-badge { background: #8C93A5; }
+.studio.ll .st-tools .fx-thumb:disabled { opacity: .45; }
+/* the AutoPitch pill's state badge: a small chip, same size on every phone */
+.studio.ll .ap-pill .tune-badge { font-size: 11px; line-height: 1; }
+
+/* ---------- latency: auto-detect ---------- */
+.lat-box { display: grid; gap: 8px; }
+.lat-box .lat-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lat-box .lat-val { font-variant-numeric: tabular-nums; }
+.lat-box .lat-note { font-size: 12px; color: var(--muted, #8C93A5); }
+.lat-box .lat-res.ok { color: #2bd98f; } .lat-box .lat-res.bad { color: #ff7a7a; }
+
+/* ---------- Share FX ---------- */
+.sfx { display: grid; gap: 12px; min-width: 0; }
+.sfx-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.sfx-tabs button { flex: none; padding: 7px 12px; border-radius: 999px; background: #202532; color: #c9cdd8; font-weight: 600; font-size: 13px; }
+.sfx-tabs button.on { background: #F2F4F8; color: #0C0E14; }
+.sfx-list { display: grid; gap: 8px; }
+.sfx-item { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: #161A23; min-width: 0; }
+.sfx-item .sfx-art { width: 40px; height: 40px; flex: none; border-radius: 10px; background: linear-gradient(var(--ang, 135deg), var(--a, #7C6CFF), var(--b, #202532)); overflow: hidden; position: relative; }
+.sfx-item .sfx-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sfx-item .sfx-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sfx-item .sfx-meta b, .sfx-item .sfx-meta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfx-item .sfx-meta small { color: #8C93A5; font-size: 12px; }
+.sfx-code { width: 100%; min-height: 64px; font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; box-sizing: border-box; }
+.sfx .row-gap { flex-wrap: wrap; }
+.sfx-err { color: #ff7a7a; font-size: 13px; overflow-wrap: anywhere; }
+
+/* ---------- Audio Stretch ---------- */
+.ast { display: flex; flex-direction: column; gap: 10px; padding: 12px; max-width: 760px; margin: 0 auto; min-width: 0; box-sizing: border-box; }
+.ast-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ast-top h1 { font-size: 20px; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ast-file { font-size: 12px; color: #8C93A5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ast-empty { display: grid; gap: 10px; padding: 24px 12px; text-align: center; border-radius: 16px; background: #161A23; }
+.ast-overview, .ast-zoom { position: relative; width: 100%; border-radius: 12px; background: #161A23; overflow: hidden; touch-action: none; }
+.ast-overview { height: 48px; }
+.ast-zoom { height: 150px; }
+.ast-overview canvas, .ast-zoom canvas { display: block; width: 100%; height: 100%; }
+.ast-keys { position: relative; height: 34px; border-radius: 8px; overflow: hidden; background: #0C0E14; }
+.ast-keys canvas { display: block; width: 100%; height: 100%; }
+.ast-note { position: absolute; right: 6px; top: 6px; font-size: 12px; font-weight: 700; color: #F2F4F8; background: rgba(12,14,20,.75); padding: 2px 6px; border-radius: 6px; pointer-events: none; }
+.ast-time { display: flex; justify-content: space-between; font-size: 12px; color: #8C93A5; font-variant-numeric: tabular-nums; }
+.ast-ctl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ast-box { padding: 10px; border-radius: 12px; background: #161A23; display: grid; gap: 6px; min-width: 0; }
+.ast-box h2 { font-size: 13px; margin: 0; color: #c9cdd8; font-weight: 600; }
+.ast-val { font-size: 22px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.ast-step { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ast-step button { width: 38px; height: 34px; border-radius: 10px; background: #202532; color: #F2F4F8; font-weight: 700; font-size: 16px; flex: none; }
+.ast-step input[type=range] { flex: 1; min-width: 0; }
+.ast-transport { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.ast-transport .icon-btn { width: 44px; height: 44px; }
+.ast-transport .ast-play { width: 58px; height: 58px; border-radius: 50%; background: #F2F4F8; color: #0C0E14; display: grid; place-items: center; }
+.ast-marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ast-marks .chip.on { background: #7C6CFF; color: #fff; }
+.ast-status { font-size: 12px; color: #8C93A5; min-height: 16px; }
+.ast-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 420px) { .ast-ctl { grid-template-columns: 1fr; } .ast-zoom { height: 130px; } }
+html[data-theme="light"] .ast-box, html[data-theme="light"] .ast-empty, html[data-theme="light"] .ast-overview, html[data-theme="light"] .ast-zoom, html[data-theme="light"] .sfx-item { background: #e9ebf1; }
