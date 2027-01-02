@@ -100,7 +100,7 @@ jobs:
         run: SHOTS=shots python tests/e2e/v182.py
       - name: v1.8.3 checks (360 + 390 px phones — multitrack lanes, Vocal Styles cards + Blend, AutoPitch Style pill + preset icons, AI chat project actions, device ban screen; Clip AI panels at 360 / 390 / 412 px never overflow)
         run: SHOTS=shots python tests/e2e/v183.py
-      - name: v1.8.4 checks (LIVE engine at 44.1 + 48 kHz — FX added and Tune switched on/off while playing, pre-rendered track going live: 0 clicks, tempo/length within 0.5 %, pitch within 0.5 %; 360 px phone headers + Track mixer panel + clip pill + Account)
+      - name: 'v1.8.4 checks (LIVE engine at 44.1 + 48 kHz — FX added and Tune switched on/off while playing, pre-rendered track going live: 0 clicks, tempo/length within 0.5 %, pitch within 0.5 %; 360 px phone headers + Track mixer panel + clip pill + Account)'
         run: SHOTS=shots python tests/e2e/v184.py
       - name: v1.8.5 Audio Stretch (360 + 412 px — Home tile, A4 on the pitch ruler, speed −/+ and pitch ♭/♯, markers + A/B loop, realtime worklet playback wraps the loop, stretched WAV export length)
         run: SHOTS=shots python tests/e2e/v185_stretch.py
