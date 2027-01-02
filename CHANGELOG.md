@@ -2,7 +2,7 @@
 
 ## 1.8.5 — 2027-01-02
 
-LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect, true-peak limiting and clip fades. No database update.
+LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect, true-peak limiting clip fades and **Share FX presets**. Share FX links / Send / Browse need the 1.8.5 database update (see INSTALLATION.md); everything else needs none.
 
 ### Added
 - **Fx corner pill + round FX button** on track headers.
@@ -16,6 +16,9 @@ LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect
 - **Stereo before pan:** mono takes are converted to stereo before the pan stage, so mono takes in old projects play 3 dB louder than before (now matching stereo takes).
 - **True-peak limiters** on the master and preset chains (+4 samples latency).
 - **De-esser** added to the bright Vocal Styles.
+
+### Added — Share FX presets
+- **Share FX presets**: on any of My Presets tap ⋯ → **Share** (copy link, copy code, system share), **Send to @username** (they get a notification with **Import**), or tick “Also list it” to put it in **Shared presets** (Browse: Public · Shared by me, Stop sharing). Import from a link or `LL1.` code always shows a preview first and adds to My Presets only on **Save**. Only the preset’s FX settings are shared (name, effect chain, Blend, colour / cover, creator name) — never audio, tracks or projects; every payload is strictly validated (known effects and settings only, clamped, size-limited, never evaluated). The `LL1.` code is self-contained and imports offline; links are `lumalab://fx/<id>` (Android) and `…/LumaLab/#/fx/<id>` (web). Needs `supabase/migrations/20270101120000_v185_shared_fx.sql` for links / send / browse (codes work without it).
 
 ## 1.8.4 — 2027-01-01
 

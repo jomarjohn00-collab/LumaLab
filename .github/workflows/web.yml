@@ -104,6 +104,8 @@ jobs:
         run: SHOTS=shots python tests/e2e/v184.py
       - name: v1.8.5 Audio Stretch (360 + 412 px — Home tile, A4 on the pitch ruler, speed −/+ and pitch ♭/♯, markers + A/B loop, realtime worklet playback wraps the loop, stretched WAV export length)
         run: SHOTS=shots python tests/e2e/v185_stretch.py
+      - name: v1.8.5 Share FX checks (#/fx/c/<code> link → Import preview → Save to My Presets; tampered code refused; only FX settings saved)
+        run: SHOTS=shots python tests/e2e/v185_sharefx.py
       - name: v1.6.5 clean-effects checks (crossfades, tails, click-free sweeps)
         run: python tests/e2e/v165_clean.py
       - name: Account/cloud/social UI (fake Supabase client) + Local mode

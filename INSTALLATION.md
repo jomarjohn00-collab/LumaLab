@@ -45,7 +45,7 @@ None are needed to use LumaLab. Cloud accounts are optional — see README → *
 
 ## Database — pending SQL for 1.8.5
 
-1.8.5 itself needs no database update. If your Supabase project has not had them yet, run the two earlier migrations **in this order**: first the 1.8.2 update (`supabase/migrations/20261231180000_v182_moderation.sql`), then the 1.8.3 update (`supabase/migrations/20261231200000_v183_device_ban.sql`). Both are described below.
+Run these **in this order** (skip any your Supabase project already has): first the 1.8.2 update (`supabase/migrations/20261231180000_v182_moderation.sql`), then the 1.8.3 update (`supabase/migrations/20261231200000_v183_device_ban.sql`), then the 1.8.5 Share FX update (`supabase/migrations/20270101120000_v185_shared_fx.sql` — only needed for preset links, Send to @username and Browse; `LL1.` share codes work without it). All are described below.
 
 ## Database update for 1.8.2 (moderation) — owner, once
 
@@ -65,3 +65,10 @@ Until the migration is run, 1.8.2 works as before and nobody is treated as banne
 3. Nothing else to set up. Optional: switch hardware-id matching off with `update public.moderation_settings set device_ban = false where id = 1;`.
 
 What it does: the Android app (1.8.3+) sends a SHA-256 hash of the phone's device id, so a ban survives clearing the app's data or reinstalling; any account that signs in on that phone is banned too (administrators / owners excepted), and a signed-out banned phone sees the ban screen. Unbanning the account frees the phone. Until the migration is run, 1.8.3 falls back to the 1.8.2 install-id check.
+
+## Database update for 1.8.5 (Share FX presets) — owner, once
+
+1. Run the 1.8.2 and 1.8.3 updates above first if you have not (same SQL editor).
+2. New query → paste the whole of `supabase/migrations/20270101120000_v185_shared_fx.sql` → **Run**. Additive and safe to run again. (`supabase/schema.sql` already includes it for a fresh project.)
+
+What it does: adds `shared_fx_presets` (only FX preset settings; read through functions, owner-only table access), the `fx_share` notification kind, and the share / open / send-to-@username / browse / stop-sharing functions with ban, block and rate-limit checks. Until it is run, 1.8.5 still shares presets as `LL1.` codes; links, Send and Browse show a short “needs the 1.8.5 server update” note.
