@@ -53,13 +53,15 @@ export async function mountHome(el) {
     </section>
     <div data-homefeed></div>
     <button class="banner glass fx-link" data-goto="splitter">${icon('stems')}<div><b>Splitter</b><small>Separate the vocals and the music of any song — then sing over it or remix it</small></div>${icon('chevron')}</button>
+    <button class="banner glass fx-link" data-stretch>${icon('stretch')}<div><b>Audio Stretch</b><small>Slow down or speed up any song or video without changing the pitch — or change the key — to learn it or practice</small></div>${icon('chevron')}</button>
     <button class="banner glass fx-link" data-goto="effects">${icon('fx')}<div><b>Effects & vocal presets</b><small>AutoPitch, reverbs, EQ, compressor and 20+ presets — preview them on your track</small></div>${icon('chevron')}</button>
     <section><div class="sec-head"><h2>${t('Recent projects')}</h2><button class="link" data-goto="projects">${t('See all')}</button></div>
       <div class="plist">${projects.slice(0, 5).map(projectCard).join('') || `<p class="muted">${t('Nothing yet — your sessions will appear here.')}</p>`}</div></section>
   </div>`;
   el.onclick = async e => {
-    const b = e.target.closest('[data-q],[data-open],[data-goto],[data-recover],[data-discard],[data-take],[data-droptake]'); if (!b || b.tagName === 'INPUT') return;
+    const b = e.target.closest('[data-q],[data-stretch],[data-open],[data-goto],[data-recover],[data-discard],[data-take],[data-droptake]'); if (!b || b.tagName === 'INPUT') return;
     // 1.7.6: Import audio / Master a song are real buttons; the file picker opens right inside the tap (before any await)
+    if ('stretch' in b.dataset) return import('./stretch.js').then(m => m.openStretch()); // 1.8.5
     if (b.dataset.q === 'import') return importIntoNewProject(pickFiles({ accept: MEDIA_ACCEPT, multiple: true }));
     if (b.dataset.q === 'master') return masterASong(pickFiles({ accept: MEDIA_ACCEPT }));
     if (b.dataset.droptake) { if (await confirmDlg('Discard recording?', 'The unfinished recording is deleted.', { ok: 'Discard', danger: true })) { await store.clearTake(b.dataset.droptake); mountHome(el); } return; }
@@ -132,6 +134,7 @@ export function openCreateSheet() {
   <div class="newtrack create">
     <button class="nt" data-c="synth"><span class="nt-ic" style="--c:#2bd98f">${icon('keys')}</span><b>Virtual Instruments</b><small>Synths, keys and the on-screen/MIDI keyboard</small></button>
     <button class="nt" data-c="bass"><span class="nt-ic" style="--c:#3d8bff">${icon('bass')}</span><b>Bass</b><small>Sub, 808 and acid bass</small></button>
+    <button class="nt" data-c="stretch"><span class="nt-ic" style="--c:#7C6CFF">${icon('stretch')}</span><b>Audio Stretch</b><small>Change speed or key of any song</small></button>
     <button class="nt" data-c="master"><span class="nt-ic" style="--c:#ff5cc8">${icon('master')}</span><b>Master a song</b><small>Import a mix and master it</small></button>
   </div>${app.project ? `<p class="small muted">Record, beat and import start a <b>new project</b>. To add a track to “${esc(app.project.name)}”, use <b>+</b> in the Studio.</p>` : ''}`, { title: t('Create'), cls: 'create-sheet' });
   s.body.onclick = async e => {
@@ -143,6 +146,7 @@ export function openCreateSheet() {
     if (c === 'beat') return makeABeat();
     if (c === 'synth' || c === 'bass') { await newProject(c === 'synth' ? 'Keys' : 'Bassline'); commit('Add track', p => { const tr = createTrack(p, c); addPatternClip(p, tr.id, 'notes', 0); }); go('studio'); }
     if (c === 'splitter') go('splitter');
+    if (c === 'stretch') import('./stretch.js').then(m => m.openStretch());
     if (c === 'publish') import('./publish.js').then(m => m.openPublish());
   };
   // importing audio/video INTO a new Studio project is a creation tool (to sing over, remix or master) — it can never be

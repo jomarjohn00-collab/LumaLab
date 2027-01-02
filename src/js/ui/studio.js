@@ -1208,6 +1208,7 @@ function trackMenu(anchor, t) {
     { label: 'Export as MP3', icon: 'download', action: () => exportTrack(t.id, { format: 'mp3' }) },
     { label: 'Export as WAV', icon: 'download', action: () => exportTrack(t.id) },
     { label: 'All effect settings', icon: 'sliders', action: () => openFxPanel(t.id) },
+    ...(t.type === 'audio' && app.project.clips.some(c => c.trackId === t.id) ? [{ label: 'Audio Stretch', icon: 'stretch', action: () => import('./stretch.js').then(m => m.openStretch({ trackId: t.id })) }] : []), // 1.8.5
     ...(t.type !== 'audio' ? [{ label: 'New pattern at playhead', icon: 'plus', action: () => addPattern(t, snapTime(engine.position, app.project.bpm, 1)) }] : []),
     ...(t.type === 'audio' && !t.frozen && canFreeze(app.project, t.id) ? [{ label: 'Freeze & flatten (commit FX to audio)', icon: 'snow', action: () => freeze(t, { flatten: true }) }] : []),
     { label: t.autoLane ? 'Hide automation' : 'Volume automation', icon: 'mixer', action: () => commit('Automation lane', () => { t.autoLane = t.autoLane ? null : 'volume'; }) },
