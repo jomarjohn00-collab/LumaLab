@@ -10,7 +10,7 @@ import { normMatch, MATCH_BANDS } from '../dsp/matcheq.js';
 
 /** Chromium's DynamicsCompressorNode delays its signal by a fixed 6 ms look-ahead */
 export const COMPRESSOR_DELAY = 0.006;
-export const masterLimiterLatency = sr => Math.round(sr * 0.003) / sr;
+export const masterLimiterLatency = sr => (Math.round(sr * 0.003) + 4) / sr; // + the true-peak detector (1.8.5)
 
 const ramp = (ctx, param, v) => { if (isLive(ctx)) { try { param.setTargetAtTime(v, when(ctx), param.automationRate === 'k-rate' ? 0.05 : 0.02); return; } catch { /* */ } } param.value = v; };
 

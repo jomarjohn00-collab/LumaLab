@@ -1,4 +1,5 @@
 // Effect catalogue: parameters, ranges, categories, chain presets and AutoTune presets. Pure data, shared by UI + engine.
+import { leveled, presetTrimDb } from './preset-levels.js';
 import { NOTE_NAMES, SCALE_LABELS, tunerScale } from '../dsp/scales.js';
 
 const P = (label, min, max, def, step = 0.01, unit = '', extra = {}) => ({ label, min, max, def, step, unit, ...extra });
@@ -629,7 +630,7 @@ export function importPresets(json, existing = []) {
 }
 export const duplicateName = (name, existing) => { let i = 2, n = `${name} copy`; while (existing.some(u => u.name === n)) n = `${name} copy ${i++}`; return n.slice(0, 40); };
 
-export const chainFromPreset = name => (CHAIN_PRESETS[name] || []).map(([t, p]) => newFx(t, p));
+export const chainFromPreset = name => leveled((CHAIN_PRESETS[name] || []).map(([t, p]) => newFx(t, p)), presetTrimDb('chain', name)); // 1.8.5 loudness-matched
 
 /** Harmony voice table: param key -> semitone interval (diatonic snapping happens in the worklet when "In key" is on). */
 export const HARMONY_VOICES = [['octaveUp', 12], ['fifthUp', 7], ['fourthUp', 5], ['thirdUp', 4], ['thirdDown', -3], ['fourthDown', -5], ['fifthDown', -7], ['octaveDown', -12]];
@@ -701,10 +702,11 @@ const INTENSITY_KEYS = { pitchcorrect: ['strength'], studioReverb: ['mix'], hall
 /** Build a style's chain at an intensity (0..1). Effects whose amount reaches 0 stay in the chain but are switched off. */
 export function styleChain(style, intensity = 0.7, project = {}) {
   const k = Math.max(0, Math.min(1, intensity));
-  return style.chain.map(([t, p]) => {
+  const out = style.chain.map(([t, p]) => {
     const full = { ...defaultParams(t), ...p }, q = { ...full };
     for (const key of INTENSITY_KEYS[t] || []) q[key] = t === 'widener' ? 1 + (full[key] - 1) * k : full[key] * k;
     if (t === 'autotune' || t === 'harmony') { q.key = project.key ?? q.key; if (!p.scale) q.scale = tunerScale(project.scale); }
     const f = newFx(t, q); if (k === 0 && (INTENSITY_KEYS[t] || []).length) f.enabled = false; return f;
   });
+  return leveled(out, presetTrimDb('sgroup', style.name) * k); // 1.8.5 loudness-matched (the trim follows Intensity)
 }

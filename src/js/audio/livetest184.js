@@ -71,7 +71,7 @@ export function analyseCapture(x, sr, { captureStartSong, rate = 1 } = {}) {
 }
 
 let capNode = null;
-async function captureNode(ctx) {
+export async function captureNode(ctx) {
   if (capNode?.context === ctx) return capNode;
   const code = `class Cap extends AudioWorkletProcessor { constructor(){ super(); this.on=false; this.port.onmessage=e=>{ this.on=e.data.on; if(e.data.on){ this.buf=[]; this.start=currentFrame; } else this.port.postMessage({ start: this.start, chunks: this.buf }); }; }
     process(inp){ const c=inp[0]; if(this.on && c && c[0]) this.buf.push(new Float32Array(c[0])); else if (this.on) this.buf.push(new Float32Array(128)); return true; } }

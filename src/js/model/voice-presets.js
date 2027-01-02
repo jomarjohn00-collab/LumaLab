@@ -6,6 +6,7 @@
 // Pure data + functions (no browser APIs): used by ui/autopitch.js, the unit tests and the live monitor.
 import { newFx, defaultParams } from './effects-def.js';
 import { tunerScale } from '../dsp/scales.js';
+import { leveled, presetTrimDb } from './preset-levels.js';
 
 /**
  * tune: pitch-correction character at FULL intensity.
@@ -108,7 +109,7 @@ export function voicePresetChain(preset, intensity = 0.8, project = {}) {
     if (type === 'harmony') { f.params.key = tune.key; f.params.scale = tune.scale; }
     chain.push(f);
   }
-  return chain;
+  return leveled(chain, presetTrimDb('voice', preset.name)); // 1.8.5 loudness-matched
 }
 
 /** a short fingerprint of what a preset does (tests: every preset must be different from every other) */

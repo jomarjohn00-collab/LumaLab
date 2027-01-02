@@ -32,7 +32,7 @@ async def close_session(page):
 async def fx_rack(page, i=0):
     """track FX → Presets & effects → Knobs: the 1.7.0 effects rack (.fxs)"""
     await strip(page, i)
-    await (await controls(page, i)).locator('[data-act=fx]').first.click()
+    await (await controls(page, i)).locator('[data-act=fx]:visible').first.click()
     await page.wait_for_selector('.pfx [data-rack]')
     await page.click('.pfx [data-rack]'); await page.wait_for_selector('.fxs.open')
 

@@ -114,11 +114,11 @@ async def main():
         C = f"{A}.project.clips[0]"
         await page.click('#clipbar [data-clip=more]'); await page.wait_for_selector('.clipmenu')
         items = await page.evaluate("[...document.querySelectorAll('.clipmenu .cm-row b')].map(b => b.textContent.trim())"); print('  menu', items)
-        assert items == ['Denoiser', 'Adjust precisely', 'Shift', 'Speed', 'Key', 'Edit pitch', 'Duplicate', 'Split', 'Rename', 'Reverse'], items  # 1.7.8 clip edit sheet
+        assert items == ['Denoiser', 'Fade', 'Adjust precisely', 'Shift', 'Speed', 'Key', 'Edit pitch', 'Duplicate', 'Split', 'Rename', 'Reverse'], items  # 1.7.8 clip edit sheet
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-menu.png'))
         # Fade (1.7.8: in Adjust precisely)
-        await page.click('.clipmenu [data-cm=adjust]'); await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-fi]'); r.value = 0.5; r.dispatchEvent(new Event('input', {bubbles: true})); const o = document.querySelector('.clipmenu [data-fo]'); o.value = 1; o.dispatchEvent(new Event('input', {bubbles: true})); })()")
-        f = await page.evaluate(f"[{C}.fadeIn, {C}.fadeOut]"); print('  fades', f); assert f == [0.5, 1], f
+        await page.click('.clipmenu [data-cm=adjust]'); await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-fi]'); r.value = 0.5; r.dispatchEvent(new Event('input', {bubbles: true})); const o = document.querySelector('.clipmenu [data-fo]'); o.value = 0.8; o.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        f = await page.evaluate(f"[{C}.fadeIn, {C}.fadeOut]"); print('  fades', f); assert f == [0.5, 0.8], f  # 1.8.5: each fade ≤ half the clip
         await page.screenshot(path=os.path.join(SHOTS, 'v166-clip-fade.png'))
         await page.evaluate("(() => { const r = document.querySelector('.clipmenu [data-g]'); r.value = -6; r.dispatchEvent(new Event('input', {bubbles: true})); })()")
         g = await page.evaluate(f"{C}.gain"); assert abs(g - 0.501) < 0.01, g

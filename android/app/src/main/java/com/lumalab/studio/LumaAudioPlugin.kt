@@ -124,7 +124,37 @@ class LumaAudioPlugin : Plugin() {
         res.put("proAudio", pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_PRO))
         res.put("usbHost", pm.hasSystemFeature(PackageManager.FEATURE_USB_HOST))
         res.put("sdk", Build.VERSION.SDK_INT)
+        // 1.8.5 recording latency: what Android reports for the music stream (ms, buffer + mixer + device; -1 = unknown)
+        // and the route that is playing, so the app can keep one calibrated delay per output (speaker / wired / Bluetooth / USB)
+        res.put("outputLatencyMs", nativeOutputLatencyMs(am))
+        val route = currentOutput(am)
+        res.put("outputRoute", route?.let { routeKind(it.type) } ?: "speaker")
+        res.put("outputName", route?.productName?.toString() ?: "")
+        res.put("outputId", route?.id ?: 0)
         call.resolve(res)
+    }
+
+    /** AudioManager.getOutputLatency(int) is hidden API; read through reflection, -1 when it is not there */
+    private fun nativeOutputLatencyMs(am: AudioManager): Int = try {
+        val m = AudioManager::class.java.getMethod("getOutputLatency", Int::class.javaPrimitiveType)
+        (m.invoke(am, AudioManager.STREAM_MUSIC) as? Int) ?: -1
+    } catch (e: Exception) { -1 }
+
+    /** the output media plays through: Bluetooth A2DP / LE > wired / USB > the built-in speaker */
+    private fun currentOutput(am: AudioManager): AudioDeviceInfo? {
+        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            ?: outs.firstOrNull { AudioTypes.isBluetooth(it.type) && it.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET }
+            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
+            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+    }
+
+    private fun routeKind(type: Int): String = when {
+        AudioTypes.isBluetooth(type) -> "bluetooth"
+        type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
+        type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_DEVICE -> "usb"
+        else -> "speaker"
     }
 
     private fun micState(): String = when (getPermissionState("microphone")) {

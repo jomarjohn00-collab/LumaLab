@@ -90,7 +90,7 @@ test('offline rhymes (English + Filipino), own words first', () => {
 
 test('clip model: fades, shift/slip, loops (split keeps phase), processed audio, freeze/flatten, audio ids', () => {
   const p = P.createProject('t'), t = P.createTrack(p, 'audio'), c = P.addAudioClip(p, t.id, 'a1', 1, 4);
-  P.setClipFades(p, c.id, { fadeIn: 3, fadeOut: 3 }); assert.equal(c.fadeIn, 3); assert.equal(c.fadeOut, 1);
+  P.setClipFades(p, c.id, { fadeIn: 3, fadeOut: 3 }); assert.equal(c.fadeIn, 2); assert.equal(c.fadeOut, 2); // 1.8.5: each fade ≤ half the clip
   P.nudgeClip(p, c.id, -5); assert.equal(c.start, 0);
   P.trimClip(p, c.id, 'left', 1); assert.equal(c.offset, 1); P.slipClip(p, c.id, 0.5); assert.equal(c.offset, 0.5);
   const len = c.duration; P.toggleClipLoop(p, c.id); assert.equal(c.loopLen, len); assert.equal(c.duration, 2 * len);

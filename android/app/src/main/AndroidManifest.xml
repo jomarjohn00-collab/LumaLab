@@ -29,6 +29,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.lumalab.studio" android:host="auth-callback" />
             </intent-filter>
+            <!-- 1.8.5: shared FX presets (lumalab://fx/<id> or lumalab://fx/c/<share code>) open the Import sheet -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lumalab" android:host="fx" />
+            </intent-filter>
 
         </activity>
 

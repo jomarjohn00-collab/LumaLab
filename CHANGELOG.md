@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.8.5 — 2027-01-02
+
+LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect, true-peak limiting clip fades and **Share FX presets**. Share FX links / Send / Browse need the 1.8.5 database update (see INSTALLATION.md); everything else needs none.
+
+### Added
+- **Fx corner pill + round FX button** on track headers.
+- **Auto-detect recording delay** per output device, with a ±100 ms fine-tune; the offset used is kept in each recorded clip.
+- **Clip fades:** Fade In / Fade Out in the clip Edit options, with draggable fade handles on the clip's top corners and a curve choice (linear / smooth / exponential). Non-destructive; identical in playback, freeze, mix export and mastering export.
+- **Audio Stretch** (Home tile, Create › More, or a track's menu): open a song, the sound of a video or a project track; slow it down or speed it up 0.25×–2× without changing the pitch, or shift the key −12…+12 semitones without changing the tempo (phase vocoder with phase locking, live in an AudioWorklet); piano ruler with the detected note, zoomed waveform under a fixed playhead + overview, markers, A/B loop, skip back/forward; Export WAV or Send to studio as a new track.
+- **lumalab://fx links** open an effect preset directly.
+
+### Changed
+- **Loudness-matched presets:** Vocal Styles, chain, library and voice presets now land within ±0.5 LU of the dry signal.
+- **Stereo before pan:** mono takes are converted to stereo before the pan stage, so mono takes in old projects play 3 dB louder than before (now matching stereo takes).
+- **True-peak limiters** on the master and preset chains (+4 samples latency).
+- **De-esser** added to the bright Vocal Styles.
+
+### Added — Share FX presets
+- **Share FX presets**: on any of My Presets tap ⋯ → **Share** (copy link, copy code, system share), **Send to @username** (they get a notification with **Import**), or tick “Also list it” to put it in **Shared presets** (Browse: Public · Shared by me, Stop sharing). Import from a link or `LL1.` code always shows a preview first and adds to My Presets only on **Save**. Only the preset’s FX settings are shared (name, effect chain, Blend, colour / cover, creator name) — never audio, tracks or projects; every payload is strictly validated (known effects and settings only, clamped, size-limited, never evaluated). The `LL1.` code is self-contained and imports offline; links are `lumalab://fx/<id>` (Android) and `…/LumaLab/#/fx/<id>` (web). Needs `supabase/migrations/20270101120000_v185_shared_fx.sql` for links / send / browse (codes work without it).
+
 ## 1.8.4 — 2027-01-01
 
 LumaLab Studio 1.8.4 — fixes the **speed-up and crackle when an effect or AutoPitch / Tune is changed while the song plays**, smooths **AutoPitch on big note jumps**, and makes the phone studio work like the reference: **track headers that fold while you scroll**, a **Track mixer panel** with pan knobs, clip tools that never cover the headers, and an Account page that stays put. No database update.

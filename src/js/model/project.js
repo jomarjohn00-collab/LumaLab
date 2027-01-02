@@ -92,7 +92,9 @@ export function moveClip(project, clipId, newStart, newTrackId) {
 }
 
 /** trim the left or right edge to an absolute timeline time */
-export function trimClip(project, clipId, edge, time, minLen = 0.05) {
+/** trim one edge to `time`; 1.8.5: the clip's fades are clamped to half its new length */
+export function trimClip(project, clipId, edge, time, minLen = 0.05) { return clampClipFades(trimClipEdge(project, clipId, edge, time, minLen)); }
+function trimClipEdge(project, clipId, edge, time, minLen = 0.05) {
   const c = getClip(project, clipId); if (!c) return null;
   const srcLen = sourceLength(project, c);
   if (edge === 'left' && c.loopLen) {
@@ -125,7 +127,7 @@ export function splitClip(project, clipId, time) {
   const right = { ...structuredClone(c), id: uid('clp'), start: time, offset: c.offset + leftLen, duration: c.duration - leftLen };
   if (c.loopLen) { right.offset = c.offset; right.loopPhase = ((c.loopPhase || 0) + leftLen) % c.loopLen; } // looped clip: same loop, later phase
   if (c.fadeOut) { right.fadeOut = Math.min(c.fadeOut, right.duration); c.fadeOut = 0; } if (c.fadeIn) { right.fadeIn = 0; c.fadeIn = Math.min(c.fadeIn, leftLen); }
-  c.duration = leftLen;
+  c.duration = leftLen; clampClipFades(c); clampClipFades(right);
   project.clips.push(right);
   return right;
 }
@@ -138,11 +140,22 @@ export function duplicateClip(project, clipId) {
 
 /* ---------- 1.6.6 clip tools (clip menu) — pure, undoable through commit() ---------- */
 export const MAX_FADE = 30;
-/** fade in / out in seconds; together they never exceed the clip length */
-export function setClipFades(project, clipId, { fadeIn, fadeOut } = {}) {
+/** 1.8.5: the longest fade a clip of `duration` s takes — half the clip (so fade in and fade out never overlap) */
+export const maxFade = duration => Math.max(0, (+duration || 0) / 2);
+/** 1.8.5: keep a clip's fades inside 0 … half its length (after trim, split, processing, or an old project) */
+export function clampClipFades(c) {
+  if (!c) return c; const m = maxFade(c.duration);
+  if (c.fadeIn) c.fadeIn = Math.max(0, Math.min(+c.fadeIn || 0, m));
+  if (c.fadeOut) c.fadeOut = Math.max(0, Math.min(+c.fadeOut || 0, m));
+  return c;
+}
+/** fade in / out in seconds (non-destructive clip fields); 1.8.5: each one 0 … half the clip length */
+export function setClipFades(project, clipId, { fadeIn, fadeOut, fadeInShape, fadeOutShape } = {}) {
   const c = getClip(project, clipId); if (!c) return null;
-  if (fadeIn != null) c.fadeIn = Math.max(0, Math.min(MAX_FADE, +fadeIn, c.duration - (c.fadeOut || 0)));
-  if (fadeOut != null) c.fadeOut = Math.max(0, Math.min(MAX_FADE, +fadeOut, c.duration - (c.fadeIn || 0)));
+  const m = maxFade(c.duration);
+  if (fadeIn != null) c.fadeIn = Math.max(0, Math.min(m, +fadeIn || 0));
+  if (fadeOut != null) c.fadeOut = Math.max(0, Math.min(m, +fadeOut || 0));
+  if (fadeInShape) c.fadeInShape = fadeInShape; if (fadeOutShape) c.fadeOutShape = fadeOutShape;
   return c;
 }
 /** Shift: move the clip on the timeline by `dt` seconds (never before 0) */

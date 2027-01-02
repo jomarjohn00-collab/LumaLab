@@ -107,6 +107,8 @@ export function parseRoute(hash) {
   const h = String(hash || '').replace(/^#/, '');
   let m = /^\/?u\/([A-Za-z0-9_.]{1,40})\/?$/.exec(h); if (m) return { view: 'profile', username: m[1].toLowerCase() };
   m = /^\/?join\/([A-Za-z0-9_-]{8,80})\/?$/.exec(h); if (m) return { view: 'join', token: m[1] };
+  m = /^\/?fx\/c\/(LL[01]\.[A-Za-z0-9_-]{8,24000})\/?$/.exec(h); if (m) return { view: 'home', fxCode: m[1] }; // 1.8.5 shared FX preset code
+  m = /^\/?fx\/([A-Za-z0-9_-]{8,40})\/?$/.exec(h); if (m) return { view: 'home', fxId: m[1] }; // 1.8.5 shared FX preset link
   m = /^\/?p\/([A-Za-z0-9_-]{1,80})\/?$/.exec(h); if (m) return { view: 'studio', projectId: m[1] };
   return { view: h.replace(/^\//, '') || 'home' };
 }
