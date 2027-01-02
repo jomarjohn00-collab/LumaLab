@@ -8,6 +8,7 @@ LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect
 - **Fx corner pill + round FX button** on track headers.
 - **Auto-detect recording delay** per output device, with a ±100 ms fine-tune; the offset used is kept in each recorded clip.
 - **Clip fades:** Fade In / Fade Out in the clip Edit options, with draggable fade handles on the clip's top corners and a curve choice (linear / smooth / exponential). Non-destructive; identical in playback, freeze, mix export and mastering export.
+- **Audio Stretch** (Home tile, Create › More, or a track's menu): open a song, the sound of a video or a project track; slow it down or speed it up 0.25×–2× without changing the pitch, or shift the key −12…+12 semitones without changing the tempo (phase vocoder with phase locking, live in an AudioWorklet); piano ruler with the detected note, zoomed waveform under a fixed playhead + overview, markers, A/B loop, skip back/forward; Export WAV or Send to studio as a new track.
 - **lumalab://fx links** open an effect preset directly.
 
 ### Changed
