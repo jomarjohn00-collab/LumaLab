@@ -20,7 +20,7 @@ export const SPEED_MIN = 0.25, SPEED_MAX = 2, SPEED_STEP = 0.05;
 export const SEMI_MIN = -12, SEMI_MAX = 12, SEMI_STEP = 0.5;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /** snap to the UI grid: speed 0.05 steps, pitch 0.5 semitone steps */
-export const snapSpeed = v => clamp(Math.round((Number.isFinite(+v) ? +v : 1) / SPEED_STEP) * SPEED_STEP, SPEED_MIN, SPEED_MAX);
+export const snapSpeed = v => clamp(Math.round(Math.round((Number.isFinite(+v) ? +v : 1) / SPEED_STEP) * SPEED_STEP * 100) / 100, SPEED_MIN, SPEED_MAX);
 export const snapSemis = v => clamp(Math.round((Number.isFinite(+v) ? +v : 0) / SEMI_STEP) * SEMI_STEP, SEMI_MIN, SEMI_MAX);
 export const fmtSpeed = v => `${snapSpeed(v).toFixed(2)}x`;
 export const fmtSemis = v => { const s = snapSemis(v); return `${s > 0 ? '+' : s < 0 ? '−' : ''}${Math.abs(s).toFixed(2)} st`; };
@@ -91,7 +91,9 @@ export class Stretcher {
   get position() {
     const g = this.rd, ch = this.chunks;
     for (let i = ch.length - 1; i >= 0; i--) if (ch[i].at <= g) return ch[i].src + (g - ch[i].at) * ch[i].slope;
-    return ch.length ? ch[0].src - (ch[0].at - g) * ch[0].slope : this.pos + this.N / 2;
+    if (ch.length) return ch[0].src - (ch[0].at - g) * ch[0].slope;
+    // nothing rendered yet: the next frame (window start this.pos) lands at intermediate ibBase + ibLen
+    return this.pos + this.N / 2 + (g - (this.ibBase + this.ibLen) - this.N / 2) * (this.speed / this.r);
   }
 
   /** one analysis/synthesis frame → Hs finished samples appended to the intermediate buffer */
@@ -155,9 +157,9 @@ export class Stretcher {
       o.copyWithin(0, Hs); o.fill(0, N - Hs);
     }
     this.ibLen += Hs;
-    // mapping intermediate index → source position for the position readout (frame centre a + N/2 ↔ at − 3Hs + N/2…)
-    this.chunks.push({ at, src: a + N / 2 - (N / 2 - (this.written === 0 ? 0 : 0)) * slope - (N / 2 - Hs * 0) * 0, slope });
-    this.chunks[this.chunks.length - 1].src = (a + N / 2) - (this._ctr(at) - at) * slope;
+    // mapping intermediate index → source position: this frame's window occupies intermediate [at, at + N), so its
+    // centre at + N/2 holds source a + N/2; around it the source advances `slope` samples per intermediate sample.
+    this.chunks.push({ at, src: a + N / 2 - (this._ctr(at) - at) * slope, slope });
     if (this.chunks.length > 64) this.chunks.splice(0, this.chunks.length - 64);
     this.written += Hs;
     // next analysis position (+ A/B loop wrap → phase reset, the window overlap crossfades the join)
@@ -165,7 +167,7 @@ export class Stretcher {
     if (this.loopB > 0 && this.pos + N / 2 >= this.loopB) { this.pos = this.loopA - N / 2 + (this.pos + N / 2 - this.loopB); this.reset = true; }
   }
   // the intermediate index that holds the centre of the frame whose chunk starts at `at`
-  _ctr(at) { return at + this.N / 2 - (this.N - this.Hs) + this.Hs * 0 + (this.N / 2 - this.Hs * 2) * 0 + (this.N - this.Hs) - this.N / 2 + this.N / 2 - this.Hs * 0 - (this.N / 2 - (this.N / 2)); }
+  _ctr(at) { return at + this.N / 2; }
 
   _room(n) {
     if (this.ibLen + n <= this.cap) return;
