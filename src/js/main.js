@@ -147,6 +147,10 @@ async function boot() {
   if (authInUrl && restored) toast('Signed in');
   const openRel = r => import('./ui/feed.js').then(m => m.openRelease(r)).catch(e => console.warn(e));
   if (relLink) openRel(relLink);
+  // 1.8.5 shared FX preset link (#/fx/<id> or #/fx/c/<code>): preview → Save to My Presets
+  const openFx = r => import('./ui/sharefx.js').then(m => m.openImport(r.fxCode ? { code: r.fxCode } : { id: r.fxId })).catch(e => console.warn(e));
+  if (route.fxId || route.fxCode) openFx(route);
+  window.addEventListener('hashchange', () => { const r = parseRoute(location.hash); if (r.fxId || r.fxCode) { openFx(r); history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); } });
   window.addEventListener('hashchange', () => { const r = parseReleaseRoute(location.hash); if (r) { openRel(r); history.replaceState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); } });
   window.addEventListener('popstate', e => { if (closeTopSheet()) { history.pushState({ view: app.view, route: app.route }, '', hashFor(app.view, app.route)); return; } const r = e.state?.route || parseRoute(location.hash); navigate({ view: e.state?.view || r.view || 'home', route: r }, { push: false }); });
 
@@ -179,6 +183,8 @@ async function boot() {
     });
     // Google sign-in returns from the system browser through com.lumalab.studio://auth-callback?code=… (PKCE)
     C.Plugins?.App?.addListener?.('appUrlOpen', async ({ url }) => {
+      const fx = /^lumalab:\/\/fx\/(?:c\/(LL[01]\.[A-Za-z0-9_-]+)|([A-Za-z0-9_-]{8,40}))/.exec(url) || /#\/fx\/(?:c\/(LL[01]\.[A-Za-z0-9_-]+)|([A-Za-z0-9_-]{8,40}))/.exec(url); // 1.8.5 shared FX preset
+      if (fx) return openFx(fx[1] ? { fxCode: fx[1] } : { fxId: fx[2] });
       try { const u = new URL(url), code = u.searchParams.get('code'), join = /#\/join\/([A-Za-z0-9_-]+)/.exec(url)?.[1]; if (join) { sessionStorage.setItem('lumalab.pendingJoin', join); if (!code) return navigate({ view: 'join', route: { view: 'join', token: join } }); } const { auth, cloudConfigured } = await import('./cloud.js'); const oerr = u.searchParams.get('error_description'); if (oerr) { try { await C.Plugins?.Browser?.close?.(); } catch { } return toast(`Google sign-in failed: ${oerr}`); } if (cloudConfigured && code) { try { await C.Plugins?.Browser?.close?.(); } catch { /* Android closes the tab itself */ } await auth.exchangeCode(code); toast('Signed in'); app.emit('signedin'); navigate(sessionStorage.getItem('lumalab.pendingJoin') ? { view: 'join', route: { view: 'join', token: sessionStorage.getItem('lumalab.pendingJoin') } } : 'studio'); } } catch (e) { toast(e.message || 'Sign-in failed'); }
     });
     C.Plugins?.App?.addListener?.('appStateChange', s => { if (!s.isActive) { if (app.project && app.dirty) saveProject({ quiet: true }); } });

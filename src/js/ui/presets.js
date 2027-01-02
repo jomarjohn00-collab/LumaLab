@@ -96,9 +96,9 @@ function tabBody(t) {
     return items.length ? galleryHtml(items) : `<div class="pfx-empty"><p><b>No favourites yet</b></p><p class="muted small">Tap the ${icon('star')} on any preset to keep it here.</p></div>`;
   }
   if (st.tab === 'mine') {
-    const ups = myPresets();
-    return ups.length ? galleryHtml(ups.map(userItem), { create: true })
-      : `<div class="pfx-empty"><p><b>No presets yet</b></p><p class="muted small">Build a chain, then tap <b>Create</b> to save it with a name and a photo.</p><button class="btn primary" data-pcreate>${icon('plus')} Create preset</button></div>`;
+    const ups = myPresets(), bar = `<div class="row-gap sfx-bar"><button class="btn ghost sm" data-pshared>${icon('share')} Shared presets</button><button class="btn ghost sm" data-pimport>${icon('download')} Import link or code</button></div>`; // 1.8.5 Share FX
+    return bar + (ups.length ? galleryHtml(ups.map(userItem), { create: true })
+      : `<div class="pfx-empty"><p><b>No presets yet</b></p><p class="muted small">Build a chain, then tap <b>Create</b> to save it with a name and a photo.</p><button class="btn primary" data-pcreate>${icon('plus')} Create preset</button></div>`);
   }
   if (st.tab === 'plugins') return effectList(t, 'plugins');
   if (st.tab === 'recent') { const pool = presetPool(), items = (app.settings.recentPresets || []).map(k => pool.find(x => x.key === k)).filter(Boolean); return items.length ? galleryHtml(items) : '<p class="muted small pad">Presets you apply show up here.</p>'; }
@@ -179,11 +179,14 @@ function presetActions(t, id) {
   const s = sheet(`<div class="plist pm-actions"><div class="pm-head">${presetImage(u) ? `<img src="${esc(presetImage(u))}" alt="">` : ''}<b>${esc(u.name)}</b></div>
     <button class="vrow card" data-pa="apply">${icon('check')}<div><b>Apply to “${esc(t.name)}”</b></div></button>
     <button class="vrow card" data-pa="edit">${icon('edit')}<div><b>Edit name &amp; photo</b></div></button>
+    <button class="vrow card" data-pa="share">${icon('share')}<div><b>Share</b><small class="muted">Link, code or system share — only the effect settings</small></div></button>
+    <button class="vrow card" data-pa="send">${icon('share')}<div><b>Send to @username</b></div></button>
     <button class="vrow card" data-pa="fav">${icon('star')}<div><b>${u.fav ? 'Remove from favourites' : 'Add to favourites'}</b></div></button>
     <button class="vrow card danger" data-pa="delete">${icon('trash')}<div><b>Delete</b></div></button></div>`, { title: 'Preset', cls: 'compact' });
   s.body.onclick = async e => {
     const b = e.target.closest('[data-pa]'); if (!b) return; const a = b.dataset.pa; s.close();
     if (a === 'apply') { applyUserPreset(t.id, u.name); if (u.blend != null) commit('Blend', () => { T().fxBlend = u.blend; }); st.tab = 'chain'; st.sel = chainOf(T())[0]?.id || null; return render(); }
+    if (a === 'share' || a === 'send') { const m = await import('./sharefx.js'); const sh = await m.openShareSheet(u); if (a === 'send') sh?.body?.querySelector('[data-suser]')?.focus(); return; } // 1.8.5
     if (a === 'edit') return presetSheet(t, u.id);
     if (a === 'fav') { app.saveSettings({ userPresets: toggleFavorite(app.settings.userPresets || [], u.id) }); return render(); }
     if (a === 'delete') { const { confirmDlg } = await import('./dom.js'); if (confirmDlg && !(await confirmDlg('Delete preset?', `“${u.name}” will be removed from My Presets.`, { ok: 'Delete', danger: true }))) return; removePreset(u.id); }
@@ -314,6 +317,8 @@ function bind(s) {
       return render();
     }
     if (d.pmore) return presetActions(t, d.pmore);
+    if (d.pshared !== undefined) return import('./sharefx.js').then(m => m.openBrowse()); // 1.8.5 Share FX
+    if (d.pimport !== undefined) return import('./sharefx.js').then(m => m.importFromPaste());
     if (d.pgen !== undefined) { const { openFxAI } = await import('./fxai.js'); return openFxAI(t.id); }
     if (d.psearch !== undefined) { st.searchOpen = !st.searchOpen; if (!st.searchOpen) st.q = ''; render(); $('[data-pq]', st.s.body)?.focus(); return; }
     if (d.pkind) {
