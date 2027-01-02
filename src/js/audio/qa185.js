@@ -1,4 +1,4 @@
-// 1.8.5 FX loudness + consistency QA (tests/e2e/v185_audio.py; nothing here runs during normal use).
+// 1.8.5 FX loudness + consistency QA (run by hand from the browser console; nothing here runs during normal use).
 // Every preset is rendered through the REAL export path (audio/render.js renderMix: MixGraph, Tune chain, FX rack,
 // safety limiter — the same graph the studio plays and monitors through) on the reference vocal (dsp/refvocal.js,
 // −18 LUFS), and measured: integrated loudness against the dry render, true peak, sample peak, NaN, clicks.

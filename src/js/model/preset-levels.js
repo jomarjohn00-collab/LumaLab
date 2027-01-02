@@ -2,7 +2,7 @@
 // your dry voice (a vocal at about −18 LUFS in → about −18 LUFS out), so switching presets, styles or Intensity never
 // jumps in level — you hear the character of the preset, not "louder = better".
 //
-// The numbers are MEASURED, not guessed: tests/e2e/v185_audio.py renders every preset through the real export path on
+// The numbers are MEASURED, not guessed: the QA harness (audio/qa185.js) renders every preset through the real export path on
 // the reference vocal at 44.1 and 48 kHz (audio/qa185.js calibrateLevels) and this table is what that calibration
 // wrote (scripts/write-preset-levels.mjs). The same test then checks that every preset lands within ±1 LU of the dry
 // voice. Chains keep their own limiters; the trim sits before them (after the last tone / space effect).
