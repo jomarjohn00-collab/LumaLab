@@ -398,7 +398,38 @@ export function fadeCurve(u, shape = 'linear') {
   if (shape === 'smooth') return 0.5 - 0.5 * Math.cos(Math.PI * u); // S-curve
   if (shape === 'fast') return Math.sin(Math.PI * u / 2);            // equal-power: up quickly, then eases
   if (shape === 'slow') return u * u;                                // exponential-style: stays low, then rises
+  if (shape === 'exp') return u <= 0 ? 0 : (Math.pow(10, 3 * (u - 1)) - 1e-3) / (1 - 1e-3); // 1.8.5: exponential (straight line in dB over 60 dB)
   return u;
+}
+/** 1.8.5 Fade panel curves (stored in fadeInShape / fadeOutShape): BandLab-style names over the same shapes */
+export const FADE_CURVES = [['linear', 'Linear'], ['fast', 'Smooth'], ['exp', 'Exponential'], ['smooth', 'S-curve']];
+/** 1.8.5: the clip's fade gain 0..1 at timeline time t (fades only — no clip gain, no edge micro-fades) */
+export function fadeGainAt(c, t) {
+  const cs = c.start, ce = c.start + c.duration, fi = Math.max(0, c.fadeIn || 0), fo = Math.max(0, c.fadeOut || 0);
+  if (t < cs || t > ce) return 0;
+  return Math.max(0, Math.min(1, fi > 0 ? fadeCurve((t - cs) / fi, c.fadeInShape || 'linear') : 1, fo > 0 ? fadeCurve((ce - t) / fo, c.fadeOutShape || 'linear') : 1));
+}
+/**
+ * 1.8.5: the per-sample gain a clip's source gets, exactly as scheduleClips programs it (setValueAtTime at the first
+ * point, linear ramps between clipGainPoints) — used by tests and offline checks so live, freeze and exports agree.
+ */
+export function clipEnvelope(c, sampleRate = 48000, edge = 0.006) {
+  const n = Math.max(1, Math.round(c.duration * sampleRate)), out = new Float32Array(n);
+  const pts = clipGainPoints(c, c.start, c.start + c.duration, edge);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate;
+    while (j < pts.length - 2 && pts[j + 1][0] <= t) j++;
+    const [t0, v0] = pts[j], [t1, v1] = pts[Math.min(j + 1, pts.length - 1)];
+    out[i] = t1 > t0 ? v0 + (v1 - v0) * Math.min(1, Math.max(0, (t - t0) / (t1 - t0))) : v1;
+  }
+  return out;
+}
+/** 1.8.5: apply a clip's envelope to rendered channels in place (offline helper; same gain as playback) */
+export function applyClipEnvelope(chans, c, sampleRate = 48000, edge = 0.006) {
+  const env = clipEnvelope(c, sampleRate, edge);
+  for (const ch of chans) for (let i = 0; i < ch.length && i < env.length; i++) ch[i] *= env[i];
+  return chans;
 }
 export function clipGainPoints(c, t0, t1, edge = 0.003) {
   const G = c.gain ?? 1, cs = c.start, ce = c.start + c.duration, fi = Math.max(0, c.fadeIn || 0), fo = Math.max(0, c.fadeOut || 0);
@@ -406,8 +437,9 @@ export function clipGainPoints(c, t0, t1, edge = 0.003) {
   const env = t => G * Math.max(0, Math.min(1, fi > 0 ? fadeCurve((t - cs) / fi, si) : 1, fo > 0 ? fadeCurve((ce - t) / fo, so) : 1));
   const len = t1 - t0, e = Math.min(edge, len / 4);
   const curvePts = [];
-  if (fi > 0 && si !== 'linear') for (let k = 1; k < 16; k++) curvePts.push(cs + fi * k / 16);
-  if (fo > 0 && so !== 'linear') for (let k = 1; k < 16; k++) curvePts.push(ce - fo * k / 16);
+  const nIn = si === 'exp' ? 32 : 16, nOut = so === 'exp' ? 32 : 16;
+  if (fi > 0 && si !== 'linear') for (let k = 1; k < nIn; k++) curvePts.push(cs + fi * k / nIn);
+  if (fo > 0 && so !== 'linear') for (let k = 1; k < nOut; k++) curvePts.push(ce - fo * k / nOut);
   const ts = [t0 + e, cs + fi, ce - fo, t1 - e, ...curvePts].filter(t => t >= t0 + e && t <= t1 - e).sort((a, b) => a - b);
   const pts = [[0, 0]];
   for (const t of ts) pts.push([t - t0, env(t)]);

@@ -7,7 +7,7 @@ import { HowlDetector, headroomAdvice } from '../dsp/recdiag.js';
 import { openDiagnostics } from './diagnostics.js';
 import { store, audioRecord } from '../store/db.js';
 import { playNoteLive } from '../audio/instruments.js';
-import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, toggleClipLoop, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
+import { canFreeze, freezeTrack as freezeModel, unfreezeTrack, flattenTrack, toggleClipLoop, setClipFades, createTrack, addAudioClip, addPatternClip, splitClip, duplicateClip, deleteClip, trimClip, moveClip, duplicateTrack, moveTrack, deleteTrack, projectDuration, refreshPatternClips, TRACK_COLORS, TRACK_TYPES, uid } from '../model/project.js';
 import { secPerBar, snapTime } from '../dsp/music.js';
 import { NOTE_NAMES, SCALE_LABELS, tunerScale } from '../dsp/scales.js';
 import { peaksFor, drawPeaks, drawPattern, LivePeaks } from './waveform.js';
@@ -418,7 +418,8 @@ export const clipLabel = c => (c.kind !== 'audio' || c.userNamed ? String(c.name
 function clipEl(c, t) {
   const label = c.kind === 'drums' && !c.userNamed ? '' : `${t.frozen ? '❄ ' : ''}${c.loopLen ? '↻ ' : ''}${esc(clipLabel(c))}`.trim(); // 1.7.2: beats show only their waveform
   const el = h(`<div class="clip ${app.selectedClip === c.id ? 'sel' : ''} ${c.loopLen ? 'looped' : ''} ${label ? '' : 'nolabel'}" data-clip-id="${c.id}" style="left:${c.start * pps()}px;width:${Math.max(4, c.duration * pps())}px;--c:${t.color}">
-    ${label ? `<div class="clip-name">${label}</div>` : ''}<canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div></div>`);
+    ${label ? `<div class="clip-name">${label}</div>` : ''}<canvas></canvas><div class="edge l" aria-label="Trim start"></div><div class="edge r" aria-label="Trim end"></div><div class="fade-h in" aria-label="Fade in" title="Drag to fade in"></div><div class="fade-h out" aria-label="Fade out" title="Drag to fade out"></div></div>`);
+  placeFadeHandles(el, c);
   requestAnimationFrame(() => paintClip(el, c));
   return el;
 }
@@ -437,7 +438,13 @@ async function paintClip(el, c) {
       if (el.isConnected) drawPeaks(cv, peaksFor(key, buf), c.offset, c.duration, clipInk(el), 1.25, c.loopLen ? Math.min(c.loopLen, buf.duration) : 0, c.loopPhase);
     } catch { drawPattern(cv, c, app.project.bpm, clipInk(el)); }
   } else drawPattern(cv, c, app.project.bpm, clipInk(el));
-  drawClipOverlay(cv, c);
+  drawClipOverlay(cv, c); placeFadeHandles(el, c);
+}
+/** 1.8.5: the fade handles sit on the clip's top corners, moved in by the fade length */
+function placeFadeHandles(el, c) {
+  const fi = $('.fade-h.in', el), fo = $('.fade-h.out', el); if (!fi || !fo) return;
+  fi.style.left = `${(c.fadeIn || 0) * pps()}px`; fo.style.right = `${(c.fadeOut || 0) * pps()}px`;
+  el.classList.toggle('has-fade', !!(c.fadeIn || c.fadeOut));
 }
 const hashStr = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 /** waveform colour: the track colour (lavender / teal) on the dark clip in the 1.8 look */
@@ -715,6 +722,8 @@ function onClipPointer(e) {
   }
   if (app.readOnly || !app.canEditTrack(track(c.trackId))) return; // shared project: Viewer / another person's track
   if (track(c.trackId)?.frozen) return; // 1.6.6 frozen track: clips are locked (the clip toolbar offers Unfreeze)
+  const fh = e.target.closest('.fade-h');
+  if (fh) return onFadeHandle(e, fh, clipNode, c);
   const edge = e.target.classList.contains('edge') ? (e.target.classList.contains('l') ? 'left' : 'right') : null;
   const startX = e.clientX, orig = { start: c.start, duration: c.duration, offset: c.offset, trackId: c.trackId };
   let moved = false;
@@ -760,6 +769,27 @@ function onClipPointer(e) {
   clipNode.addEventListener('pointermove', onMove);
   clipNode.addEventListener('pointerup', onUp, { once: true });
   clipNode.addEventListener('pointercancel', onUp, { once: true });
+}
+
+/** 1.8.5: drag a fade handle (top corner) — fade length follows the finger, 0 … half the clip; one undo step */
+function onFadeHandle(e, fh, clipNode, c) {
+  e.stopPropagation();
+  const key = fh.classList.contains('in') ? 'fadeIn' : 'fadeOut', startX = e.clientX, orig = c[key] || 0;
+  let moved = false;
+  fh.setPointerCapture?.(e.pointerId);
+  const cancel = () => { fh.removeEventListener('pointermove', onMove); if (!moved) return; c[key] = orig; moved = false; app.history.discardLast('Clip fade'); paintClip(clipNode, c); };
+  activeDrag = { cancel };
+  const onMove = ev => {
+    if (pinching) return;
+    const dx = ev.clientX - startX; if (!moved && Math.abs(dx) < 3) return;
+    if (!moved) { moved = true; snapshotForUndo('Clip fade'); }
+    setClipFades(app.project, c.id, { [key]: orig + (key === 'fadeIn' ? dx : -dx) / pps() });
+    placeFadeHandles(clipNode, c); paintClip(clipNode, c);
+  };
+  const onUp = () => { fh.removeEventListener('pointermove', onMove); if (activeDrag?.cancel === cancel) activeDrag = null; if (moved && !pinching) changed({ render: false }); };
+  fh.addEventListener('pointermove', onMove);
+  fh.addEventListener('pointerup', onUp, { once: true });
+  fh.addEventListener('pointercancel', onUp, { once: true });
 }
 
 function selectTrack(id, rerender = true) {

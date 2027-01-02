@@ -5,7 +5,8 @@ import { $, esc, icon, toast, sheet, prompt } from './dom.js';
 import { app, commit, changed, snapshotForUndo, track } from '../state.js';
 import { engine } from '../audio/engine.js';
 import { store, audioRecord } from '../store/db.js';
-import { uid, setClipFades, nudgeClip, slipClip, replaceClipAudio, splitClip, duplicateClip } from '../model/project.js';
+import { FADE_CURVES } from '../audio/graph.js';
+import { uid, maxFade, setClipFades, nudgeClip, slipClip, replaceClipAudio, splitClip, duplicateClip } from '../model/project.js';
 import { NOTE_NAMES } from '../dsp/scales.js';
 import { secPerBar } from '../dsp/music.js';
 import { clipOp, clipInfoOf } from '../audio/render.js';
@@ -71,6 +72,7 @@ export async function normalizeClip(c) {
  */
 export const CLIP_ROWS = [
   ['denoise', 'denoise', 'Denoiser', 'Removes hiss, hum, wind, room noise and clicks', true],
+  ['fade', 'fade', 'Fade', 'Fade in and fade out, with a curve', false], // 1.8.5
   ['adjust', 'sliders', 'Adjust precisely', 'Gain, fades, fade shapes and position', false],
   ['shift', 'shiftLR', 'Shift', 'Slide it earlier or later until it fits', false],
   ['speed', 'gauge', 'Speed', 'Fit it to the beat, or make it faster or slower', true],
@@ -139,9 +141,32 @@ export function openClipMore(anchor, c, { refresh } = {}) {
         } catch (err) { const el = $('[data-meas]', m); if (el) el.textContent = err.message; }
       });
     }
+    if (k === 'fade') {
+      // 1.8.5 Fade (BandLab-style): length of each fade in ms (0 … half the clip) and its curve; the same fields the
+      // fade handles on the clip's top corners drag. One undo step per slider drag / curve tap.
+      let pushed = '';
+      const mx = Math.floor(maxFade(cc.duration) * 1000);
+      const side = (key, shapeKey, label) => `<div class="cm-field"><span>${label}</span><input type="range" min="0" max="${mx}" step="10" value="${Math.round((cc[key] || 0) * 1000)}" data-fd="${key}" aria-label="${label} length"><b class="mono" data-fdv="${key}">${Math.round((cc[key] || 0) * 1000)} ms</b></div>
+        <div class="cm-shapes" role="radiogroup" aria-label="${label} curve">${FADE_CURVES.map(([v, l]) => `<button class="chip ${((cc[shapeKey] || 'linear') === v) ? 'on' : ''}" data-fc="${shapeKey}" data-v="${v}" role="radio" aria-checked="${(cc[shapeKey] || 'linear') === v}">${l}</button>`).join('')}</div>`;
+      panel('Fade', side('fadeIn', 'fadeInShape', 'Fade in') + side('fadeOut', 'fadeOutShape', 'Fade out') +
+        `<p class="small muted">Up to ${(mx / 1000).toFixed(2)} s each (half the clip). Or drag the handles on the clip's top corners.</p><div class="row-gap"><button class="chip" data-f0>No fades</button></div>`, () => {
+        const x = () => cur();
+        const show = () => m.querySelectorAll('[data-fd]').forEach(r => { const v = Math.round((x()?.[r.dataset.fd] || 0) * 1000); r.value = v; $(`[data-fdv="${r.dataset.fd}"]`, m).textContent = `${v} ms`; });
+        m.querySelectorAll('[data-fd]').forEach(r => (r.oninput = () => {
+          const key = r.dataset.fd; if (pushed !== key) { snapshotForUndo('Clip fade'); pushed = key; }
+          setClipFades(app.project, c.id, { [key]: +r.value / 1000 }); show(); changed({ render: false }); refresh?.();
+        }));
+        m.querySelectorAll('[data-fc]').forEach(bb => (bb.onclick = () => {
+          const sk = bb.dataset.fc; pushed = '';
+          commit('Fade curve', p => setClipFades(p, c.id, { [sk]: bb.dataset.v }));
+          m.querySelectorAll(`[data-fc="${sk}"]`).forEach(q => { const on = q === bb; q.classList.toggle('on', on); q.setAttribute('aria-checked', on); }); refresh?.();
+        }));
+        $('[data-f0]', m).onclick = () => { pushed = ''; commit('No fades', p => setClipFades(p, c.id, { fadeIn: 0, fadeOut: 0 })); show(); refresh?.(); };
+      });
+    }
     if (k === 'adjust') {
       let pushed = '';
-      const g0 = db(cc.gain ?? 1), fmax = Math.min(10, cc.duration);
+      const g0 = db(cc.gain ?? 1), fmax = maxFade(cc.duration);
       panel('Adjust precisely', `
         <div class="cm-field"><span>Gain</span><button class="icon-btn sm" data-gs="-0.5" aria-label="Gain down 0.5 dB">−</button><input type="range" min="-24" max="12" step="0.5" value="${g0.toFixed(1)}" data-g aria-label="Clip gain"><button class="icon-btn sm" data-gs="0.5" aria-label="Gain up 0.5 dB">+</button><b class="mono" data-v>${g0.toFixed(1)} dB</b></div>
         <div class="row-gap"><button class="chip" data-g0>0 dB</button><button class="chip" data-norm>Normalize to −1 dBFS</button></div>

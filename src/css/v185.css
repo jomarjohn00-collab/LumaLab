@@ -99,3 +99,9 @@
 .ast-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 420px) { .ast-ctl { grid-template-columns: 1fr; } .ast-zoom { height: 130px; } }
 html[data-theme="light"] .ast-box, html[data-theme="light"] .ast-empty, html[data-theme="light"] .ast-overview, html[data-theme="light"] .ast-zoom, html[data-theme="light"] .sfx-item { background: #e9ebf1; }
+
+/* 1.8.5 clip fade handles (top corners of the selected clip; move inward with the fade length) */
+.clip .fade-h { position: absolute; top: 0; width: 14px; height: 14px; margin: 0 -7px; z-index: 3; display: none; touch-action: none; cursor: ew-resize; }
+.clip .fade-h::after { content: ''; position: absolute; left: 3px; top: 2px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--c) 80%, #000); }
+.clip .fade-h.in { left: 0; } .clip .fade-h.out { right: 0; }
+.clip.sel .fade-h { display: block; }
