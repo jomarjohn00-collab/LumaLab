@@ -82,10 +82,10 @@ async def main():
         await page.evaluate(f"(() => {{ {L}.app.selectedClip = {C}.id; {L}.engine.seek({C}.start + 1); {L}.app.emit('change'); }})()"); await page.wait_for_timeout(250)
         await page.click('#clipbar [data-clip=more]'); await page.wait_for_selector('.clipmenu.cm-sheet.open')
         rows = await page.evaluate("[...document.querySelectorAll('.clipmenu .cm-row')].map(b => [b.dataset.cm, b.querySelector('b').textContent, b.querySelector('small').textContent, b.getBoundingClientRect().height])")
-        ok([r[1] for r in rows] == ['Denoiser', 'Adjust precisely', 'Shift', 'Speed', 'Key', 'Edit pitch', 'Duplicate', 'Split', 'Rename', 'Reverse'], f'clip edit sheet rows: {[r[1] for r in rows]}')
-        ok(rows[0][2].startswith('Removes hiss, hum, wind') and rows[5][2] == 'Open the piano roll for this clip' and rows[6][2] == 'Places a copy right after this clip', 'rows carry the one-line descriptions')
+        ok([r[1] for r in rows] == ['Denoiser', 'Fade', 'Adjust precisely', 'Shift', 'Speed', 'Key', 'Edit pitch', 'Duplicate', 'Split', 'Rename', 'Reverse'], f'clip edit sheet rows: {[r[1] for r in rows]}')
+        ok(rows[0][2].startswith('Removes hiss, hum, wind') and rows[6][2] == 'Open the piano roll for this clip' and rows[7][2] == 'Places a copy right after this clip', 'rows carry the one-line descriptions')
         ok(min(r[3] for r in rows) >= 44, f'rows are touch-sized (min {min(r[3] for r in rows):.0f} px)')
-        icons = await page.evaluate("[...document.querySelectorAll('.clipmenu .cm-ic svg')].length"); ok(icons == 10, 'every row has a LumaLab icon')
+        icons = await page.evaluate("[...document.querySelectorAll('.clipmenu .cm-ic svg')].length"); ok(icons == 11, 'every row has a LumaLab icon')
         await page.screenshot(path=os.path.join(SHOTS, 'v178_clip_sheet.png'))
         # Adjust precisely: gain, fades + shapes, position
         await page.click('.clipmenu [data-cm=adjust]'); await page.wait_for_selector('.clipmenu [data-g]')
