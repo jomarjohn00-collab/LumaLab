@@ -142,7 +142,7 @@ export function openClipMore(anchor, c, { refresh } = {}) {
       });
     }
     if (k === 'fade') {
-      // 1.8.5 Fade (BandLab-style): length of each fade in ms (0 … half the clip) and its curve; the same fields the
+      // 1.8.5 Fade: length of each fade in ms (0 … half the clip) and its curve; the same fields the
       // fade handles on the clip's top corners drag. One undo step per slider drag / curve tap.
       let pushed = '';
       const mx = Math.floor(maxFade(cc.duration) * 1000);

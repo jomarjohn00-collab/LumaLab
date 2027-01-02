@@ -401,7 +401,7 @@ export function fadeCurve(u, shape = 'linear') {
   if (shape === 'exp') return u <= 0 ? 0 : (Math.pow(10, 3 * (u - 1)) - 1e-3) / (1 - 1e-3); // 1.8.5: exponential (straight line in dB over 60 dB)
   return u;
 }
-/** 1.8.5 Fade panel curves (stored in fadeInShape / fadeOutShape): BandLab-style names over the same shapes */
+/** 1.8.5 Fade panel curves (stored in fadeInShape / fadeOutShape): friendly names over the same shapes */
 export const FADE_CURVES = [['linear', 'Linear'], ['fast', 'Smooth'], ['exp', 'Exponential'], ['smooth', 'S-curve']];
 /** 1.8.5: the clip's fade gain 0..1 at timeline time t (fades only — no clip gain, no edge micro-fades) */
 export function fadeGainAt(c, t) {
