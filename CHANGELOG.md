@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.8.5 — 2027-01-02
+
+LumaLab Studio 1.8.5 — loudness-matched presets, a recording-delay auto-detect, true-peak limiting and clip fades. No database update.
+
+### Added
+- **Fx corner pill + round FX button** on track headers.
+- **Auto-detect recording delay** per output device, with a ±100 ms fine-tune; the offset used is kept in each recorded clip.
+- **Clip fades:** Fade In / Fade Out in the clip Edit options, with draggable fade handles on the clip's top corners and a curve choice (linear / smooth / exponential). Non-destructive; identical in playback, freeze, mix export and mastering export.
+- **lumalab://fx links** open an effect preset directly.
+
+### Changed
+- **Loudness-matched presets:** Vocal Styles, chain, library and voice presets now land within ±0.5 LU of the dry signal.
+- **Stereo before pan:** mono takes are converted to stereo before the pan stage, so mono takes in old projects play 3 dB louder than before (now matching stereo takes).
+- **True-peak limiters** on the master and preset chains (+4 samples latency).
+- **De-esser** added to the bright Vocal Styles.
+
 ## 1.8.4 — 2027-01-01
 
 LumaLab Studio 1.8.4 — fixes the **speed-up and crackle when an effect or AutoPitch / Tune is changed while the song plays**, smooths **AutoPitch on big note jumps**, and makes the phone studio work like the reference: **track headers that fold while you scroll**, a **Track mixer panel** with pan knobs, clip tools that never cover the headers, and an Account page that stays put. No database update.
